@@ -131,14 +131,16 @@ class Study {
         this.hookReady = false;
         // what the hook says goes to study/hook.log (to see on a real PC why something was not collected)
         const log = (s) => fsp.appendFile(path.join(this.o.dir, 'hook.log'), `${new Date().toISOString()} ${s}\n`).catch(() => {});
-        this.hook = startHook((line) => { if (!/^snip-move/.test(line)) log(line); this.gesture(line); });
+        this.hook = (this.o.startHook || startHook)((line) => { if (!/^snip-move/.test(line)) log(line); this.gesture(line); });
         if (this.hook) {
           this.hook.stderr.on('data', (d) => log('error ' + String(d).slice(0, 500)));
           // the hook ended during a session: collect by looking at the clipboard instead
-          this.hook.on('exit', (code) => { log('exit ' + code); if (this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 1000); });
+          const ps = this.hook;
+          ps.on('exit', (code, signal) => { log('exit ' + (code ?? signal)); if (ps === this.hook && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 1000); });
         }
         // no hook (PowerShell blocked): look at the clipboard twice a second instead
-        setTimeout(() => { if (!this.hookReady && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 500); }, 8000);
+        clearTimeout(this.noHook);
+        this.noHook = setTimeout(() => { if (!this.hookReady && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 500); }, 8000);
       } else this.hook.say('on');
     }
     if (this.hook) this.veil(); // ready for the first Ctrl + drag (only with the gesture hook)
@@ -165,6 +167,7 @@ class Study {
 
   // collecting stops (pause and finish)
   quiet() {
+    clearTimeout(this.noHook);
     clearInterval(this.watch);
     this.watch = null;
     if (this.hook) this.hook.say('off');
@@ -276,7 +279,8 @@ class Study {
 
   // a line from the hook: snip-start / snip-move / snip-end x y, window x y w h (physical pixels)
   gesture(line) {
-    if (line === 'ready') { this.hookReady = true; return; }
+    // the hook is there (again): no need to look at the clipboard on our own
+    if (line === 'ready') { this.hookReady = true; if (!this.o.test && process.platform === 'win32') { clearInterval(this.watch); this.watch = null; } return; }
     if (!this.active) return;
     const [what, xs, ys, ws, hs] = line.split(' ');
     if (what === 'clip') {

@@ -53,3 +53,20 @@ test('a right click on a picture collects the picture (the hook sends its rectan
   await st.gesture('image 100 50 300 200');
   assert.deepStrictEqual(got, [{ rect: { x: 100, y: 50, width: 300, height: 200 }, kind: 'region' }]);
 });
+
+test('the gesture hook ending mid-session: the clipboard is watched instead', async () => {
+  const { EventEmitter } = require('events');
+  let text = 'before';
+  const st = session({ async readText() { return text; }, async readImage() { return noImage; } }, { test: false });
+  const ps = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), say() {}, exitCode: null });
+  st.o.startHook = () => ps;
+  st.veil = () => {};
+  await st.resume();
+  assert.strictEqual(st.watch, null, 'with a hook nothing is polled');
+  ps.exitCode = 1; ps.emit('exit', 1, null);
+  assert.ok(st.watch, 'the hook is gone: polling');
+  text = 'after the hook ended';
+  await st.checkClipboard();
+  assert.deepStrictEqual(texts(st), ['after the hook ended']);
+  st.quiet();
+});
