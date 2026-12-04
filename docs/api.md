@@ -150,6 +150,8 @@ back into the PDF file itself.
 | `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
+| `getUpdate` | none | `{ version, name, url, size, page }` or `null` | The newer release found on GitHub, if any (checked at most once a day). | desktop-only |
+| `installUpdate` | none | `true` when the installer was started | Downloads the newer installer, starts it and closes the app. | desktop-only |
 
 ## Events (main process to renderer)
 
@@ -160,6 +162,8 @@ Each method registers a listener and returns nothing. They are plain
 | --- | --- | --- | --- | --- |
 | `onBeforeClose` | `fn()` | nothing | Called when the window is about to close, so the editor can save. | desktop-only |
 | `onOpenFile` | `fn(file)` | nothing | Called with the path of a PDF opened with the app while it is running. | desktop-only |
+| `onUpdate` | `fn(update)` | nothing | Called when a newer release was found (see `getUpdate`). | desktop-only |
+| `onUpdateProgress` | `fn(p)` | nothing | Download progress of the installer, 0 to 1. | desktop-only |
 | `onExtConflict` | `fn({ rel, path })` | nothing | Called when an external PDF changed on disk and was not overwritten. | desktop-only |
 | `onExtError` | `fn({ rel, message })` | nothing | Called when writing an external PDF failed; the write is retried later. | desktop-only |
 | `onCloudStatus` | `fn(status)` | nothing | Called whenever the sync status changes. | needed |

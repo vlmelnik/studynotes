@@ -444,10 +444,16 @@ const words = {
   'items collected – Finish on the bar files them': 'собрано – «Завершить» на панели запишет в тетрадь', 'items are in the chat – Ctrl+E goes on': 'в чате – Ctrl+E продолжает', 'my note': 'моя заметка',
   'Study session: start, pause, go on (also in other apps)': 'Учебная сессия: начать, пауза, продолжить (и в других программах)', 'In a study session: a region / a window / the screen': 'В учебной сессии: область / окно / экран',
   'Rotate': 'Повернуть', 'More tools': 'Ещё инструменты', 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)': 'Повернуть (привязка к 0°, 90°, 180°, 270°; Shift – шаг 15°)', 'Duplicate (Ctrl+Shift+D)': 'Дублировать (Ctrl+Shift+D)',
+  'Update': 'Обновить', 'The installer is downloaded and started; StudyNotes closes (your notes are saved). Your notebooks stay as they are.': 'Установщик скачивается и запускается; StudyNotes закроется (заметки сохраняются). Ваши тетради останутся как есть.',
+  'The download was incomplete – try again.': 'Загрузка прервалась – попробуйте ещё раз.',
 };
 
 // Texts with numbers / names. [regex, replacement or function]
 const patterns = [
+  [/^Update to StudyNotes ([\w.-]+)\?$/, 'Обновить StudyNotes до $1?'],
+  [/^Update to ([\w.-]+)$/, 'Обновить до $1'],
+  [/^StudyNotes ([\w.-]+) is out – download and install it$/, 'Вышел StudyNotes $1 – скачать и установить'],
+  [/^The update could not be downloaded: (.*)$/s, 'Обновление не удалось скачать: $1'],
   [/^Downloading… (\d+) %$/, 'Загрузка… $1 %'],
   [/^Not installed \((\d+) MB download\)$/, 'Не установлено (загрузка $1 МБ)'],
   [/^Google changed (\d+) lines?$/, 'Google исправил строк: $1'],
