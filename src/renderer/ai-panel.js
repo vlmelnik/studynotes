@@ -92,10 +92,16 @@ export class AiPanel {
 
   get isChat() { return this.cfg.via === 'claudecode'; }
 
-  /** Which program the chat runs: Claude Code (default) or ChatGPT's Codex. */
-  get engine() { return this.cfg.engine === 'codex' ? 'codex' : 'claude'; }
+  /** Which program the chat runs: Claude Code (default), ChatGPT's Codex or Gemini's Antigravity. */
+  get engine() { return this.cfg.engine === 'codex' || this.cfg.engine === 'agy' ? this.cfg.engine : 'claude'; }
 
-  get engineLabel() { return this.engine === 'codex' ? `ChatGPT (Codex)${this.cfg.cxModel ? ' · ' + this.cfg.cxModel : ''}` : `Claude Code${this.cfg.ccModel ? ' · ' + this.cfg.ccModel : ''}`; }
+  get engineName() { return { codex: 'ChatGPT', agy: 'Gemini' }[this.engine] || 'Claude'; }
+
+  get engineLabel() {
+    if (this.engine === 'codex') return `ChatGPT (Codex)${this.cfg.cxModel ? ' · ' + this.cfg.cxModel : ''}`;
+    if (this.engine === 'agy') return `Gemini (Antigravity)${this.cfg.agModel ? ' · ' + this.cfg.agModel : ''}`;
+    return `Claude Code${this.cfg.ccModel ? ' · ' + this.cfg.ccModel : ''}`;
+  }
 
   open() {
     const ed = this.editor;
@@ -207,7 +213,7 @@ export class AiPanel {
       h('p', {}, 'Ask Claude about this notebook or tell it what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".'),
       h('small', { class: 'hint wrap' }, 'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.'),
       h('small', { class: 'hint wrap' }, 'Attach pictures, PDFs, text files or recordings with the paper clip, by dragging them here or with Ctrl+V.')));
-    this.input = h('textarea', { class: 'ai-prompt chat-input', rows: 2, placeholder: tr(this.engine === 'codex' ? 'Message ChatGPT…' : 'Message Claude…'), 'aria-label': tr('Message Claude'),
+    this.input = h('textarea', { class: 'ai-prompt chat-input', rows: 2, placeholder: tr(`Message ${this.engineName}…`), 'aria-label': tr('Message Claude'),
       onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.sendChat(); } },
       onpaste: (e) => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); this.addFiles(f); } } });
     const picker = h('input', { type: 'file', multiple: true, hidden: true, accept: 'image/*,audio/*,.pdf,.txt,.md,.csv,.json,.tex,.m4a,.mp3,.wav,.ogg,.webm,.opus', onchange: (e) => { this.addFiles(e.target.files); e.target.value = ''; } });
@@ -295,7 +301,7 @@ export class AiPanel {
         else el.append(h('div', { class: 'chat-text md no-i18n', html: mdHtml(part.text) }));
       }
       if (m.error) el.append(h('div', { class: 'ai-error' }, m.error));
-      if (m.pending) el.append(h('div', { class: 'ai-wait' }, h('div', { class: 'spinner small' }), h('span', {}, this.engine === 'codex' ? 'ChatGPT is working…' : 'Claude is working…')));
+      if (m.pending) el.append(h('div', { class: 'ai-wait' }, h('div', { class: 'spinner small' }), h('span', {}, `${this.engineName} is working…`)));
     }
     m.el = el;
     return el;
@@ -362,8 +368,8 @@ export class AiPanel {
     const engine = this.engine;
     if (chat.engine && chat.engine !== engine) chat.sessionId = null;
     chat.engine = engine;
-    const codex = engine === 'codex';
-    window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model: (codex ? this.cfg.cxModel : this.cfg.ccModel) || '', bin: (codex ? this.cfg.cxPath : this.cfg.ccPath) || '' });
+    const k = { codex: 'cx', agy: 'ag' }[engine] || 'cc';
+    window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model: this.cfg[k + 'Model'] || '', bin: this.cfg[k + 'Path'] || '' });
   }
 
   stopChat() {

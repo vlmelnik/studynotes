@@ -601,18 +601,20 @@ class App {
     // --- Claude Code: a chat in StudyNotes with the user's own Claude Code (subscription) ---
     const ccOut = h('div', { class: 'mcp-test' });
     const cx = () => ai.engine === 'codex';
+    const ag = () => ai.engine === 'agy';
     const ccFind = async () => {
-      const r = await window.api.chatInfo((cx() ? ai.cxPath : ai.ccPath) || '', cx() ? 'codex' : 'claude').catch((err) => ({ found: false, error: errorText(err) }));
+      const r = await window.api.chatInfo((cx() ? ai.cxPath : ag() ? ai.agPath : ai.ccPath) || '', cx() ? 'codex' : ag() ? 'agy' : 'claude').catch((err) => ({ found: false, error: errorText(err) }));
       const ok = r.found;
-      const name = cx() ? 'Codex' : 'Claude Code';
+      const name = cx() ? 'Codex' : ag() ? 'Antigravity' : 'Claude Code';
       ccOut.replaceChildren(h('div', { class: `mcp-line ${ok ? 'ok' : 'bad'}` }, h('span', { html: icon(ok ? 'check' : 'close', 14) }),
         h('span', { class: 'no-i18n' }, ok ? `${name} found: ${r.path}${r.version ? ' (' + r.version + ')' : ''}` : cx()
           ? 'Codex was not found. Install it (npm install -g @openai/codex), run "codex" once in a terminal and sign in with your ChatGPT account – or enter its path below.'
-          : 'Claude Code was not found. Install it, run "claude" once in a terminal and sign in – or enter its path below.')));
+          : ag() ? 'Antigravity was not found. Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account – or enter its path below.'
+            : 'Claude Code was not found. Install it, run "claude" once in a terminal and sign in – or enter its path below.')));
     };
     // Chat with: Claude Code (Claude plan) or ChatGPT through Codex (ChatGPT plan, also Free/Plus)
     const engineSel = h('select', { class: 'rec-select', 'aria-label': 'Chat with', onchange: () => { ai.engine = engineSel.value; save(); drawEngine(); ccFind(); } },
-      h('option', { value: 'claude', selected: !cx() }, 'Claude Code'), h('option', { value: 'codex', selected: cx() }, 'ChatGPT (Codex)'));
+      h('option', { value: 'claude', selected: !cx() }, 'Claude Code'), h('option', { value: 'codex', selected: cx() }, 'ChatGPT (Codex)'), h('option', { value: 'agy', selected: ag() }, 'Gemini (Antigravity)'));
     const claudeOnly = h('div', {});
     const codexOnly = h('div', {},
       h('ol', { class: 'steps' },
@@ -623,11 +625,21 @@ class App {
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.cxModel || '', placeholder: 'Codex default', 'aria-label': 'Codex model', onchange: (e) => { ai.cxModel = e.target.value.trim(); save(); } })),
       h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Codex, which uses your ChatGPT plan and its limits. Codex runs read-only in a folder of its own and is told to use only the StudyNotes tools; unlike Claude Code it cannot be fully cut off from reading files on this computer.'));
-    const drawEngine = () => { claudeOnly.hidden = cx(); codexOnly.hidden = !cx(); };
+    const agyOnly = h('div', {},
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account (Gemini plan).'),
+        h('li', {}, 'Press Ctrl+J in a notebook: the chat opens on the right.')),
+      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
+        h('input', { type: 'text', class: 'ai-base', value: ai.agPath || '', placeholder: 'found automatically', 'aria-label': 'Antigravity path', onchange: (e) => { ai.agPath = e.target.value.trim(); save(); } })),
+      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
+        h('input', { type: 'text', class: 'ai-base', value: ai.agModel || '', placeholder: 'e.g. gemini-4-neon-medium', 'aria-label': 'Antigravity model', onchange: (e) => { ai.agModel = e.target.value.trim(); save(); } })),
+      h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Antigravity, which uses your Google plan and its limits. Every tool Gemini wants to use is asked here first: only the StudyNotes tools are allowed, never your files, commands or the web.'));
+    const drawEngine = () => { claudeOnly.hidden = cx() || ag(); codexOnly.hidden = !cx(); agyOnly.hidden = !ag(); };
     const ccBox = h('div', { class: 'ai-way-body' },
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Chat with'), engineSel, h('button', { class: 'btn small', onclick: ccFind }, 'Find')),
       ccOut,
       codexOnly,
+      agyOnly,
       claudeOnly);
     claudeOnly.append(
       h('ol', { class: 'steps' },
@@ -642,7 +654,7 @@ class App {
     drawEngine();
 
     const ways = [
-      ['claudecode', 'Chat in StudyNotes', 'Claude Code or ChatGPT (Codex), with your subscription', ccBox],
+      ['claudecode', 'Chat in StudyNotes', 'Claude Code, ChatGPT (Codex) or Gemini (Antigravity), with your subscription', ccBox],
       ['claude', 'Claude app', 'With your Claude subscription', claudeBox],
       ['api', 'API key', 'Anthropic, OpenAI or Gemini', apiBox],
       ['local', 'Local model', 'Ollama, LM Studio – offline', localBox],
