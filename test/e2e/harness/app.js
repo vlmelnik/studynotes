@@ -22,6 +22,8 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
     env: {
       ...process.env,
       STUDYNOTES_TEST: '1',
+      // Windows: the app's windows stay off the screen (E2E_VISIBLE=1 shows them)
+      ...(process.platform === 'win32' && !process.env.E2E_VISIBLE ? { STUDYNOTES_E2E_OFFSCREEN: '1' } : {}),
       STUDYNOTES_LIBRARY: library || path.join(tmp, 'Library'),
       STUDYNOTES_USERDATA: userData || path.join(tmp, 'u'),
       ...env,
