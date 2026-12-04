@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Turning an object: just a curved double arrow round the corner (no circle), bigger, shown when the pointer is over the spot.
 - Drawing tools (pen, highlighter, laser): stroke width responds gently to drawing speed (slower is slightly thicker, faster is thinner), simulating pressure from smoothed speed without a pressure pen and blending gently with real pen pressure.
 - New page button at the bottom of a notebook: centred the + icon vertically inside its circle.
 - Study session review: centred the × remove button inside its circle on collected items.
