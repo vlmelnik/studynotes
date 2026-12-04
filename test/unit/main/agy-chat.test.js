@@ -50,7 +50,8 @@ rl.on('line', (l) => { const m = JSON.parse(l);
     out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
   } else if (m.id === 900) up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' } });
 });`);
-  const chat = new AgyChat({ dir, bridge: () => ({ command: 'x', args: [], env: {} }), launcher: (args, opts) => require('child_process').spawn(process.execPath, [fake], opts) });
+  let child = null;
+  const chat = new AgyChat({ dir, bridge: () => ({ command: 'x', args: [], env: {} }), launcher: (args, opts) => (child = require('child_process').spawn(process.execPath, [fake], opts)) });
   const evs = [];
   await new Promise((done) => chat.send('r1', { prompt: 'hi', model: 'gemini-4-neon-low', bin: process.execPath }, (ev) => { evs.push(ev); if (ev.kind === 'done') done(); }));
   assert.deepStrictEqual(evs, [
@@ -61,6 +62,7 @@ rl.on('line', (l) => { const m = JSON.parse(l);
     { kind: 'text', text: 'Fertig: initialize,session/new,session/set_model,session/prompt' },
     { kind: 'done', sessionId: 's1' },
   ]);
-  // (Windows: the fake process may still hold its folder for a moment)
+  // (Windows: the fake agy holds its folder until it has ended)
+  if (child.exitCode == null && child.signalCode == null) await new Promise((r) => child.once('exit', r));
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
