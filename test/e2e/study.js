@@ -81,6 +81,14 @@ function png(w, hh) {
   const shown = await win.locator('.study-item').count();
   check('Finish: the main window shows what was collected', shown === 5, String(shown));
   await win.waitForFunction(() => [...document.querySelectorAll('.study-item.pic img')].every((i) => i.src.startsWith('blob:')) && document.querySelectorAll('.study-item.pic img').length === 3);
+  const rmCenter = await win.evaluate(() => {
+    const btn = document.querySelector('.study-item.pic .study-rm');
+    const svg = btn && btn.querySelector('svg');
+    if (!btn || !svg) return null;
+    const b = btn.getBoundingClientRect(), s = svg.getBoundingClientRect();
+    return { dx: Math.abs((s.left + s.right) / 2 - (b.left + b.right) / 2), dy: Math.abs((s.top + s.bottom) / 2 - (b.top + b.bottom) / 2) };
+  });
+  check('remove button × is centred in its circle', !!rmCenter && rmCenter.dx < 0.5 && rmCenter.dy < 0.5, JSON.stringify(rmCenter));
   await win.locator('.study-item.note .study-rm').click();
   check('an item can be left out', await win.locator('.study-item').count() === 4);
   check('without Claude Code set up only "Lay out without AI" is offered', await win.locator('.modal').getByRole('button', { name: 'Claude writes the notes' }).count() === 0);
