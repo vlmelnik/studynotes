@@ -633,7 +633,7 @@ class App {
         h('input', { type: 'text', class: 'ai-base', value: ai.agPath || '', placeholder: 'found automatically', 'aria-label': 'Antigravity path', onchange: (e) => { ai.agPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.agModel || '', placeholder: 'e.g. gemini-4-neon-medium', 'aria-label': 'Antigravity model', onchange: (e) => { ai.agModel = e.target.value.trim(); save(); } })),
-      h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Antigravity, which uses your Google plan and its limits. Every tool Gemini wants to use is asked here first: only the StudyNotes tools are allowed, never your files, commands or the web.'));
+      h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Antigravity, which uses your Google plan and its limits. Commands and changes to files are always refused. Gemini is told to use only the StudyNotes tools, but Antigravity lets it read files on this computer and search the web without asking – it cannot be cut off from that.'));
     const drawEngine = () => { claudeOnly.hidden = cx() || ag(); codexOnly.hidden = !cx(); agyOnly.hidden = !ag(); };
     const ccBox = h('div', { class: 'ai-way-body' },
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Chat with'), engineSel, h('button', { class: 'btn small', onclick: ccFind }, 'Find')),

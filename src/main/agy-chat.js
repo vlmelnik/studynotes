@@ -5,9 +5,11 @@
 // ClaudeCodeChat (src/main/claude-code.js): send(id, req, emit), stop(id), info().
 //
 // The StudyNotes MCP server is given per session (nothing is added to the
-// user's agy settings), and every tool the agent wants to use comes here for
-// permission first: only the StudyNotes tools are allowed, anything else
-// (files, commands, browser, web) is refused.
+// user's agy settings). Tools that agy asks permission for come here: only the
+// StudyNotes tools are allowed, anything else (commands, writing files,
+// browser) is refused. agy runs some tools without asking (read_file,
+// search_web – checked with agy 1.5.24); that cannot be switched off over ACP,
+// so Settings says so (the user's decision, 2026-12-04).
 
 const fs = require('fs');
 const fsp = fs.promises;
