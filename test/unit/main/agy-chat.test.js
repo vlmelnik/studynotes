@@ -13,10 +13,13 @@ test('antigravity: ACP updates → chat events', () => {
 
 test('antigravity: only the StudyNotes tools are allowed, everything else is refused', () => {
   const options = [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'no', kind: 'reject_once' }];
-  assert.deepStrictEqual(permission({ toolCall: { name: 'mcp_studynotes_read_page' }, options }), { outcome: { outcome: 'selected', optionId: 'allow' } });
+  assert.deepStrictEqual(permission({ toolCall: { name: 'mcp_studynotes_read_notebook' }, options }), { outcome: { outcome: 'selected', optionId: 'allow' } });
   assert.deepStrictEqual(permission({ toolCall: { name: 'run_command' }, options }), { outcome: { outcome: 'selected', optionId: 'no' } });
   assert.deepStrictEqual(permission({ toolCall: { name: 'view_file' }, options: [{ optionId: 'allow', kind: 'allow_once' }] }), { outcome: { outcome: 'cancelled' } });
   assert.deepStrictEqual(permission({ toolCall: { name: 'mcp_other_x' }, options }), { outcome: { outcome: 'selected', optionId: 'no' } });
+  // only real StudyNotes tool names, never a title that pretends to be one
+  assert.deepStrictEqual(permission({ toolCall: { title: 'mcp_studynotes_read_page' }, options }), { outcome: { outcome: 'selected', optionId: 'no' } });
+  assert.deepStrictEqual(permission({ toolCall: { name: 'mcp_studynotes_rm_everything' }, options }), { outcome: { outcome: 'selected', optionId: 'no' } });
 });
 
 test('antigravity: the StudyNotes MCP server per session (ACP form of the env)', () => {

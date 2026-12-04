@@ -614,7 +614,7 @@ class App {
     };
     // Chat with: Claude Code (Claude plan) or ChatGPT through Codex (ChatGPT plan, also Free/Plus)
     const engineSel = h('select', { class: 'rec-select', 'aria-label': 'Chat with', onchange: () => { ai.engine = engineSel.value; save(); drawEngine(); ccFind(); } },
-      h('option', { value: 'claude', selected: !cx() }, 'Claude Code'), h('option', { value: 'codex', selected: cx() }, 'ChatGPT (Codex)'), h('option', { value: 'agy', selected: ag() }, 'Gemini (Antigravity)'));
+      h('option', { value: 'claude', selected: !cx() && !ag() }, 'Claude Code'), h('option', { value: 'codex', selected: cx() }, 'ChatGPT (Codex)'), h('option', { value: 'agy', selected: ag() }, 'Gemini (Antigravity)'));
     const claudeOnly = h('div', {});
     const codexOnly = h('div', {},
       h('ol', { class: 'steps' },

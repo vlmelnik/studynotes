@@ -14,10 +14,12 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { spawn, execFileSync } = require('child_process');
-const { INSTRUCTIONS } = require('../shared/mcp-tools');
+const { INSTRUCTIONS, TOOLS } = require('../shared/mcp-tools');
 
 const MCP_NAME = 'studynotes';
 const OUR_TOOL = /^mcp_studynotes_/;
+// exactly the StudyNotes tools, by name only (a title is free text and could pretend)
+const OURS = new Set(TOOLS.map((t) => 'mcp_studynotes_' + t.name));
 
 function findAgy(configured) {
   const tries = [];
@@ -45,17 +47,29 @@ function acpUpdate(u) {
 
 /** The answer to a permission request: the StudyNotes tools once, everything else refused. */
 function permission(params) {
-  const name = String((params && params.toolCall && (params.toolCall.name || params.toolCall.title)) || '');
+  const name = String((params && params.toolCall && params.toolCall.name) || '');
   const options = (params && params.options) || [];
-  const pick = OUR_TOOL.test(name) ? options.find((o) => o.kind === 'allow_once') : options.find((o) => /^reject/.test(o.kind));
+  const pick = OURS.has(name) ? options.find((o) => o.kind === 'allow_once') : options.find((o) => /^reject/.test(o.kind));
   return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
+}
+
+// .cmd files (npm installs) need the Windows shell; the arguments here never come from the user
+function launch(bin, args, opts) {
+  if (process.platform === 'win32' && /\.cmd$/i.test(bin)) return spawn('cmd.exe', ['/d', '/s', '/c', `"${bin}" ${args.join(' ')}`], { ...opts, windowsVerbatimArguments: true });
+  return spawn(bin, args, opts);
+}
+
+// agy and the MCP bridge it started: the whole tree goes
+function killTree(p) {
+  if (!p || p.exitCode != null) return;
+  if (process.platform === 'win32') { try { spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } } else { try { p.kill(); } catch { /* gone */ } }
 }
 
 class AgyChat {
   /** dir: a folder of its own; bridge: () => the MCP server entry { command, args, env }; launcher: tests */
   constructor({ dir, bridge, launcher }) {
     this.dir = dir; this.bridge = bridge; this.runs = new Map(); this.fake = !!launcher;
-    this.launch = launcher || ((args, opts) => spawn(opts.bin, args, opts));
+    this.launch = launcher || ((args, opts) => launch(opts.bin, args, opts));
   }
 
   info(configured) {
@@ -79,11 +93,18 @@ class AgyChat {
       if (finished) return;
       finished = true; flush(); this.runs.delete(id);
       for (const [, w] of waiting) w.reject(new Error('stopped'));
-      try { p.stdin.end(); p.kill(); } catch { /* gone */ }
+      try { p.stdin.end(); } catch { /* gone */ }
+      killTree(p);
       emit({ kind: 'done', sessionId: session, ...e });
     };
     const write = (m) => { try { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); } catch { /* gone */ } };
-    const call = (method, params) => new Promise((resolve, reject) => { const i = ++n; waiting.set(i, { resolve, reject }); write({ id: i, method, params }); });
+    // set-up calls have a time limit (a stalled sign-in must not hang the chat); the turn itself has none – Stop ends it
+    const call = (method, params, ms = 60000) => new Promise((resolve, reject) => {
+      const i = ++n;
+      const t = ms ? setTimeout(() => { waiting.delete(i); reject(new Error(`Antigravity did not answer (${method}) – is it signed in? Run "agy" once in a terminal.`)); }, ms) : null;
+      waiting.set(i, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+      write({ id: i, method, params });
+    });
     let live = false; // (a loaded session replays its history first: not shown again)
     p.on('error', (e) => finish({ error: 'Antigravity could not be started: ' + e.message }));
     p.stderr.on('data', (c) => { err = (err + c).slice(-2000); });
@@ -116,7 +137,7 @@ class AgyChat {
       await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
       const mcpServers = acpMcp(this.bridge());
       if (sessionId && /^[\w-]+$/.test(sessionId)) {
-        try { await call('session/load', { sessionId, cwd: this.dir, mcpServers }); session = sessionId; } catch { /* gone: a new one */ }
+        try { await call('session/load', { sessionId, cwd: this.dir, mcpServers }); session = sessionId; } catch (e) { if (finished) throw e; /* gone: a new one */ }
       }
       if (!session) {
         session = (await call('session/new', { cwd: this.dir, mcpServers })).sessionId;
@@ -130,7 +151,7 @@ class AgyChat {
         if (a && typeof a.data === 'string' && /^image\/(png|jpeg|gif|webp)$/.test(a.mime)) blocks.push({ type: 'image', mimeType: a.mime, data: a.data });
       }
       live = true;
-      const r = await call('session/prompt', { sessionId: session, prompt: blocks });
+      const r = await call('session/prompt', { sessionId: session, prompt: blocks }, 0);
       finish(r.stopReason === 'refusal' ? { error: 'Gemini refused to answer.' } : {});
     } catch (e) { finish(e.message === 'stopped' ? {} : { error: e.message }); }
   }
@@ -139,7 +160,7 @@ class AgyChat {
     const p = this.runs.get(id);
     if (!p) return;
     this.runs.delete(id);
-    if (process.platform === 'win32') { try { spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } } else p.kill();
+    killTree(p);
   }
 }
 

@@ -366,7 +366,8 @@ export class AiPanel {
     const attachments = files.filter((x) => x.kind !== 'text').map((f) => ({ name: f.name, mime: f.mime, data: toBase64(f.bytes) }));
     // a chat started with the other engine cannot be resumed by this one: it goes on as a new session
     const engine = this.engine;
-    if (chat.engine && chat.engine !== engine) chat.sessionId = null;
+    // (also older chats without an engine: their session belongs to Claude Code)
+    if (chat.sessionId && (chat.engine || 'claude') !== engine) chat.sessionId = null;
     chat.engine = engine;
     const k = { codex: 'cx', agy: 'ag' }[engine] || 'cc';
     window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model: this.cfg[k + 'Model'] || '', bin: this.cfg[k + 'Path'] || '' });
