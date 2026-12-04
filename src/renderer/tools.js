@@ -873,7 +873,7 @@ export class Tools {
     const box = h('div', { class: 'sel-box' },
       ...['nw', 'ne', 'sw', 'se'].map((corner) => h('div', { class: `sel-handle ${corner}`, dataset: { corner } })));
     // Anything except tables turns from just outside the bottom-right corner (the square itself resizes)
-    if (!items.some((it) => it.type === 'table')) box.append(h('div', { class: 'sel-rotate', title: 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)', 'aria-label': 'Rotate' }, h('span', { class: 'sel-rotate-ic', html: icon('rotate', 14) })));
+    if (!items.some((it) => it.type === 'table')) box.append(h('div', { class: 'sel-rotate', title: 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)', 'aria-label': 'Rotate' }, h('span', { class: 'sel-rotate-ic', html: icon('rotate', 30) })));
     const domEls = [
       ...texts.map((t) => view.el.querySelector(`.textbox-wrap[data-id="${t.id}"]`)),
       ...items.map((it) => view.el.querySelector(`.item[data-id="${it.id}"]`)),
