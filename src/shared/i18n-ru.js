@@ -432,8 +432,8 @@ const words = {
   'Region': 'Область', 'Window': 'Окно', 'Screen': 'Экран',
   // 1.9: built in, Codex, handwriting, study bar, bars
   'Built in': 'Встроенное', 'Part of StudyNotes, always on, nothing to download.': 'Часть StudyNotes: всегда включено, ничего не нужно скачивать.',
-  'Google (online, fast)': 'Google (онлайн, быстро)', 'Handwriting language': 'Язык рукописи',
-  'Google reads the pen strokes themselves – fast, also untidy writing; the words before go along so a sentence is read as one. Online, no account needed.': 'Google читает сами штрихи пера – быстро, и неаккуратный почерк тоже; предыдущие слова передаются вместе, так что предложение читается целиком. Онлайн, аккаунт не нужен.',
+  'Google (online, fast)': 'Google (онлайн, быстро)',
+  'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.': 'Google читает сами штрихи пера – быстро, и неаккуратный почерк тоже; немецкий или русский определяется сам, предыдущие слова передаются вместе, так что предложение читается целиком. Онлайн, аккаунт не нужен.',
   'Chat in StudyNotes': 'Чат в StudyNotes', 'Claude Code or ChatGPT (Codex), with your subscription': 'Claude Code или ChatGPT (Codex), с вашей подпиской', 'Chat with': 'Чат с', 'Find': 'Найти',
   'Install Codex: in a terminal run "npm install -g @openai/codex", then "codex" and sign in with your ChatGPT account (Free, Plus or Pro).': 'Установите Codex: в терминале выполните «npm install -g @openai/codex», затем «codex» и войдите в аккаунт ChatGPT (Free, Plus или Pro).',
   'Press Ctrl+J in a notebook: the chat opens on the right.': 'Нажмите Ctrl+J в тетради: справа откроется чат.', 'Model (optional)': 'Модель (необязательно)', 'Codex default': 'По умолчанию Codex', 'Codex path': 'Путь к Codex', 'Codex model': 'Модель Codex',
@@ -444,10 +444,16 @@ const words = {
   'items collected – Finish on the bar files them': 'собрано – «Завершить» на панели запишет в тетрадь', 'items are in the chat – Ctrl+E goes on': 'в чате – Ctrl+E продолжает', 'my note': 'моя заметка',
   'Study session: start, pause, go on (also in other apps)': 'Учебная сессия: начать, пауза, продолжить (и в других программах)', 'In a study session: a region / a window / the screen': 'В учебной сессии: область / окно / экран',
   'Rotate': 'Повернуть', 'More tools': 'Ещё инструменты', 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)': 'Повернуть (привязка к 0°, 90°, 180°, 270°; Shift – шаг 15°)', 'Duplicate (Ctrl+Shift+D)': 'Дублировать (Ctrl+Shift+D)',
+  'Update': 'Обновить', 'The installer is downloaded and started; StudyNotes closes (your notes are saved). Your notebooks stay as they are.': 'Установщик скачивается и запускается; StudyNotes закроется (заметки сохраняются). Ваши тетради останутся как есть.',
+  'The download was incomplete – try again.': 'Загрузка прервалась – попробуйте ещё раз.',
 };
 
 // Texts with numbers / names. [regex, replacement or function]
 const patterns = [
+  [/^Update to StudyNotes ([\w.-]+)\?$/, 'Обновить StudyNotes до $1?'],
+  [/^Update to ([\w.-]+)$/, 'Обновить до $1'],
+  [/^StudyNotes ([\w.-]+) is out – download and install it$/, 'Вышел StudyNotes $1 – скачать и установить'],
+  [/^The update could not be downloaded: (.*)$/s, 'Обновление не удалось скачать: $1'],
   [/^Downloading… (\d+) %$/, 'Загрузка… $1 %'],
   [/^Not installed \((\d+) MB download\)$/, 'Не установлено (загрузка $1 МБ)'],
   [/^Google changed (\d+) lines?$/, 'Google исправил строк: $1'],

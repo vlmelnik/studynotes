@@ -9,6 +9,26 @@ const COVER_COLORS = ['#3b6ea5', '#2f7d5b', '#b4483d', '#c98a2b', '#6b4fa0', '#2
 const PAPER_OPTIONS = PAPERS;
 
 export class LibraryView {
+  showUpdate(u) {
+    if (!u) return;
+    this.update = u;
+    this.updateBtn.hidden = false;
+    this.updateLabel.textContent = `Update to ${u.version}`;
+    this.updateBtn.title = `StudyNotes ${u.version} is out – download and install it`;
+  }
+
+  async installUpdate() {
+    const u = this.update;
+    if (!u || this.updateBtn.disabled) return;
+    if (!(await confirmDialog(`Update to StudyNotes ${u.version}?`, 'The installer is downloaded and started; StudyNotes closes (your notes are saved). Your notebooks stay as they are.', { okLabel: 'Update' }))) return;
+    this.updateBtn.disabled = true;
+    try { await window.api.installUpdate(); } catch (err) {
+      this.updateBtn.disabled = false;
+      this.updateLabel.textContent = `Update to ${u.version}`;
+      toast('The update could not be downloaded: ' + (err.message || err), { error: true, timeout: 8000 });
+    }
+  }
+
   constructor(app) {
     this.app = app;
     this.folder = '';
@@ -18,8 +38,15 @@ export class LibraryView {
     this.searchInput.addEventListener('input', debounce(() => this.runSearch(), 250));
     this.searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.searchInput.value = ''; this.runSearch(); } });
     const newBtn = h('button', { class: 'btn btn-primary', onclick: (e) => this.newMenu(e.currentTarget) }, h('span', { html: icon('plus', 18) }), 'New');
+    // a newer StudyNotes on GitHub: a button next to the title (hidden until then)
+    this.updateBtn = h('button', { class: 'btn update-btn', hidden: true, onclick: () => this.installUpdate() },
+      h('span', { html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>' }),
+      this.updateLabel = h('span', {}, 'Update'));
+    window.api.onUpdate((u) => this.showUpdate(u));
+    window.api.onUpdateProgress((p) => { this.updateLabel.textContent = `Downloading… ${Math.round(p * 100)} %`; });
+    window.api.getUpdate().then((u) => this.showUpdate(u)).catch(() => {});
     this.header = h('header', { class: 'lib-header' },
-      this.crumbs,
+      h('div', { class: 'lib-title' }, this.crumbs, this.updateBtn),
       h('div', { class: 'lib-actions' }, this.searchInput,
         h('button', { class: 'btn', title: 'Fill in form fields and sign a PDF', onclick: () => this.fillAndSign() }, h('span', { html: icon('fillSign', 18) }), 'Fill & sign'),
         h('button', { class: 'btn', onclick: () => this.importPdf() }, h('span', { html: icon('importPdf', 18) }), 'Import PDF'),

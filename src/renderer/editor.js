@@ -911,7 +911,7 @@ export class Editor {
         if (line) { line.st.push(st); line.y0 = Math.min(line.y0, r[0]); line.y1 = Math.max(line.y1, r[1]); } else lines.push({ y0: r[0], y1: r[1], st: [st] });
       }
       const out = [];
-      for (const l of lines) out.push((await window.api.inkGoogle(l.st.map((st) => st.p.filter((_, i) => i % 3 !== 2)), { lang: this.settings.inkLang || 'de', pre: out.join(' ') })).text);
+      for (const l of lines) out.push((await window.api.inkGoogle(l.st.map((st) => st.p.filter((_, i) => i % 3 !== 2)), { lang: 'auto', pre: out.join(' ') })).text);
       const text = out.filter(Boolean).join('\n').trim();
       if (text) return { text };
     } catch (err) { console.warn('Google strokes', err); }
