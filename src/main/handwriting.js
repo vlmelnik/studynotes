@@ -58,7 +58,7 @@ const fake = () => !!process.env.STUDYNOTES_FAKE_INK;
 /** Names of the handwriting recognizers Windows has. */
 async function recognizers() {
   if (fake()) return ['Fake Handwriting Recognizer'];
-  const r = await runPowerShell({ mode: 'list' }, 20000);
+  const r = await runPowerShell({ mode: 'list' });
   return r.recognizers || [];
 }
 
