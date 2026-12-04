@@ -44,7 +44,7 @@ function strokeLook(st) {
 // All pieces wind the same way and are filled together (non-zero rule).
 
 // How much the pressure changes the width (0 = not at all), per pen style.
-const THINNING = { ball: 0.3, fountain: 0.6, pencil: 0.25, marker: 0, brush: 0.75, neon: 0 };
+const THINNING = { ball: 0.3, fountain: 0.6, pencil: 0.25, marker: 0.25, brush: 0.75, neon: 0.25 };
 
 // Light touches already give a usable line (tablets report little pressure
 // for a light hand); full pressure stays the thickest.
@@ -55,7 +55,15 @@ function pressureCurve(p) {
 function strokeRadii(st, size) {
   const p = st.p, n = p.length / 3;
   const r = new Float64Array(n);
-  if (st.t === 'hl') { r.fill(size / 2); return r; }
+  if (st.t === 'hl') {
+    if (st.np || st.sh) { r.fill(size / 2); return r; }
+    // Gentle ±25 % width variation around base width (p = 0.5 → exact size/2).
+    for (let i = 0; i < n; i++) {
+      const pr = Math.min(1, Math.max(0, p[i * 3 + 2]));
+      r[i] = Math.max(size * 0.1, size * (0.5 + 0.33 * (pr - 0.5)));
+    }
+    return r;
+  }
   const style = st.ps || 'ball';
   const t = THINNING[style] ?? 0.3;
   // without real pressure (mouse): the fountain pen and brush get thinner

@@ -2,6 +2,9 @@
 // mode) a smooth glowing line while the button is held, which fades out as a
 // whole after release. Drawn on its own screen-sized canvas over the viewer –
 // nothing is saved to the page.
+import { SpeedPressure } from '../shared/speed-pressure.js';
+import { getLiveOutline, traceOutline } from '../shared/ink.js';
+
 const FADE_MS = 700;
 const RED = '#ff2d2d';
 
@@ -11,7 +14,7 @@ export class Laser {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'laser-canvas';
     this.ctx = this.canvas.getContext('2d');
-    this.trails = [];      // [{ pts: [{x,y}], up: release time or 0 }] in host CSS pixels
+    this.trails = [];      // [{ p: [x,y,pr,...], up: release time or 0 }] in host CSS pixels
     this.trail = null;
     this.dot = null;       // current pointer position
     this.active = false;   // button held
@@ -51,7 +54,14 @@ export class Laser {
     try { this.tools.viewer.scroller.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     const p = this.local(e);
     this.dot = p;
-    if (this.state.mode !== 'dot') { this.trail = { pts: [p], up: 0 }; this.trails.push(this.trail); }
+    if (this.state.mode !== 'dot') {
+      const speed = new SpeedPressure();
+      const isPen = e.pointerType === 'pen';
+      const raw = isPen && this.tools.penHasPressure && e.pressure > 0 ? e.pressure : null;
+      const pr = speed.push(e.clientX, e.clientY, e.timeStamp || performance.now(), raw);
+      this.trail = { p: [p.x, p.y, pr], speed, isPen, up: 0, cache: null };
+      this.trails.push(this.trail);
+    }
     this.kick();
   }
 
@@ -61,9 +71,12 @@ export class Laser {
     if (this.active && this.trail) {
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       for (const ev of evs.length ? evs : [e]) {
+        this.tools.notePen(ev);
+        const raw = this.trail.isPen && this.tools.penHasPressure && ev.pressure > 0 ? ev.pressure : null;
+        const pr = this.trail.speed.push(ev.clientX, ev.clientY, ev.timeStamp || performance.now(), raw);
         const q = this.local(ev);
-        const last = this.trail.pts[this.trail.pts.length - 1];
-        if (Math.hypot(q.x - last.x, q.y - last.y) >= 1.5) this.trail.pts.push(q);
+        const pts = this.trail.p;
+        if (Math.hypot(q.x - pts[pts.length - 3], q.y - pts[pts.length - 2]) >= 1.5) pts.push(q.x, q.y, pr);
       }
     }
     this.kick();
@@ -89,18 +102,12 @@ export class Laser {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.frame());
   }
 
-  // One smooth path through the points (quadratic curves through midpoints).
-  path(pts) {
-    const p = new Path2D();
-    p.moveTo(pts[0].x, pts[0].y);
-    if (pts.length === 1) { p.lineTo(pts[0].x + 0.1, pts[0].y); return p; }
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) / 2, my = (pts[i].y + pts[i + 1].y) / 2;
-      p.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-    }
-    const l = pts[pts.length - 1];
-    p.lineTo(l.x, l.y);
-    return p;
+  // Variable-width outer glow and inner core outlines (cached per point count).
+  trailPaths(t) {
+    if (t.cache && t.cache.n === t.p.length) return t.cache;
+    const build = (s) => { const p = new Path2D(); traceOutline(getLiveOutline({ t: 'hl', rd: 1, s, p: t.p }), p); return p; };
+    t.cache = { n: t.p.length, outer: build(6), inner: build(2) };
+    return t.cache;
   }
 
   frame() {
@@ -112,21 +119,17 @@ export class Laser {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const now = performance.now();
     this.trails = this.trails.filter((t) => !t.up || now - t.up < FADE_MS);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
     for (const t of this.trails) {
       const alpha = t.up ? 1 - (now - t.up) / FADE_MS : 1;
-      const p = this.path(t.pts);
+      const { outer, inner } = this.trailPaths(t);
       ctx.globalAlpha = alpha;
       ctx.shadowColor = RED;
       ctx.shadowBlur = 14;
-      ctx.strokeStyle = RED;
-      ctx.lineWidth = 6;
-      ctx.stroke(p);
+      ctx.fillStyle = RED;
+      ctx.fill(outer);
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,.9)';
-      ctx.lineWidth = 2;
-      ctx.stroke(p);
+      ctx.fillStyle = 'rgba(255,255,255,.9)';
+      ctx.fill(inner);
     }
     ctx.globalAlpha = 1;
     if (this.dot && this.tools.tool === 'laser') {

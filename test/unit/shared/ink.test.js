@@ -24,3 +24,36 @@ test('1.6.1: a line never changes while it is drawn (pieces stay as they were)',
     assert.deepStrictEqual(JSON.parse(JSON.stringify(full.slice(0, keep))), JSON.parse(JSON.stringify(part.slice(0, keep))), ps);
   }
 });
+
+test('all drawing tools vary width with stored pressure while legacy np strokes stay uniform', () => {
+  const ink = require('../../../src/shared/ink');
+  const heightOf = (outline) => {
+    let y0 = Infinity, y1 = -Infinity;
+    for (const q of outline) {
+      if (q.circle) { y0 = Math.min(y0, q.circle[1] - q.circle[2]); y1 = Math.max(y1, q.circle[1] + q.circle[2]); }
+      else for (const pt of q) { y0 = Math.min(y0, pt[1]); y1 = Math.max(y1, pt[1]); }
+    }
+    return y1 - y0;
+  };
+  const line = (pr) => [10, 50, pr, 60, 50, pr, 110, 50, pr];
+
+  // Highlighter: slow (high p) wider than fast (low p), within ~±25 % of base width; legacy np stays exact base width
+  const hlSlow = heightOf(ink.getOutline({ t: 'hl', s: 12, c: '#ff0', p: line(0.88) }));
+  const hlMid = heightOf(ink.getOutline({ t: 'hl', s: 12, c: '#ff0', p: line(0.5) }));
+  const hlFast = heightOf(ink.getOutline({ t: 'hl', s: 12, c: '#ff0', p: line(0.12) }));
+  const hlOld = heightOf(ink.getOutline({ t: 'hl', s: 12, c: '#ff0', np: 1, p: line(0.88) }));
+  assert.ok(hlSlow > hlMid && hlMid > hlFast, `hl widths: ${hlSlow} > ${hlMid} > ${hlFast}`);
+  assert.ok(Math.abs(hlMid - 12) < 0.1 && Math.abs(hlOld - 12) < 0.1, `hl mid=${hlMid} old=${hlOld}`);
+  assert.ok(hlSlow <= 12 * 1.3 && hlFast >= 12 * 0.7, `hl gentle range: ${hlFast}..${hlSlow}`);
+
+  // All pen styles (including marker and neon): high p wider than low p; legacy np stays uniform for ball/marker/neon/pencil
+  for (const ps of ['ball', 'fountain', 'pencil', 'marker', 'brush', 'neon']) {
+    const wide = heightOf(ink.getOutline({ t: 'pen', ps, s: 4, c: '#000', p: line(0.88) }));
+    const thin = heightOf(ink.getOutline({ t: 'pen', ps, s: 4, c: '#000', p: line(0.12) }));
+    assert.ok(wide > thin, `${ps}: wide ${wide} should exceed thin ${thin}`);
+  }
+  for (const ps of ['ball', 'pencil', 'marker', 'neon']) {
+    const oldW = heightOf(ink.getOutline({ t: 'pen', ps, s: 4, c: '#000', np: 1, p: line(0.5) }));
+    assert.ok(Math.abs(oldW - 4) < 0.1, `legacy np ${ps}: ${oldW}`);
+  }
+});
