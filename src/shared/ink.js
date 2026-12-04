@@ -56,7 +56,8 @@ function strokeRadii(st, size) {
   const p = st.p, n = p.length / 3;
   const r = new Float64Array(n);
   if (st.t === 'hl') {
-    if (st.np || st.sh) { r.fill(size / 2); return r; }
+    // (only lines drawn with speed width – sp – vary: older highlights stay as they were)
+    if (st.np || st.sh || !st.sp) { r.fill(size / 2); return r; }
     // Gentle ±25 % width variation around base width (p = 0.5 → exact size/2).
     for (let i = 0; i < n; i++) {
       const pr = Math.min(1, Math.max(0, p[i * 3 + 2]));
@@ -65,7 +66,8 @@ function strokeRadii(st, size) {
     return r;
   }
   const style = st.ps || 'ball';
-  const t = THINNING[style] ?? 0.3;
+  // marker and neon vary only on lines drawn with speed width (older ones keep one width)
+  const t = (style === 'marker' || style === 'neon') && !st.sp ? 0 : THINNING[style] ?? 0.3;
   // without real pressure (mouse): the fountain pen and brush get thinner
   // when the line goes fast, like ink running out
   const simulate = st.np && (style === 'fountain' || style === 'brush');

@@ -579,7 +579,8 @@ export class Tools {
   // Freehand strokes always carry pressure values (real+speed or speed-simulated);
   // only straight highlighter lines and snapped shapes stay uniform (np: 1).
   pressureRule(c) {
-    if (c.straight || c.snapped) c.st.np = 1; else delete c.st.np;
+    // sp: the width follows speed / pressure (lines from before it keep their old look)
+    if (c.straight || c.snapped) { c.st.np = 1; delete c.st.sp; } else { delete c.st.np; c.st.sp = 1; }
   }
 
   requestLive() {

@@ -105,7 +105,7 @@ export class Laser {
   // Variable-width outer glow and inner core outlines (cached per point count).
   trailPaths(t) {
     if (t.cache && t.cache.n === t.p.length) return t.cache;
-    const build = (s) => { const p = new Path2D(); traceOutline(getLiveOutline({ t: 'hl', rd: 1, s, p: t.p }), p); return p; };
+    const build = (s) => { const p = new Path2D(); traceOutline(getLiveOutline({ t: 'hl', sp: 1, rd: 1, s, p: t.p }), p); return p; };
     t.cache = { n: t.p.length, outer: build(6), inner: build(2) };
     return t.cache;
   }
