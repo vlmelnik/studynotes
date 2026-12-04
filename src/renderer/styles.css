@@ -624,9 +624,10 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 /* delete = red everywhere */
 .icon-btn.danger, .icon-btn.danger .ic, .menu-item.danger .mi-icon, .tb-btn.danger { color: #e5484d; }
 /* pictures: rotate handle, transparency */
-.sel-rotate { position: absolute; right: -28px; bottom: -28px; width: 22px; height: 22px; border-radius: 50%; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M16 5A11 11 0 0 1 5 16M13 8l3-3 3 3M8 13l-3 3 3 3' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16 5A11 11 0 0 1 5 16M13 8l3-3 3 3M8 13l-3 3 3 3' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, grab; }
-.sel-rotate-ic { position: absolute; inset: 2px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: var(--accent); border: 1.5px solid var(--accent); opacity: 0; transform: scale(.6); transition: opacity .12s, transform .12s; pointer-events: none; }
-.sel-rotate-ic .ic { stroke-width: 2.2; }
+.sel-rotate { position: absolute; right: -34px; bottom: -34px; width: 32px; height: 32px; border-radius: 50%; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M5 19A14 14 0 0 0 19 5M8.5 15.5L5 19l3.5 3.5M15.5 8.5L19 5l3.5 3.5' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M5 19A14 14 0 0 0 19 5M8.5 15.5L5 19l3.5 3.5M15.5 8.5L19 5l3.5 3.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, grab; }
+/* just the curved double arrow (no circle): it appears when the pointer is over the spot */
+.sel-rotate-ic { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent); filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #fff); opacity: 0; transform: scale(.7) rotate(-20deg); transition: opacity .12s, transform .15s; pointer-events: none; }
+.sel-rotate-ic .ic { stroke-width: 2.4; }
 .sel-rotate:hover .sel-rotate-ic { opacity: 1; transform: none; }
 .img-item img { transform-origin: 50% 50%; }
 .opacity-box { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; }
