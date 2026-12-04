@@ -26,6 +26,43 @@ export function mathDefinition(host) {
     toHtml(value, { display } = {}) {
       return katex.renderToString(value, options(display));
     },
+    // One click: the formula itself becomes editable (MathLive) – the caret where it was clicked,
+    // Enter or a click elsewhere keeps the change, Esc drops it. The stored value stays LaTeX.
+    async editInPlace(el, value, { at } = {}) {
+      const { MathfieldElement } = await import('mathlive');
+      // KaTeX's fonts are already loaded (the same files); no sounds
+      MathfieldElement.fontsDirectory = null;
+      MathfieldElement.soundsDirectory = null;
+      const was = el.getBoundingClientRect(); // (the set formula, before the editor takes its place)
+      return new Promise((resolve) => {
+        const mf = new MathfieldElement();
+        mf.mathVirtualKeyboardPolicy = 'manual';
+        mf.className = 'rich-paste-mathfield';
+        mf.value = value;
+        el.replaceChildren(mf);
+        let done = false;
+        const end = (v) => { if (done) return; done = true; resolve(v); };
+        // (capture: MathLive never sees Enter / Esc; other keys go to it)
+        mf.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); end(mf.value); }
+        }, { capture: true });
+        mf.addEventListener('focusout', () => end(mf.value));
+        requestAnimationFrame(() => {
+          mf.focus();
+          if (at) {
+            // the same place in the editor, which is a little wider than the set formula
+            // (the formula inside the field: the field has padding round it)
+            const inner = mf.shadowRoot && mf.shadowRoot.querySelector('.ML__latex');
+            const now = (inner || mf).getBoundingClientRect();
+            const x = was.width ? now.left + ((at.x - was.left) / was.width) * now.width : at.x;
+            // (the height matters too: a subscript sits lower than the line)
+            const y = was.height ? now.top + ((at.y - was.top) / was.height) * now.height : at.y;
+            const off = mf.getOffsetFromPoint(x, y);
+            if (off >= 0) mf.position = off;
+          }
+        });
+      });
+    },
     async edit(value) {
       let input = value;
       let marker = '';

@@ -469,23 +469,50 @@ export const objectsMixin = {
       this.textBar.update();
     });
     el.addEventListener('input', () => { this.syncTextFromDom(pageId, id, el); this.textBar.schedulePosition(); });
-    // Double-click on an extension's inline element (a formula …): edit its value.
-    el.addEventListener('dblclick', async (e) => {
-      const sp = e.target.closest && e.target.closest('span[data-x][data-rendered]');
-      if (!sp || !el.contains(sp)) return;
-      e.preventDefault(); e.stopPropagation();
-      const v = await extensions.editInline(sp);
-      if (v === null || v === sp.dataset.v) return;
-      const before = this.pageData(pageId);
+    // An extension's inline element (a formula …) got a new value: show it, keep it (one undo step)
+    const setInline = (sp, v) => {
       const t0 = find();
-      sp.dataset.v = v;
+      if (v !== null && v !== sp.dataset.v) sp.dataset.v = v;
       delete sp.dataset.rendered;
       extensions.renderInline(el, { color: t0 && t0.c, fontSize: t0 && t0.fs });
+      if (v === null) return;
       if (this.textEdit && this.textEdit.id === id) { this.syncTextFromDom(pageId, id, el); return; }
+      const before = this.pageData(pageId);
       const html = sanitizeHtml(el.innerHTML);
       this.commit(pageId, before, { ...before, texts: before.texts.map((t) => (t.id === id ? { ...t, html, text: richToPlain(html) } : t)) });
+    };
+    // While the box is edited, one click on a formula edits it in place (the caret where it was
+    // clicked); a double-click opens its source. (the click waits a moment for a second one)
+    let clickTimer = 0;
+    el.addEventListener('click', (e) => {
+      const sp = e.target.closest && e.target.closest('span[data-x][data-rendered]');
+      if (!sp || !el.contains(sp) || sp.dataset.inplace || !extensions.canEditInPlace(sp)) return;
+      if (!this.textEdit || this.textEdit.id !== id || e.detail > 1) return;
+      const at = { x: e.clientX, y: e.clientY };
+      clearTimeout(clickTimer);
+      clickTimer = setTimeout(async () => {
+        sp.dataset.inplace = '1';
+        const v = await extensions.editInlineInPlace(sp, at);
+        // Enter / Esc (the focus is still in the formula, or elsewhere in the box): typing goes on in the box;
+        // a click elsewhere: editing ends there
+        const inside = el.contains(document.activeElement);
+        delete sp.dataset.inplace;
+        setInline(sp, v);
+        if (inside) el.focus();
+        else if (this.textEdit && this.textEdit.id === id) { wrap.classList.remove('editing'); this.finishTextEdit(); }
+      }, 260);
+    });
+    el.addEventListener('dblclick', async (e) => {
+      const sp = e.target.closest && e.target.closest('span[data-x][data-rendered]');
+      if (!sp || !el.contains(sp) || sp.dataset.inplace) return;
+      clearTimeout(clickTimer);
+      e.preventDefault(); e.stopPropagation();
+      const v = await extensions.editInline(sp);
+      if (v !== null && v !== sp.dataset.v) setInline(sp, v);
     });
     el.addEventListener('blur', (e) => {
+      // focus went into a formula being edited in place: the box is still being edited
+      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
       wrap.classList.remove('editing');
       // Clicking into the text bar (e.g. the size field) keeps editing alive.
       if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.text-bar, .tool-options, .menu')) return;
