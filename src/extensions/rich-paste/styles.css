@@ -2,3 +2,7 @@
 .rich-paste-math[data-display="1"] { display: block; text-align: center; }
 .rich-paste-math .katex-display { margin: 0; }
 .rich-paste-math .katex-error { white-space: pre-wrap; }
+
+/* a formula edited in place (MathLive): looks like the formula, a thin frame shows it is being edited */
+math-field.rich-paste-mathfield { display: inline-block; min-width: 1em; font-size: inherit; color: inherit; background: transparent; border: 0; padding: 0 2px; border-radius: 3px; outline: 1px dashed currentColor; outline-offset: 1px; --caret-color: currentColor; --selection-background-color: rgba(47, 95, 158, .25); --contains-highlight-background-color: rgba(128, 128, 128, .18); }
+math-field.rich-paste-mathfield::part(menu-toggle), math-field.rich-paste-mathfield::part(virtual-keyboard-toggle) { display: none; }

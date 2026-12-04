@@ -68,7 +68,8 @@ class App {
     window.addEventListener('paste', (e) => {
       if (!this.active || document.querySelector('.modal-backdrop')) return;
       const f = document.activeElement;
-      if (f && (f.isContentEditable || f.tagName === 'INPUT' || f.tagName === 'TEXTAREA')) return;
+      // (a formula being edited – MathLive – takes its own paste)
+      if (f && (f.isContentEditable || f.tagName === 'INPUT' || f.tagName === 'TEXTAREA' || f.tagName === 'MATH-FIELD')) return;
       if (e.target && e.target.isContentEditable && e.target === f) return;
       this.active.onPaste(e);
     }, true);

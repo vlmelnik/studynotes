@@ -11,7 +11,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..', '..', 'src', 'extensions');
 // packages an extension may import (added to package.json by the maintainer)
-const PACKAGES = ['katex'];
+const PACKAGES = ['katex', 'mathlive'];
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 

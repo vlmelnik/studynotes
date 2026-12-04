@@ -327,6 +327,22 @@ class ExtensionHost {
     } catch (err) { console.error(`[extensions] ${x.id}: edit`, err); return null; }
   }
 
+  /** Can this element be edited in place (its extension has editInPlace)? */
+  canEditInPlace(el) {
+    const x = this.inline.get(el.dataset.x);
+    return !!(x && typeof x.def.editInPlace === 'function');
+  }
+
+  /** One click on a rendered element: its extension edits it where it is; the new value or null. */
+  async editInlineInPlace(el, at) {
+    const x = this.inline.get(el.dataset.x);
+    if (!x || typeof x.def.editInPlace !== 'function') return null;
+    try {
+      const v = await x.def.editInPlace(el, el.dataset.v || '', { display: el.dataset.display === '1', at });
+      return typeof v === 'string' ? v : null;
+    } catch (err) { console.error(`[extensions] ${x.id}: editInPlace`, err); return null; }
+  }
+
   inlineToHtml(kind, value, display) {
     const x = this.inline.get(kind);
     if (x && typeof x.def.toHtml === 'function') { try { return String(x.def.toHtml(value, { display })); } catch (err) { console.error(err); } }
