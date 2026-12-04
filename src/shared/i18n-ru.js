@@ -432,8 +432,8 @@ const words = {
   'Region': 'Область', 'Window': 'Окно', 'Screen': 'Экран',
   // 1.9: built in, Codex, handwriting, study bar, bars
   'Built in': 'Встроенное', 'Part of StudyNotes, always on, nothing to download.': 'Часть StudyNotes: всегда включено, ничего не нужно скачивать.',
-  'Google (online, fast)': 'Google (онлайн, быстро)', 'Handwriting language': 'Язык рукописи',
-  'Google reads the pen strokes themselves – fast, also untidy writing; the words before go along so a sentence is read as one. Online, no account needed.': 'Google читает сами штрихи пера – быстро, и неаккуратный почерк тоже; предыдущие слова передаются вместе, так что предложение читается целиком. Онлайн, аккаунт не нужен.',
+  'Google (online, fast)': 'Google (онлайн, быстро)',
+  'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.': 'Google читает сами штрихи пера – быстро, и неаккуратный почерк тоже; немецкий или русский определяется сам, предыдущие слова передаются вместе, так что предложение читается целиком. Онлайн, аккаунт не нужен.',
   'Chat in StudyNotes': 'Чат в StudyNotes', 'Claude Code or ChatGPT (Codex), with your subscription': 'Claude Code или ChatGPT (Codex), с вашей подпиской', 'Chat with': 'Чат с', 'Find': 'Найти',
   'Install Codex: in a terminal run "npm install -g @openai/codex", then "codex" and sign in with your ChatGPT account (Free, Plus or Pro).': 'Установите Codex: в терминале выполните «npm install -g @openai/codex», затем «codex» и войдите в аккаунт ChatGPT (Free, Plus или Pro).',
   'Press Ctrl+J in a notebook: the chat opens on the right.': 'Нажмите Ctrl+J в тетради: справа откроется чат.', 'Model (optional)': 'Модель (необязательно)', 'Codex default': 'По умолчанию Codex', 'Codex path': 'Путь к Codex', 'Codex model': 'Модель Codex',
