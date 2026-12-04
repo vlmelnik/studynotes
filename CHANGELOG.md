@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Rotate handle: curved double-headed arrow icon and matching cursor just outside the bottom-right corner of a selection.
 - Study session: a right click on a picture (any app, e.g. a picture in the browser) collects it – no menu; anywhere else the right click works as usual. Copied text keeps being collected after a clipboard read that hangs or finds the clipboard busy; if the gesture helper stops, the clipboard is watched instead. What the helper reports goes to study/hook.log.
 - Reference reader (⋯ menu → Reader): a PDF in a small window that stays on top of everything – scroll, zoom, select and copy text – or next to the notes in the main window. "Dock" glides the window into the main window, "Undock" glides it back out; drag the divider, swap the sides.
 - Study session, round 3: Ctrl+E works in every app – starts at once (no dialog), pauses (what was collected waits in the notebook's chat) and goes on with the same session; only Finish opens the review. The bar is small and half see-through: time, count, a mic for spoken notes, Finish. Ctrl + drag: a region (the screen darkens at once now), Alt + click: a window, Alt+S: the whole screen. Copy image in the browser is read in more forms; formats that still are not are written to a log.
