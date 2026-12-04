@@ -805,9 +805,14 @@ let chat = null;
 const { CodexChat } = require('./codex-chat');
 let codex = null;
 // engine 'codex': the same chat with ChatGPT through the user's Codex CLI (src/main/codex-chat.js)
+// engine 'agy': Google Gemini through the user's Antigravity CLI over ACP (src/main/agy-chat.js)
+const { AgyChat } = require('./agy-chat');
+let agy = null;
 const chatInst = (engine) => (engine === 'codex'
   ? (codex ||= new CodexChat({ dir: path.join(app.getPath('userData'), 'codex-chat'), bridge: mcpEntry }))
-  : (chat ||= new ClaudeCodeChat({ dir: path.join(app.getPath('userData'), 'claude-chat'), bridge: mcpEntry })));
+  : engine === 'agy'
+    ? (agy ||= new AgyChat({ dir: path.join(app.getPath('userData'), 'agy-chat'), bridge: mcpEntry }))
+    : (chat ||= new ClaudeCodeChat({ dir: path.join(app.getPath('userData'), 'claude-chat'), bridge: mcpEntry })));
 const chatEngine = new Map(); // run id → engine (for Stop)
 handle('chat:info', (bin, engine) => chatInst(engine).info(bin));
 handle('chat:send', (id, req) => {
