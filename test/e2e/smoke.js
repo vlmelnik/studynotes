@@ -27,6 +27,13 @@ const { at } = require('./harness/page');
   await win.waitForTimeout(600);
   const pages = await ed(() => window.__app.active.pages.length);
   check('notebook: created and opened with its pages', pages === 2, `${pages} pages`);
+  const endBtn = await win.evaluate(() => {
+    const btn = document.querySelector('.page-end-btn'), svg = btn && btn.querySelector('.page-end-plus svg');
+    if (!btn || !svg) return null;
+    const b = btn.getBoundingClientRect(), s = svg.getBoundingClientRect();
+    return { dx: Math.abs((s.left + s.right) / 2 - (b.left + b.right) / 2), dy: Math.abs((s.top + s.bottom) / 2 - (b.top + b.bottom) / 2) };
+  });
+  check('new page button: + icon is centred in its circle', !!endBtn && endBtn.dx < 0.5 && endBtn.dy < 0.5, JSON.stringify(endBtn));
   await win.keyboard.press('p');
   const [x0, y0] = await at(ed, 100, 200);
   await win.mouse.move(x0, y0);

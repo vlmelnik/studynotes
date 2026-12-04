@@ -638,9 +638,10 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 .addpage-pos { display: flex; gap: 6px; padding: 4px 10px 8px; }
 .addpage-list { max-height: 60vh; overflow: auto; }
 .page-end { position: absolute; height: 110px; display: grid; place-items: center; pointer-events: none; }
-.page-end-btn { pointer-events: auto; position: relative; width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .18); cursor: pointer; color: var(--accent); display: grid; place-items: center; }
+.page-end-btn { pointer-events: auto; position: relative; width: 48px; height: 48px; padding: 0; border-radius: 50%; border: 0; background: var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .18); cursor: pointer; color: var(--accent); display: grid; place-items: center; line-height: 1; }
 .page-end-btn:hover { transform: scale(1.06); }
-.page-end-plus svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
+.page-end-plus { display: grid; place-items: center; }
+.page-end-plus svg { display: block; width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
 .page-end-ring { position: absolute; inset: -2px; }
 .page-end-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .page-end-ring circle { fill: none; stroke-width: 3; }
