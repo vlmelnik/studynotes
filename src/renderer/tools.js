@@ -1082,8 +1082,7 @@ export class Tools {
       this.cur.a0 = Math.atan2(e.clientY - this.cur.center[1], e.clientX - this.cur.center[0]);
       this.cur.delta = 0;
     }
-    sel.bar.classList.add('held');
-    if (this.editor.textBar) this.editor.textBar.hold(true);
+    // (the bars fade only once it really moves: a plain click must not make them blink)
     // what is being dragged stays above the neighbouring pages
     sel.view.el.classList.add('drag-front');
     this.cur.frontEl = sel.view.el;
@@ -1095,6 +1094,11 @@ export class Tools {
     if (!this.sel) return; // selection was dropped (e.g. undo) while dragging
     const z = this.viewer.zoom, sc = this.viewer.scroller;
     c.last = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    if (!c.held && Math.hypot(e.clientX - c.start[0], e.clientY - c.start[1]) > 3) {
+      c.held = true;
+      this.sel.bar.classList.add('held');
+      if (this.editor.textBar) this.editor.textBar.hold(true);
+    }
     // (the document may scroll under the pointer while dragging: see edgeScroll)
     const dx = (e.clientX - c.start[0] + sc.scrollLeft - c.scroll0[0]) / z, dy = (e.clientY - c.start[1] + sc.scrollTop - c.scroll0[1]) / z;
     if (c.mode === 'rotate') {
@@ -1156,7 +1160,7 @@ export class Tools {
     const sel = this.sel;
     if (!sel) return;
     if (this.sel && this.sel.bar) this.sel.bar.classList.remove('held');
-    if (this.editor.textBar) setTimeout(() => this.editor.textBar.hold(false), 0);
+    if (c.held && this.editor.textBar) setTimeout(() => this.editor.textBar.hold(false), 0);
     if (c.mode === 'rotate') {
       if (cancelled || !c.delta) { this.previewRotation(0, c.pc); this.positionSelection(); return; }
       return this.rotateSelection(c.delta, c.pc);

@@ -27,6 +27,9 @@ const handwriting = require('./handwriting');
 const DIST = path.join(__dirname, '..', '..', 'dist');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
 const TEST_MODE = !!process.env.STUDYNOTES_TEST;
+// e2e on a desktop someone works at: windows far off the screen and never focused
+const OFFSCREEN = TEST_MODE && !!process.env.STUDYNOTES_E2E_OFFSCREEN;
+if (OFFSCREEN) app.on('browser-window-created', (_e, w) => { const b = w.getBounds(); w.setBounds({ ...b, x: -30000 + b.x, y: b.y }); });
 
 if (TEST_MODE) app.disableHardwareAcceleration();
 if (process.env.STUDYNOTES_USERDATA) app.setPath('userData', process.env.STUDYNOTES_USERDATA);
@@ -134,7 +137,7 @@ function createWindow() {
     },
   });
   if (config.maximized && !TEST_MODE) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => (OFFSCREEN ? win.showInactive() : win.show()));
   win.loadURL('sn://app/index.html');
   win.on('closed', () => { try { reader.close(); } catch { /* not created */ } });
 
