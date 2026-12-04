@@ -2,11 +2,13 @@
 #   Ctrl + drag with the left button  -> a region screenshot (the drag is not
 #                                        passed on to the app below)
 #   Alt + click on a window           -> that window (its rectangle on screen)
+#   right click on a picture          -> that picture (UI Automation; no menu)
 #   drag to select / double-click     -> StudyNotes presses Ctrl+C for you, so
 #                                        the selection is collected (not in
 #                                        terminals, where Ctrl+C stops a program)
 # Lines on stdout:  ready | snip-start x y | snip-move x y | snip-end x y |
-#                   window x y w h | copied | clip   (physical screen pixels;
+#                   window x y w h | image x y w h | copied | clip
+#                   (physical screen pixels;
 #                   clip: the clipboard changed)
 # Lines on stdin:   on | off  (a paused session keeps the hook, but it does nothing)
 # With STUDY_HOOK_CHECK set it only compiles and exits.
@@ -46,8 +48,48 @@ public static class StudyHook {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
-  const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_MOUSEMOVE = 0x200;
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
+
+  const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_MOUSEMOVE = 0x200, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205;
   static HookProc keep;
+  static readonly object rightLock = new object();
+  static bool rightDeciding, rightUpSeen;
+
+  // what is under the mouse (UI Automation): a picture -> its rectangle, else null
+  static string PictureAt(POINT p) {
+    try {
+      uint pid; GetWindowThreadProcessId(WindowFromPoint(p), out pid);
+      string n = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      if (n == "studynotes" || n == "electron") return null;
+      var pt = new System.Windows.Point(p.x, p.y);
+      for (int tries = 0; tries < 2; tries++) {
+        var e = System.Windows.Automation.AutomationElement.FromPoint(pt);
+        // a browser builds its accessibility tree on the first question: ask once more
+        if (e == null) return null;
+        var ct = e.Current.ControlType;
+        if (tries == 0 && (ct == System.Windows.Automation.ControlType.Pane || ct == System.Windows.Automation.ControlType.Document)) { System.Threading.Thread.Sleep(150); continue; }
+        if (ct != System.Windows.Automation.ControlType.Image) return null;
+        var r = e.Current.BoundingRectangle;
+        if (r.IsEmpty || r.Width < 16 || r.Height < 16) return null;
+        return "image " + (int)r.X + " " + (int)r.Y + " " + (int)r.Width + " " + (int)r.Height;
+      }
+    } catch { }
+    return null;
+  }
+
+  // right click while collecting: a picture is collected (no menu), anything else gets its click back
+  static void Right(POINT p) {
+    string pic = null;
+    var t = new System.Threading.Thread(() => { pic = PictureAt(p); });
+    t.IsBackground = true; t.Start();
+    bool done = t.Join(1200);
+    lock (rightLock) {
+      rightDeciding = false;
+      if (done && pic != null) { Say(pic); return; }
+      mouse_event(0x0008, 0, 0, 0, IntPtr.Zero); // right down
+      if (rightUpSeen) mouse_event(0x0010, 0, 0, 0, IntPtr.Zero); // right up (else the real one follows)
+    }
+  }
   static bool snipping;
   static int downX, downY, lastDownTime, lastMove;
   static bool down, altClick;
@@ -103,6 +145,13 @@ public static class StudyHook {
       if (!injected && active) {
         bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0;
         bool alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
+        if (msg == WM_RBUTTONDOWN && !alt && !ctrl) {
+          lock (rightLock) { rightDeciding = true; rightUpSeen = false; }
+          var pt = m.pt;
+          var th = new System.Threading.Thread(() => Right(pt)); th.IsBackground = true; th.Start();
+          return (IntPtr)1;
+        }
+        if (msg == WM_RBUTTONUP) lock (rightLock) { if (rightDeciding) { rightUpSeen = true; return (IntPtr)1; } }
         if (msg == WM_LBUTTONDOWN && alt && !ctrl) { altClick = true; Key(0xE8); Window(m.pt); return (IntPtr)1; }
         if (altClick && msg == WM_LBUTTONUP) { altClick = false; return (IntPtr)1; }
         if (msg == WM_LBUTTONDOWN && ctrl) { snipping = true; Say("snip-start " + m.pt.x + " " + m.pt.y); return (IntPtr)1; }
@@ -134,6 +183,6 @@ public static class StudyHook {
   }
 }
 '@
-Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms
+Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
 if ($env:STUDY_HOOK_CHECK) { [Console]::Out.WriteLine('compiled'); exit 0 }
 [StudyHook]::Run()
