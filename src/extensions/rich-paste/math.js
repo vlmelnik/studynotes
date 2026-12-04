@@ -33,20 +33,29 @@ export function mathDefinition(host) {
       // KaTeX's fonts are already loaded (the same files); no sounds
       MathfieldElement.fontsDirectory = null;
       MathfieldElement.soundsDirectory = null;
-      const was = el.getBoundingClientRect(); // (the set formula, before the editor takes its place)
+      // the set formula, before the editor takes its place (a display formula: the formula, not its whole line)
+      const was = (el.querySelector('.katex-html') || el).getBoundingClientRect();
       return new Promise((resolve) => {
         const mf = new MathfieldElement();
         mf.mathVirtualKeyboardPolicy = 'manual';
         mf.className = 'rich-paste-mathfield';
         mf.value = value;
+        mf.dataset.start = mf.getValue('latex-without-placeholders');
         el.replaceChildren(mf);
         let done = false;
-        const end = (v) => { if (done) return; done = true; resolve(v); };
+        // unchanged: null (MathLive writes LaTeX its own way – a mere click must not rewrite the formula)
+        const end = (keep) => {
+          if (done) return;
+          done = true;
+          const v = keep ? mf.getValue('latex-without-placeholders') : null;
+          resolve(v === null || v === mf.dataset.start ? null : v);
+        };
         // (capture: MathLive never sees Enter / Esc; other keys go to it)
         mf.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); end(mf.value); }
+          if (e.isComposing || mf.mode === 'latex') return; // (typing a command or with an IME: MathLive's own keys)
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); end(true); }
         }, { capture: true });
-        mf.addEventListener('focusout', () => end(mf.value));
+        mf.addEventListener('focusout', () => end(true));
         requestAnimationFrame(() => {
           mf.focus();
           if (at) {

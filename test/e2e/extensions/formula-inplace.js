@@ -60,6 +60,16 @@ const { launch } = require('../harness/app');
     await field.waitFor({ state: 'detached' });
     check('Esc drops the change', !(await formula.getAttribute('data-v')).includes('9'));
 
+    // a click into a formula without a change leaves its LaTeX exactly as it was
+    const before = await formula.getAttribute('data-v');
+    const r3 = await formula.boundingBox();
+    await win.mouse.click(r3.x + r3.width / 2, r3.y + r3.height / 2);
+    await field.waitFor();
+    await win.waitForFunction(() => document.activeElement && document.activeElement.tagName === 'MATH-FIELD');
+    await win.keyboard.press('Enter');
+    await field.waitFor({ state: 'detached' });
+    check('a click without a change does not rewrite the formula', await formula.getAttribute('data-v') === before);
+
     // the user's example: the caret right after the subscript 1, delete it, write 2 – still a subscript
     const sub = await formula.locator('.katex-html .msupsub .mord').first().boundingBox(); // the glyph 1 itself
     await win.mouse.click(sub.x + sub.width - 1, sub.y + sub.height / 2);

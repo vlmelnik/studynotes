@@ -491,6 +491,8 @@ export const objectsMixin = {
       const at = { x: e.clientX, y: e.clientY };
       clearTimeout(clickTimer);
       clickTimer = setTimeout(async () => {
+        // (the box may have stopped being edited in the meantime)
+        if (this.destroyed || !sp.isConnected || !this.textEdit || this.textEdit.id !== id) return;
         sp.dataset.inplace = '1';
         const v = await extensions.editInlineInPlace(sp, at);
         // Enter / Esc (the focus is still in the formula, or elsewhere in the box): typing goes on in the box;
@@ -513,6 +515,7 @@ export const objectsMixin = {
     el.addEventListener('blur', (e) => {
       // focus went into a formula being edited in place: the box is still being edited
       if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+      clearTimeout(clickTimer);
       wrap.classList.remove('editing');
       // Clicking into the text bar (e.g. the size field) keeps editing alive.
       if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.text-bar, .tool-options, .menu')) return;
@@ -523,6 +526,7 @@ export const objectsMixin = {
       e.stopPropagation(); // don't trigger tool shortcuts while typing
     });
     el.addEventListener('paste', (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-inplace]')) return; // into the formula being edited
       e.preventDefault();
       e.stopPropagation();
       const html = e.clipboardData.getData('text/html');
