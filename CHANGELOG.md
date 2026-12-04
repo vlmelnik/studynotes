@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Updates: once a day StudyNotes looks for a newer release on GitHub; if there is one, an "Update to …" button appears next to the Library title. A click downloads the installer and starts it.
 - Handwriting becomes text: German or Russian is told apart by itself (no language setting any more); the ink shrinks into the line and the words appear from left to right, as if typed.
 - Study session: a right click on a picture (any app, e.g. a picture in the browser) collects it – no menu; anywhere else the right click works as usual. Copied text keeps being collected after a clipboard read that hangs or finds the clipboard busy; if the gesture helper stops, the clipboard is watched instead. What the helper reports goes to study/hook.log.
 - Reference reader (⋯ menu → Reader): a PDF in a small window that stays on top of everything – scroll, zoom, select and copy text – or next to the notes in the main window. "Dock" glides the window into the main window, "Undock" glides it back out; drag the divider, swap the sides.

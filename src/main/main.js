@@ -853,6 +853,32 @@ handle('reader:pick', async () => {
   return { rel: `sn://view/${token}.pdf`, file: '', title: path.basename(r.filePaths[0], '.pdf'), page: 1 };
 });
 // Study session (src/main/study.js): a bar over every app, captures, the material back at the end
+// ---------- updates (GitHub Releases, at most once a day) ----------
+const appUpdate = require('./app-update');
+let update = null; // the newer installer, once found
+async function checkForUpdate() {
+  // tests: STUDYNOTES_UPDATE_FAKE=<version> pretends a newer release exists
+  if (TEST_MODE) { if (process.env.STUDYNOTES_UPDATE_FAKE) update = { version: process.env.STUDYNOTES_UPDATE_FAKE, name: 'fake.exe', url: '', size: 0 }; }
+  else {
+    if (Date.now() - (config.lastUpdateCheck || 0) < 24 * 3600 * 1000) return;
+    try { update = await appUpdate.checkUpdate({ current: app.getVersion(), fetch: net.fetch }); } catch { return; } // offline: next hour
+    config.lastUpdateCheck = Date.now();
+    saveConfig().catch(() => {});
+  }
+  if (update && win && !win.isDestroyed()) win.webContents.send('update:available', update);
+}
+handle('update:get', () => update);
+handle('update:install', async () => {
+  if (!update) return false;
+  if (TEST_MODE) return true;
+  const file = await appUpdate.download(update, { fetch: net.fetch, dir: app.getPath('temp'), onProgress: (p) => { if (win && !win.isDestroyed()) win.webContents.send('update:progress', p); } });
+  const { spawn } = require('child_process');
+  spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+  setTimeout(() => app.quit(), 500); // (notes are saved on close, as always)
+  return true;
+});
+app.whenReady().then(() => { setTimeout(() => checkForUpdate(), TEST_MODE ? 500 : 20000); setInterval(() => checkForUpdate(), 3600 * 1000); });
+
 const { Study } = require('./study');
 const study = new Study({ main: () => win, dir: path.join(app.getPath('userData'), 'study'), settings: () => config.settings || {}, test: TEST_MODE });
 handle('study:start', (opts) => study.start(opts));

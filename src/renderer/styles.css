@@ -99,6 +99,9 @@ select.input { padding-right: 4px; }
 .crumb:hover, .crumb.drop-hover { background: rgba(0, 0, 0, .05); }
 .crumb-sep { color: var(--line-strong); }
 .lib-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.lib-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.update-btn { flex: none; color: var(--accent); border-color: var(--accent); }
+.update-btn[hidden] { display: none; }
 .search-input { width: 260px; }
 .lib-scroll { flex: 1; overflow: auto; padding: 4px 28px 40px; }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 26px 22px; }
