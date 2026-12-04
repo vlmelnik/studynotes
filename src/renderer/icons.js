@@ -11,6 +11,7 @@ const P = {
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   rotateL: '<path d="M4 4v5h5"/><path d="M4.6 9A8 8 0 1 1 4 13"/>',
   rotateR: '<path d="M20 4v5h-5"/><path d="M19.4 9A8 8 0 1 0 20 13"/>',
+  rotate: '<path d="M16 5A11 11 0 0 1 5 16"/><path d="M13 8l3-3 3 3"/><path d="M8 13l-3 3 3 3"/>',
   opacity: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   bookmark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',

@@ -3,6 +3,10 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Drawing tools (pen, highlighter, laser): stroke width responds gently to drawing speed (slower is slightly thicker, faster is thinner), simulating pressure from smoothed speed without a pressure pen and blending gently with real pen pressure.
+- New page button at the bottom of a notebook: centred the + icon vertically inside its circle.
+- Study session review: centred the × remove button inside its circle on collected items.
+- Rotate handle: curved double-headed arrow icon and matching cursor just outside the bottom-right corner of a selection.
 - Updates: once a day StudyNotes looks for a newer release on GitHub; if there is one, an "Update to …" button appears next to the Library title. A click downloads the installer and starts it.
 - Handwriting becomes text: German or Russian is told apart by itself (no language setting any more); the ink shrinks into the line and the words appear from left to right, as if typed.
 - Study session: a right click on a picture (any app, e.g. a picture in the browser) collects it – no menu; anywhere else the right click works as usual. Copied text keeps being collected after a clipboard read that hangs or finds the clipboard busy; if the gesture helper stops, the clipboard is watched instead. What the helper reports goes to study/hook.log.

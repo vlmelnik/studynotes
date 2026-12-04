@@ -30,10 +30,11 @@ function distSegSeg(ax, ay, bx, by, cx, cy, dx, dy) {
 
 const bboxCache = new WeakMap();
 // Largest half-width a line can reach (pressure makes pens wider than s/2).
-const MAX_HALF = { ball: 0.65, fountain: 0.8, pencil: 0.63, marker: 0.5, brush: 0.8, neon: 0.5 };
+const MAX_HALF = { ball: 0.65, fountain: 0.8, pencil: 0.63, marker: 0.63, brush: 0.8, neon: 0.63 };
 function inkHalfWidth(st) {
   const s = st.s || 1;
-  if (st.t === 'hl' || st.sh || st.np) return s / 2;
+  if (st.sh || st.np) return s / 2;
+  if (st.t === 'hl') return s * 0.67;
   return s * (MAX_HALF[st.ps || 'ball'] || 0.5);
 }
 // [minX, minY, maxX, maxY] of a stroke's centre line, padded by half its width.

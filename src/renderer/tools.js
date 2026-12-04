@@ -19,6 +19,7 @@ import { placeAt } from './fill-sign.js';
 import { TextSelection, peekLayout } from './pdf-text.js';
 import { charAt, spanBetween, highlightStrokes } from '../shared/pdf-text-layout.js';
 import { PenFilter } from '../shared/pen-filter.js';
+import { SpeedPressure } from '../shared/speed-pressure.js';
 import { LINE_H } from '../shared/util.js';
 
 const HOLD_MS = 550;
@@ -504,7 +505,7 @@ export class Tools {
       kind: 'stroke', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id, st, live,
       rect: this.viewer.pageClientRect(hit.index), isPen: e.pointerType === 'pen',
       straight: tool === 'hl' && (this.state.hl.straight || e.shiftKey), holdAnchor: [e.clientX, e.clientY], snapped: false,
-      pressures: new Set(),
+      speed: new SpeedPressure(),
       // pen jitter filter (a mouse doesn't shake; "Smooth my handwriting" filters it too)
       filter: (tool === 'hl' && (this.state.hl.straight || e.shiftKey)) || (tool !== 'hl' && e.pointerType !== 'pen' && !this.editor.settings.smoothInk)
         ? null : new PenFilter(tool === 'hl' || this.editor.settings.smoothInk ? 1 : 0.5),
@@ -518,20 +519,29 @@ export class Tools {
   addPoint(ev) {
     const c = this.cur;
     if (!c || c.snapped) return;
+    this.notePen(ev);
     // filtered pen position (removes jitter, keeps curls – see pen-filter.js)
     const [fx, fy] = c.filter ? c.filter.push(ev.clientX, ev.clientY, ev.timeStamp) : [ev.clientX, ev.clientY];
     if (c.filter) c.rawEnd = this.pagePoint(c, ev); // the string trails the pen a little: the line ends where the pen lifts
     const [x, y] = this.pagePoint(c, { clientX: fx, clientY: fy });
-    let pr = c.isPen ? ev.pressure : 0.5;
-    if (c.isPen && pr === 0) pr = 0.5; // some drivers send 0 on the first event
-    pr = Math.max(0.05, Math.min(1, pr));
-    c.pressures.add(Math.round(pr * 100));
-    // Tablet pressure is noisy: smooth it a little so the width doesn't flicker.
-    if (c.isPen) pr = c.prSmooth = c.prSmooth == null ? pr : c.prSmooth + 0.4 * (pr - c.prSmooth);
-    // Lifting the pen: tablets report the pressure falling to nothing over the
-    // last few points – that made a thin tail. The width may only fall slowly.
-    if (c.isPen && c.prFloor != null) pr = Math.max(pr, c.prFloor);
-    if (c.isPen) c.prFloor = pr * 0.9;
+    const ts = ev.timeStamp || performance.now();
+    let pr;
+    if (c.straight) {
+      pr = 0.5;
+    } else if (c.isPen && this.penHasPressure) {
+      let raw = ev.pressure === 0 ? 0.5 : Math.max(0.05, Math.min(1, ev.pressure));
+      // Tablet pressure is noisy: smooth it a little so the width doesn't flicker.
+      raw = c.prSmooth = c.prSmooth == null ? raw : c.prSmooth + 0.4 * (raw - c.prSmooth);
+      // Combine real pen pressure (mostly) with smoothed pointer speed (a little).
+      pr = c.speed.push(ev.clientX, ev.clientY, ts, raw);
+      // Lifting the pen: tablets report the pressure falling to nothing over the
+      // last few points – that made a thin tail. The width may only fall slowly.
+      if (c.prFloor != null) pr = Math.max(pr, c.prFloor);
+      c.prFloor = pr * 0.9;
+    } else {
+      // No real pressure (mouse, touch, or constant-0.5 pen): simulate from smoothed speed.
+      pr = c.speed.push(ev.clientX, ev.clientY, ts, null);
+    }
     const p = c.st.p;
     if (c.straight && p.length >= 6) p.length = 3;
     const n = p.length;
@@ -566,11 +576,11 @@ export class Tools {
     }, HOLD_MS);
   }
 
-  // Does this line use pressure? Decided the same way while drawing and at
-  // the end, and as early as possible (a pen known to have pressure uses it
-  // from the first point), so the line never changes its width afterwards.
+  // Freehand strokes always carry pressure values (real+speed or speed-simulated);
+  // only straight highlighter lines and snapped shapes stay uniform (np: 1).
   pressureRule(c) {
-    if (c.isPen && (this.penHasPressure || c.pressures.size > 1)) delete c.st.np; else c.st.np = 1;
+    // sp: the width follows speed / pressure (lines from before it keep their old look)
+    if (c.straight || c.snapped) { c.st.np = 1; delete c.st.sp; } else { delete c.st.np; c.st.sp = 1; }
   }
 
   requestLive() {
@@ -863,7 +873,7 @@ export class Tools {
     const box = h('div', { class: 'sel-box' },
       ...['nw', 'ne', 'sw', 'se'].map((corner) => h('div', { class: `sel-handle ${corner}`, dataset: { corner } })));
     // Anything except tables turns from just outside the bottom-right corner (the square itself resizes)
-    if (!items.some((it) => it.type === 'table')) box.append(h('div', { class: 'sel-rotate', title: 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)', 'aria-label': 'Rotate' }));
+    if (!items.some((it) => it.type === 'table')) box.append(h('div', { class: 'sel-rotate', title: 'Rotate (snaps to 0°, 90°, 180°, 270°; Shift = 15° steps)', 'aria-label': 'Rotate' }, h('span', { class: 'sel-rotate-ic', html: icon('rotate', 14) })));
     const domEls = [
       ...texts.map((t) => view.el.querySelector(`.textbox-wrap[data-id="${t.id}"]`)),
       ...items.map((it) => view.el.querySelector(`.item[data-id="${it.id}"]`)),
