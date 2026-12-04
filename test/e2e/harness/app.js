@@ -30,12 +30,6 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
     },
   });
   const win = await app.firstWindow();
-  // off the screen the window never gets the focus: the page acts as if it had it (clipboard, focus events)
-  if (process.platform === 'win32' && !process.env.E2E_VISIBLE) {
-    const focus = async (p) => { try { await (await p.context().newCDPSession(p)).send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* closed */ } };
-    await focus(win);
-    app.on('window', focus);
-  }
   win.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   win.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   if (viewport) await win.setViewportSize(viewport);
