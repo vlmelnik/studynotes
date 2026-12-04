@@ -98,6 +98,7 @@ class Study {
     this.sent = 0;
     this.folder = path.join(this.o.dir, id);
     await fsp.mkdir(this.folder, { recursive: true });
+    await fsp.writeFile(path.join(this.o.dir, 'hook.log'), '').catch(() => {}); // only the last session
     const d = screen.getPrimaryDisplay().workArea;
     const w = 300, h = 44;
     this.bar = new BrowserWindow({ x: Math.round(d.x + (d.width - w) / 2), y: d.y + 8, width: w, height: h, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, show: false, transparent: true, hasShadow: false, title: 'StudyNotes – study session', webPreferences: this.webPrefs() });
@@ -116,8 +117,8 @@ class Study {
     if (!this.s) return null;
     this.paused = false;
     // what is on the clipboard now is not part of the session
-    this.lastText = await clip.readText();
-    this.lastImage = this.imageKey(await clip.readImage());
+    this.lastText = (await this.within(this.clip.readText())) || '';
+    this.lastImage = this.imageKey(await this.within(this.clip.readImage()));
     clearInterval(this.watch);
     this.watch = null;
     // Windows: the hook says when the clipboard changes; elsewhere it is looked at twice a second
@@ -128,9 +129,18 @@ class Study {
     if (!this.o.test) {
       if (!this.hook || this.hook.exitCode != null) {
         this.hookReady = false;
-        this.hook = startHook((line) => this.gesture(line));
+        // what the hook says goes to study/hook.log (to see on a real PC why something was not collected)
+        const log = (s) => fsp.appendFile(path.join(this.o.dir, 'hook.log'), `${new Date().toISOString()} ${s}\n`).catch(() => {});
+        this.hook = (this.o.startHook || startHook)((line) => { if (!/^snip-move/.test(line)) log(line); this.gesture(line); });
+        if (this.hook) {
+          this.hook.stderr.on('data', (d) => log('error ' + String(d).slice(0, 500)));
+          // the hook ended during a session: collect by looking at the clipboard instead
+          const ps = this.hook;
+          ps.on('exit', (code, signal) => { log('exit ' + (code ?? signal)); if (ps === this.hook && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 1000); });
+        }
         // no hook (PowerShell blocked): look at the clipboard twice a second instead
-        setTimeout(() => { if (!this.hookReady && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 500); }, 8000);
+        clearTimeout(this.noHook);
+        this.noHook = setTimeout(() => { if (!this.hookReady && this.active && !this.watch) this.watch = setInterval(() => this.checkClipboard().catch(() => {}), 500); }, 8000);
       } else this.hook.say('on');
     }
     if (this.hook) this.veil(); // ready for the first Ctrl + drag (only with the gesture hook)
@@ -157,6 +167,7 @@ class Study {
 
   // collecting stops (pause and finish)
   quiet() {
+    clearTimeout(this.noHook);
     clearInterval(this.watch);
     this.watch = null;
     if (this.hook) this.hook.say('off');
@@ -189,25 +200,38 @@ class Study {
     this.push();
   }
 
+  get clip() { return this.o.clip || clip; }
+
+  // a read that never ends (a browser's picture that does not load) must not stop collecting
+  within(p) {
+    let t;
+    const ms = this.o.readTimeout || 5000;
+    return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(t));
+  }
+
+  /** Reads the clipboard; true when there was nothing at all to read (locked, or empty). */
   async checkClipboard() {
-    if (!this.active) return;
-    if (this.checking) { this.again = true; return; }
+    if (!this.active) return false;
+    if (this.checking) { this.again = true; return false; }
     this.checking = true;
-    try { do { this.again = false; await this.readClipboard(); } while (this.again && this.active); } finally { this.checking = false; }
+    let empty = false;
+    try { do { this.again = false; empty = await this.readClipboard(); } while (this.again && this.active); } finally { this.checking = false; }
+    return empty;
   }
 
   async readClipboard() {
     let got = false;
-    const text = await clip.readText();
+    const text = (await this.within(this.clip.readText())) || '';
     if (text && text !== this.lastText) { this.lastText = text; got = true; await this.add({ kind: 'text', text: text.slice(0, 20000) }); }
-    const img = await clip.readImage();
+    const img = await this.within(this.clip.readImage());
     const key = this.imageKey(img);
     if (key && key !== this.lastImage) { this.lastImage = key; got = true; await this.add({ kind: 'region', image: await this.keepImage(img) }); }
     // nothing usable: what was there goes to a log (a picture a browser copies in a form we do not read yet)
-    if (!got && !text && !key && clip.types && this.folder) {
-      const types = (await clip.types()).join(',');
+    if (!got && !text && !key && this.clip.types && this.folder) {
+      const types = ((await this.within(this.clip.types())) || []).join(',');
       if (types && types !== this.lastTypes) { this.lastTypes = types; fsp.appendFile(path.join(this.o.dir, 'clipboard.log'), `${new Date().toISOString()} ${types}\n`).catch(() => {}); }
     }
+    return !text && !key;
   }
 
   // the screen under the mouse as a picture (test: a fixed picture)
@@ -255,11 +279,17 @@ class Study {
 
   // a line from the hook: snip-start / snip-move / snip-end x y, window x y w h (physical pixels)
   gesture(line) {
-    if (line === 'ready') { this.hookReady = true; return; }
+    // the hook is there (again): no need to look at the clipboard on our own
+    if (line === 'ready') { this.hookReady = true; if (!this.o.test && process.platform === 'win32') { clearInterval(this.watch); this.watch = null; } return; }
     if (!this.active) return;
     const [what, xs, ys, ws, hs] = line.split(' ');
-    if (what === 'clip') { setTimeout(() => this.checkClipboard().catch(() => {}), 60); return; }
-    if (what === 'window') return this.takeRect({ x: Number(xs), y: Number(ys), width: Number(ws), height: Number(hs) }).catch((err) => this.error(err));
+    if (what === 'clip') {
+      // nothing readable yet (another app still holds the clipboard): once more a little later
+      const read = (left) => this.checkClipboard().then((empty) => { if (empty && left) setTimeout(() => read(left - 1), this.o.retryDelay || 250); }).catch(() => {});
+      setTimeout(() => read(2), 60);
+      return;
+    }
+    if (what === 'window' || what === 'image') return this.takeRect({ x: Number(xs), y: Number(ys), width: Number(ws), height: Number(hs) }, what === 'image' ? 'region' : 'window').catch((err) => this.error(err));
     if (!/^snip-/.test(what)) return;
     let pt = { x: Number(xs), y: Number(ys) };
     try { if (screen.screenToDipPoint) pt = screen.screenToDipPoint(pt); } catch { /* not Windows */ }
@@ -321,7 +351,7 @@ class Study {
   }
 
   // Alt + click: the window's rectangle on screen (physical pixels)
-  async takeRect(px) {
+  async takeRect(px, kind = 'window') {
     let r = px;
     try { if (screen.screenToDipRect) r = screen.screenToDipRect(null, px); } catch { /* not Windows */ }
     const shot = await this.screenShot({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
@@ -329,7 +359,7 @@ class Study {
     const x = Math.max(b.x, r.x), y = Math.max(b.y, r.y);
     const rect = { x: x - b.x, y: y - b.y, width: Math.min(b.x + b.width, r.x + r.width) - x, height: Math.min(b.y + b.height, r.y + r.height) - y };
     if (rect.width < 6 || rect.height < 6) return;
-    await this.addRegion(shot.img, shot.d, rect, 'window');
+    await this.addRegion(shot.img, shot.d, rect, kind);
   }
 
   error(err) { if (this.bar && !this.bar.isDestroyed()) this.bar.webContents.send('study:error', String((err && err.message) || err)); }
