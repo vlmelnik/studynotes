@@ -19,3 +19,26 @@ test('Google handwriting: the best reading, errors are said', async () => {
   const fetch = async (url, o) => ({ ok: true, json: async () => ['SUCCESS', [['x', [JSON.parse(o.body).requests[0].language]]]] });
   assert.deepStrictEqual(await recognizeGoogle([[0, 0, 5, 5]], { lang: 'ru' }, fetch), { text: 'ru' });
 });
+
+test('Google handwriting, language by itself: Russian or German from what each reads', () => {
+  const { pickLanguage } = require('../../../src/main/ink-google');
+  // clearly Russian: only Cyrillic, not the same letters as the German reading
+  assert.strictEqual(pickLanguage({ de: 'Mpubem', ru: 'привет' }, ''), 'ru');
+  // the Russian model reads Latin writing as Latin (or mixed): German
+  assert.strictEqual(pickLanguage({ de: 'Strom', ru: 'Strom' }, ''), 'de');
+  assert.strictEqual(pickLanguage({ de: 'Spannung', ru: 'Spаннунг' }, ''), 'de');
+  // letters that look the same in both scripts: the words before decide
+  assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, 'Der Strom ist'), 'de');
+  assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, 'Ток течёт и'), 'ru');
+  assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, ''), 'de');
+  // one model read nothing: the other one
+  assert.strictEqual(pickLanguage({ de: '', ru: 'да' }, ''), 'ru');
+  assert.strictEqual(pickLanguage({ de: 'ja', ru: '' }, ''), 'de');
+});
+
+test('Google handwriting, lang auto: asks German and Russian, gives the chosen reading', async () => {
+  const asked = [];
+  const fetch = async (url, o) => { const l = JSON.parse(o.body).requests[0].language; asked.push(l); return { ok: true, json: async () => ['SUCCESS', [['x', [l === 'ru' ? 'привет' : 'Mpubem']]]] }; };
+  assert.deepStrictEqual(await recognizeGoogle([[0, 0, 5, 5]], { lang: 'auto', pre: '' }, fetch), { text: 'привет' });
+  assert.deepStrictEqual(asked.sort(), ['de', 'ru']);
+});

@@ -33,7 +33,28 @@ function inkAnswer(json) {
   return String((first && first[1] && first[1][0]) || '').trim();
 }
 
-async function recognizeGoogle(strokes, opts, fetch) {
+// handwritten Cyrillic letters that look like Latin ones
+const LOOKALIKE = { а: 'a', в: 'b', г: 'r', д: 'g', е: 'e', з: '3', и: 'u', к: 'k', м: 'm', н: 'h', о: 'o', п: 'n', р: 'p', с: 'c', т: 'm', у: 'y', х: 'x', ч: '4', ш: 'w', ь: 'b' };
+const CYR = /[Ѐ-ӿ]/g, LAT = /[a-zäöüß]/gi;
+const count = (s, re) => (String(s).match(re) || []).length;
+
+/** No language setting: German or Russian, from what the two recognizers read (Google gives no scores). */
+function pickLanguage({ de = '', ru = '' }, pre = '') {
+  if (!ru) return 'de';
+  if (!de) return 'ru';
+  // the Russian model reads Latin writing as Latin (or mixed): German
+  if (!count(ru, CYR) || count(ru, LAT)) return 'de';
+  const latin = ru.toLowerCase().replace(/./g, (ch) => LOOKALIKE[ch] || ch);
+  if (latin !== de.toLowerCase()) return 'ru';
+  // only letters that look the same in both scripts: the words before decide
+  return count(pre, CYR) > count(pre, LAT) ? 'ru' : 'de';
+}
+
+async function recognizeGoogle(strokes, opts = {}, fetch) {
+  if (opts.lang === 'auto') {
+    const [de, ru] = await Promise.all(['de', 'ru'].map((lang) => recognizeGoogle(strokes, { ...opts, lang }, fetch).then((r) => r.text)));
+    return { text: pickLanguage({ de, ru }, opts.pre) === 'ru' ? ru : de };
+  }
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 8000);
   try {
@@ -46,4 +67,4 @@ async function recognizeGoogle(strokes, opts, fetch) {
   } finally { clearTimeout(t); }
 }
 
-module.exports = { inkRequest, inkAnswer, recognizeGoogle };
+module.exports = { inkRequest, inkAnswer, recognizeGoogle, pickLanguage };
