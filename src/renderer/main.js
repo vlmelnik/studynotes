@@ -730,10 +730,7 @@ class App {
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
     const exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
     const langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'),
-        h('select', { class: 'rec-select', 'aria-label': 'Handwriting language', onchange: (e) => { s.inkLang = e.target.value; this.saveSettings(); } },
-          ...[['de', 'German'], ['en', 'English'], ['ru', 'Russian'], ['fr', 'French'], ['es', 'Spanish'], ['uk', 'Ukrainian']].map(([v, l]) => h('option', { value: v, selected: (s.inkLang || 'de') === v }, l)))),
-      h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; the words before go along so a sentence is read as one. Online, no account needed.'));
+      h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));
     const engineRow = h('div', { class: 'row' }, ...[['windows', 'Windows (offline)'], ['google', 'Google (online, fast)']].map(([v, label]) => h('button', {
       class: `chip${engine === v ? ' active' : ''}`,
       onclick: (e) => {

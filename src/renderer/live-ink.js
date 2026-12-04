@@ -1,8 +1,8 @@
 // "Handwriting becomes text" (live): write with the pen anywhere on the page,
 // as big as you like; after a short pause the words are read and appear in
 // the text line of the page – on the ruled lines, in the notes style – as if
-// typed (they come out of a blur), and the ink blurs away. One Ctrl+Z brings
-// the ink back. Off by default (⋯ menu or Ctrl+Shift+H).
+// typed (they come out of a blur, left to right) and the ink shrinks into the
+// line. One Ctrl+Z brings the ink back. Off by default (⋯ menu or Ctrl+Shift+H).
 //
 // When is a group read? While the pen hovers over the page (between letters,
 // over an i-dot) it waits longer, so a word with a pause in it stays one
@@ -93,7 +93,7 @@ export class LiveInk {
     const prev = data.texts.find((t) => t.id === this.targets.get(g.pageId));
     // (Google unless Windows was chosen: the Windows recognizer reads live writing badly)
     const res = ed.settings.inkEngine !== 'windows'
-      ? await window.api.inkGoogle(pts, { lang: ed.settings.inkLang || 'de', pre: prev ? prev.text : '' })
+      ? await window.api.inkGoogle(pts, { lang: 'auto', pre: prev ? prev.text : '' })
       : await window.api.inkRecognizeLive(pts, ed.settings.inkRecognizer || '');
     const words = String(res.text || '').replace(/\s*\n\s*/g, ' ').trim();
     if (!words || ed.destroyed) return; // not text (a drawing): the ink stays
@@ -124,17 +124,17 @@ export class LiveInk {
       after.texts.push(box);
       this.targets.set(g.pageId, box.id);
     }
-    const fade = this.inkAway(g.pageId, strokes);
+    const ink = this.inkCopy(g.pageId, strokes);
     const oldLen = prevLen(before, box.id);
-    ed.commit(g.pageId, before, after);
-    this.typeIn(g.pageId, box.id, oldLen);
-    await fade;
+    try { ed.commit(g.pageId, before, after); } catch (err) { if (ink) ink.remove(); throw err; }
+    // (not awaited: the next words need not wait for it; only these words are animated)
+    this.typeIn(g.pageId, box.id, oldLen, ink, String(box.text || '').length);
   }
 
-  // the ink blurs and fades where it was (a copy over the page; the page itself has it no more)
-  inkAway(pageId, strokes) {
+  // a copy of the ink over the page (made before the page loses it, so nothing blinks)
+  inkCopy(pageId, strokes) {
     const v = this.editor.viewer.viewById(pageId);
-    if (!v || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+    if (!v || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
     const page = this.editor.pages.find((q) => q.id === pageId);
     const rect = v.el.getBoundingClientRect();
     const k = rect.width / page.w;
@@ -143,7 +143,7 @@ export class LiveInk {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', `${x0 - 4} ${y0 - 4} ${x1 - x0 + 8} ${y1 - y0 + 8}`);
-    Object.assign(svg.style, { position: 'fixed', left: rect.left + (x0 - 4) * k + 'px', top: rect.top + (y0 - 4) * k + 'px', width: (x1 - x0 + 8) * k + 'px', height: (y1 - y0 + 8) * k + 'px', pointerEvents: 'none', zIndex: 50, overflow: 'visible' });
+    Object.assign(svg.style, { position: 'fixed', left: rect.left + (x0 - 4) * k + 'px', top: rect.top + (y0 - 4) * k + 'px', width: (x1 - x0 + 8) * k + 'px', height: (y1 - y0 + 8) * k + 'px', pointerEvents: 'none', zIndex: 50, overflow: 'visible', transformOrigin: '0 0' });
     for (const st of strokes) {
       const path = document.createElementNS(ns, 'path');
       let d = '';
@@ -153,35 +153,54 @@ export class LiveInk {
       svg.append(path);
     }
     document.body.append(svg);
-    return svg.animate([{ opacity: 1, filter: 'blur(0)' }, { opacity: 0, filter: 'blur(6px)', transform: 'scale(.97)' }], { duration: 260, easing: 'ease-out' }).finished.catch(() => {}).then(() => svg.remove());
+    return svg;
   }
 
-  // the new words come out of a blur, as if typed: a short-lived blur over just those words
-  typeIn(pageId, boxId, from) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    requestAnimationFrame(() => {
+  // the ink shrinks into the line where the words appear; the words come out of a blur
+  // from left to right, line after line, as if typed
+  typeIn(pageId, boxId, from, ink, to = Infinity) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { if (ink) ink.remove(); return Promise.resolve(); }
+    return new Promise((done) => requestAnimationFrame(() => {
+      const runs = [];
+      const finish = () => Promise.all(runs).then(() => { if (ink) ink.remove(); done(); });
       const v = this.editor.viewer.viewById(pageId);
       const el = v && v.el.querySelector(`.textbox[data-id="${boxId}"]`);
-      if (!el) return;
+      if (!el) { if (ink) runs.push(fadeOut(ink)); return finish(); }
       const r = document.createRange();
       let n = 0, startSet = false;
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      for (let t = walk.nextNode(); t && n < to; t = walk.nextNode()) {
         if (!startSet && n + t.length >= from) { r.setStart(t, Math.max(0, from - n)); startSet = true; }
+        r.setEnd(t, Math.min(t.length, to - n));
         n += t.length;
-        r.setEnd(t, t.length);
       }
-      if (!startSet) return;
-      for (const q of r.getClientRects()) {
-        if (q.width < 1) continue;
+      const rects = startSet ? [...r.getClientRects()].filter((q) => q.width >= 1) : [];
+      if (ink && rects.length) {
+        // to the start of the new words, small, fading
+        const a = ink.getBoundingClientRect(), t = rects[0];
+        const k = Math.min(1, t.height / Math.max(1, a.height));
+        runs.push(ink.animate([{ opacity: 1, transform: 'none', filter: 'blur(0)' },
+          { opacity: 0, transform: `translate(${t.left - a.left}px, ${t.top + t.height / 2 - (a.top + a.height * k / 2)}px) scale(${k})`, filter: 'blur(2px)' }],
+        { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }).finished.catch(() => {}));
+      } else if (ink) runs.push(fadeOut(ink));
+      let delay = 120;
+      for (const q of rects) {
         const veil = document.createElement('div');
         veil.className = 'live-type';
         Object.assign(veil.style, { left: q.left - 2 + 'px', top: q.top - 2 + 'px', width: q.width + 4 + 'px', height: q.height + 4 + 'px' });
         document.body.append(veil);
-        veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'ease-out' }).finished.catch(() => {}).then(() => veil.remove());
+        // (about as fast as quick typing, whatever the line's length)
+        const duration = Math.max(180, Math.min(520, q.width * 1.6));
+        runs.push(veil.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: 'inset(0 0 0 100%)' }], { duration, delay, easing: 'linear', fill: 'backwards' }).finished.catch(() => {}).then(() => veil.remove()));
+        delay += duration;
       }
-    });
+      finish();
+    }));
   }
+}
+
+function fadeOut(el) {
+  return el.animate([{ opacity: 1, filter: 'blur(0)' }, { opacity: 0, filter: 'blur(6px)' }], { duration: 260, easing: 'ease-out' }).finished.catch(() => {});
 }
 
 // how much text the box had before (the new words start after it)
