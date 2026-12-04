@@ -42,3 +42,25 @@ test('Google handwriting, lang auto: asks German and Russian, gives the chosen r
   assert.deepStrictEqual(await recognizeGoogle([[0, 0, 5, 5]], { lang: 'auto', pre: '' }, fetch), { text: 'привет' });
   assert.deepStrictEqual(asked.sort(), ['de', 'ru']);
 });
+
+test('Google handwriting, language by itself: review cases', async () => {
+  const { pickLanguage } = require('../../../src/main/ink-google');
+  // Russian notes with a Latin symbol or abbreviation stay Russian
+  assert.strictEqual(pickLanguage({ de: 'Hanpaxenue U', ru: 'напряжение U' }, ''), 'ru');
+  assert.strictEqual(pickLanguage({ de: 'qpaun PDF', ru: 'файл PDF' }, ''), 'ru');
+  // mixing inside a word: German
+  assert.strictEqual(pickLanguage({ de: 'Strom', ru: 'Stрom' }, ''), 'de');
+  // printed / uppercase look-alikes, umlauts, digits: the words before decide
+  assert.strictEqual(pickLanguage({ de: 'T', ru: 'Т' }, 'Der Wert'), 'de');
+  assert.strictEqual(pickLanguage({ de: 'TOM', ru: 'ТОМ' }, 'Der Wert'), 'de');
+  assert.strictEqual(pickLanguage({ de: 'Höre', ru: 'Нёре' }, 'Ich'), 'de');
+  assert.strictEqual(pickLanguage({ de: '3a', ru: 'За' }, 'Ток'), 'ru');
+  assert.strictEqual(pickLanguage({ de: 'Mope.', ru: 'Море' }, 'Ток'), 'ru');
+});
+
+test('Google handwriting, lang auto: one recognizer failing, the other one reads', async () => {
+  const fetch = (bad) => async (url, o) => { const l = JSON.parse(o.body).requests[0].language; if (l === bad) return { ok: false, status: 429 }; return { ok: true, json: async () => ['SUCCESS', [['x', [l === 'ru' ? 'привет' : 'Hallo']]]] }; };
+  assert.deepStrictEqual(await recognizeGoogle([[0, 0, 5, 5]], { lang: 'auto' }, fetch('ru')), { text: 'Hallo' });
+  assert.deepStrictEqual(await recognizeGoogle([[0, 0, 5, 5]], { lang: 'auto' }, fetch('de')), { text: 'привет' });
+  await assert.rejects(recognizeGoogle([[0, 0, 5, 5]], { lang: 'auto' }, async () => ({ ok: false, status: 500 })), /500/);
+});

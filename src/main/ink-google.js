@@ -33,27 +33,38 @@ function inkAnswer(json) {
   return String((first && first[1] && first[1][0]) || '').trim();
 }
 
-// handwritten Cyrillic letters that look like Latin ones
-const LOOKALIKE = { а: 'a', в: 'b', г: 'r', д: 'g', е: 'e', з: '3', и: 'u', к: 'k', м: 'm', н: 'h', о: 'o', п: 'n', р: 'p', с: 'c', т: 'm', у: 'y', х: 'x', ч: '4', ш: 'w', ь: 'b' };
+// handwritten or printed Cyrillic letters and the Latin ones (or digits) they look like
+const LOOKALIKE = { а: 'a', б: '6', в: 'bv', г: 'r', д: 'g', е: 'e', ё: 'eö', з: '3z', и: 'u', й: 'u', к: 'k', м: 'm', н: 'hn', о: 'o0', п: 'n', р: 'p', с: 'c', т: 'mt', у: 'y', х: 'x', ч: '4', ш: 'w', ь: 'b' };
 const CYR = /[Ѐ-ӿ]/g, LAT = /[a-zäöüß]/gi;
+const MIXED = /[a-zäöüß][Ѐ-ӿ]|[Ѐ-ӿ][a-zäöüß]/i;
 const count = (s, re) => (String(s).match(re) || []).length;
+const letters = (s) => String(s).toLowerCase().replace(/[^p{L}p{N}]/gu, '');
+
+// the Russian reading is only look-alikes of the German one (same letters, other script)
+function lookalike(ru, de) {
+  const r = [...letters(ru)], d = [...letters(de)];
+  return r.length === d.length && r.every((ch, i) => ch === d[i] || (LOOKALIKE[ch] || '').includes(d[i]));
+}
 
 /** No language setting: German or Russian, from what the two recognizers read (Google gives no scores). */
 function pickLanguage({ de = '', ru = '' }, pre = '') {
   if (!ru) return 'de';
   if (!de) return 'ru';
-  // the Russian model reads Latin writing as Latin (or mixed): German
-  if (!count(ru, CYR) || count(ru, LAT)) return 'de';
-  const latin = ru.toLowerCase().replace(/./g, (ch) => LOOKALIKE[ch] || ch);
-  if (latin !== de.toLowerCase()) return 'ru';
+  // the Russian model reads Latin writing as Latin, or mixes scripts inside a word: German
+  // (a Latin symbol or abbreviation between Russian words is fine: "напряжение U")
+  if (count(ru, CYR) <= count(ru, LAT) || MIXED.test(ru)) return 'de';
+  if (!lookalike(ru, de)) return 'ru';
   // only letters that look the same in both scripts: the words before decide
   return count(pre, CYR) > count(pre, LAT) ? 'ru' : 'de';
 }
 
 async function recognizeGoogle(strokes, opts = {}, fetch) {
   if (opts.lang === 'auto') {
-    const [de, ru] = await Promise.all(['de', 'ru'].map((lang) => recognizeGoogle(strokes, { ...opts, lang }, fetch).then((r) => r.text)));
-    return { text: pickLanguage({ de, ru }, opts.pre) === 'ru' ? ru : de };
+    // one of them failing (busy, offline for a moment): the other one's reading
+    const [de, ru] = await Promise.allSettled(['de', 'ru'].map((lang) => recognizeGoogle(strokes, { ...opts, lang }, fetch).then((r) => r.text)));
+    if (de.status === 'rejected' && ru.status === 'rejected') throw de.reason;
+    const t = { de: de.value || '', ru: ru.value || '' };
+    return { text: pickLanguage(t, opts.pre) === 'ru' ? t.ru : t.de };
   }
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 8000);

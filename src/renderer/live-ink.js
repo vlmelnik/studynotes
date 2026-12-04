@@ -126,8 +126,9 @@ export class LiveInk {
     }
     const ink = this.inkCopy(g.pageId, strokes);
     const oldLen = prevLen(before, box.id);
-    ed.commit(g.pageId, before, after);
-    this.typeIn(g.pageId, box.id, oldLen, ink); // (not awaited: the next words need not wait for it)
+    try { ed.commit(g.pageId, before, after); } catch (err) { if (ink) ink.remove(); throw err; }
+    // (not awaited: the next words need not wait for it; only these words are animated)
+    this.typeIn(g.pageId, box.id, oldLen, ink, String(box.text || '').length);
   }
 
   // a copy of the ink over the page (made before the page loses it, so nothing blinks)
@@ -142,7 +143,7 @@ export class LiveInk {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', `${x0 - 4} ${y0 - 4} ${x1 - x0 + 8} ${y1 - y0 + 8}`);
-    Object.assign(svg.style, { position: 'fixed', left: rect.left + (x0 - 4) * k + 'px', top: rect.top + (y0 - 4) * k + 'px', width: (x1 - x0 + 8) * k + 'px', height: (y1 - y0 + 8) * k + 'px', pointerEvents: 'none', zIndex: 50, overflow: 'visible' });
+    Object.assign(svg.style, { position: 'fixed', left: rect.left + (x0 - 4) * k + 'px', top: rect.top + (y0 - 4) * k + 'px', width: (x1 - x0 + 8) * k + 'px', height: (y1 - y0 + 8) * k + 'px', pointerEvents: 'none', zIndex: 50, overflow: 'visible', transformOrigin: '0 0' });
     for (const st of strokes) {
       const path = document.createElementNS(ns, 'path');
       let d = '';
@@ -157,7 +158,7 @@ export class LiveInk {
 
   // the ink shrinks into the line where the words appear; the words come out of a blur
   // from left to right, line after line, as if typed
-  typeIn(pageId, boxId, from, ink) {
+  typeIn(pageId, boxId, from, ink, to = Infinity) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { if (ink) ink.remove(); return Promise.resolve(); }
     return new Promise((done) => requestAnimationFrame(() => {
       const runs = [];
@@ -168,10 +169,10 @@ export class LiveInk {
       const r = document.createRange();
       let n = 0, startSet = false;
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      for (let t = walk.nextNode(); t && n < to; t = walk.nextNode()) {
         if (!startSet && n + t.length >= from) { r.setStart(t, Math.max(0, from - n)); startSet = true; }
+        r.setEnd(t, Math.min(t.length, to - n));
         n += t.length;
-        r.setEnd(t, t.length);
       }
       const rects = startSet ? [...r.getClientRects()].filter((q) => q.width >= 1) : [];
       if (ink && rects.length) {
