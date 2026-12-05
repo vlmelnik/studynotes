@@ -26,17 +26,21 @@ function png(w, hh) {
   fs.writeFileSync(screenPng, png(1600, 1000));
   const clipPng = path.join(tmp, 'clip.png');
   fs.writeFileSync(clipPng, png(300, 200));
-  const pipe = path.join(tmp, 'mcp.sock');
-  // the real clipboard (Electron's async ClipboardItem API)
-  let setClip;
-  const { app, win, ed } = await launch({ tmp, env: { STUDYNOTES_STUDY_FAKE_SCREEN: screenPng, STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_CLAUDE_BIN: path.join(root, 'test', 'e2e', 'fixtures', 'fake-claude.js') } });
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\sn-study-test-${process.pid}` : path.join(tmp, 'mcp.sock');
+  const clipboardFile = path.join(tmp, 'clipboard.json');
+  const setClip = (value) => fs.writeFileSync(clipboardFile, JSON.stringify(value));
+  setClip({ text: 'this was on the clipboard before' });
+  const fakeClaude = path.join(root, 'test', 'e2e', 'fixtures', 'fake-claude.js');
+  let claudeBin = fakeClaude;
+  if (process.platform === 'win32') {
+    claudeBin = path.join(tmp, 'fake-claude.cmd');
+    fs.writeFileSync(claudeBin, '@"' + process.execPath + '" "' + fakeClaude + '" %*\r\n');
+  }
+  const { app, win, ed } = await launch({ tmp, env: {
+    STUDYNOTES_STUDY_FAKE_SCREEN: screenPng, STUDYNOTES_STUDY_FAKE_CLIPBOARD: clipboardFile,
+    STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_MCP_NO_LAUNCH: '1', STUDYNOTES_CLAUDE_BIN: claudeBin,
+  } });
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
-  setClip = (v) => app.evaluate(async ({ clipboard, ClipboardItem }, [text, b64]) => {
-    const items = { 'text/plain': text };
-    if (b64) items['image/png'] = new Blob([Buffer.from(b64, 'base64')], { type: 'image/png' });
-    await clipboard.write([new ClipboardItem(items)]);
-  }, [v.text || '', v.image ? fs.readFileSync(v.image).toString('base64') : '']);
-  await setClip({ text: 'this was on the clipboard before' });
   if (process.env.DEBUG) { win.on('console', (m) => console.log('CONSOLE', m.type(), m.text().slice(0, 3000))); win.on('pageerror', (e) => console.log('STACK', e.stack)); }
   await ed(async () => { const r = await window.api.createNotebook('', { title: 'Semiconductors', paper: 'lined', pageCount: 1 }); await window.__app.openNotebook(r); });
   await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);

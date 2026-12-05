@@ -7,7 +7,7 @@
 #                                        the selection is collected (not in
 #                                        terminals, where Ctrl+C stops a program)
 # Lines on stdout:  ready | snip-start x y | snip-move x y | snip-end x y |
-#                   window x y w h | image x y w h | copied | clip
+#                   window x y w h | image x y w h | copied | clip sequence
 #                   (physical screen pixels;
 #                   clip: the clipboard changed)
 # Lines on stdin:   on | off  (a paused session keeps the hook, but it does nothing)
@@ -19,12 +19,62 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using System.Windows.Automation;
+using Point = System.Windows.Point;
+using Rect = System.Windows.Rect;
+
+internal static class PictureHit {
+  internal static T Find<T>(T hit, Point point, Func<T, ControlType> type, Func<T, Rect> bounds,
+      Func<T, T> parent, Func<T, T> child, Func<T, T> sibling) where T : class {
+    int remaining = 32;
+    T node = hit;
+    for (int level = 0; level < 4 && node != null; level++, node = parent(node)) {
+      var control = type(node);
+      if (control == ControlType.Image && ContainsImage(bounds(node), point)) return node;
+      if (level == 0 || control == ControlType.Hyperlink) {
+        var image = Descend(node, point, 3, ref remaining, type, bounds, child, sibling);
+        if (image != null) return image;
+      }
+    }
+    return null;
+  }
+
+  static T Descend<T>(T node, Point point, int depth, ref int remaining, Func<T, ControlType> type,
+      Func<T, Rect> bounds, Func<T, T> child, Func<T, T> sibling) where T : class {
+    if (depth == 0 || remaining == 0) return null;
+    T next = child(node);
+    while (next != null && remaining > 0) {
+      remaining--;
+      var r = bounds(next);
+      if (r.IsEmpty || r.Contains(point)) {
+        if (type(next) == ControlType.Image && ContainsImage(r, point)) return next;
+        var image = Descend(next, point, depth - 1, ref remaining, type, bounds, child, sibling);
+        if (image != null) return image;
+      }
+      if (remaining > 0) next = sibling(next);
+    }
+    return null;
+  }
+
+  static bool ContainsImage(Rect r, Point point) {
+    return r.Contains(point) && r.Width >= 16 && r.Height >= 16 &&
+        !double.IsInfinity(r.Width) && !double.IsInfinity(r.Height);
+  }
+}
+
+internal sealed class RightClickDecision {
+  bool released, decided, picture;
+  internal bool Finished { get { return released && decided; } }
+  internal bool Release() { released = true; return decided && !picture; }
+  internal bool Decide(bool found) { decided = true; picture = found; return released && !picture; }
+}
 
 // tells StudyNotes when the clipboard changed (no polling of big pictures)
 public class ClipWatch : NativeWindow {
   [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
   public ClipWatch() { var cp = new CreateParams(); cp.Parent = new IntPtr(-3); CreateHandle(cp); AddClipboardFormatListener(Handle); }
-  protected override void WndProc(ref Message m) { if (m.Msg == 0x031D && StudyHook.active) StudyHook.Say("clip"); base.WndProc(ref m); }
+  protected override void WndProc(ref Message m) { if (m.Msg == 0x031D && StudyHook.active) StudyHook.Say("clip " + GetClipboardSequenceNumber()); base.WndProc(ref m); }
 }
 
 public static class StudyHook {
@@ -33,7 +83,7 @@ public static class StudyHook {
   [StructLayout(LayoutKind.Sequential)] struct MSLL { public POINT pt; public uint mouseData, flags, time; public IntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public KEYBDINPUT ki; public uint pad1, pad2; }
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
-  [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint thread);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint thread);
   [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -54,46 +104,88 @@ public static class StudyHook {
   const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_MOUSEMOVE = 0x200, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205;
   static HookProc keep;
   static readonly object rightLock = new object();
-  static bool rightDeciding, rightUpSeen, rightSwallowUp;
+  static RightClickDecision rightClick;
+  static int pictureBusy, warmBusy;
+  static IntPtr lastForeground;
 
-  // what is under the mouse (UI Automation): a picture -> its rectangle, else null
-  static string PictureAt(POINT p) {
+  static string ProcessName(IntPtr window) {
+    uint pid;
+    GetWindowThreadProcessId(window, out pid);
+    if (pid == 0) return "";
+    using (var process = Process.GetProcessById((int)pid)) return process.ProcessName.ToLowerInvariant();
+  }
+
+  static bool Chromium(string name) { return name == "chrome" || name == "msedge" || name == "chromium"; }
+
+  // Query off the hook thread. Chromium may publish the page tree only after an accessibility client connects.
+  static void WarmForeground() {
+    if (!active) { lastForeground = IntPtr.Zero; return; }
+    var window = GetForegroundWindow();
+    if (window == IntPtr.Zero || window == lastForeground ||
+        System.Threading.Interlocked.Exchange(ref warmBusy, 1) != 0) return;
+    lastForeground = window;
+    System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+      try {
+        var name = ProcessName(window);
+        if (!Chromium(name) || window != GetForegroundWindow()) return;
+        var root = AutomationElement.FromHandle(window);
+        var focused = AutomationElement.FocusedElement;
+        Say("uia warm " + name + " " + (root != null && focused != null ? "ok" : "empty"));
+      } catch (Exception e) { Say("uia warm error " + e.GetType().Name); }
+      finally { System.Threading.Interlocked.Exchange(ref warmBusy, 0); }
+    });
+  }
+
+  static string PictureAt(POINT p, IntPtr window) {
     try {
-      uint pid; GetWindowThreadProcessId(WindowFromPoint(p), out pid);
-      string n = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      string n = ProcessName(window);
       if (n == "studynotes" || n == "electron") return null;
-      var pt = new System.Windows.Point(p.x, p.y);
-      for (int tries = 0; tries < 2; tries++) {
-        var e = System.Windows.Automation.AutomationElement.FromPoint(pt);
-        // a browser builds its accessibility tree on the first question: ask once more
-        if (e == null) return null;
-        var ct = e.Current.ControlType;
-        if (tries == 0 && (ct == System.Windows.Automation.ControlType.Pane || ct == System.Windows.Automation.ControlType.Document)) { System.Threading.Thread.Sleep(150); continue; }
-        if (ct != System.Windows.Automation.ControlType.Image) return null;
-        var r = e.Current.BoundingRectangle;
-        if (r.IsEmpty || !(r.Width >= 16 && r.Height >= 16) || double.IsInfinity(r.Width) || double.IsInfinity(r.Height)) return null;
-        return "image " + (int)r.X + " " + (int)r.Y + " " + (int)r.Width + " " + (int)r.Height;
+      var pt = new Point(p.x, p.y);
+      var walker = TreeWalker.RawViewWalker;
+      int attempts = Chromium(n) ? 2 : 1;
+      for (int attempt = 1; attempt <= attempts; attempt++) {
+        if (attempt > 1) System.Threading.Thread.Sleep(150);
+        var hit = AutomationElement.FromPoint(pt);
+        Say("uia hit " + n + " " + attempt + " " + (hit == null ? "none" : hit.Current.ControlType.ProgrammaticName));
+        var image = PictureHit.Find(hit, pt, e => e.Current.ControlType, e => e.Current.BoundingRectangle,
+            walker.GetParent, walker.GetFirstChild, walker.GetNextSibling);
+        if (image != null) {
+          var r = image.Current.BoundingRectangle;
+          return "image " + (int)r.X + " " + (int)r.Y + " " + (int)r.Width + " " + (int)r.Height;
+        }
       }
-    } catch { }
+    } catch (Exception e) { Say("uia hit error " + e.GetType().Name); }
     return null;
   }
 
-  // right click while collecting: a picture is collected (no menu), anything else gets its click back
-  static void Right(POINT p) {
+  static void ReplayRight() {
+    Say("right replay down+up");
+    mouse_event(0x0008, 0, 0, 0, IntPtr.Zero);
+    mouse_event(0x0010, 0, 0, 0, IntPtr.Zero);
+  }
+
+  // Only replay once both the classification and the physical release are known.
+  static void Right(POINT p, IntPtr window, RightClickDecision click) {
     string pic = null;
-    var t = new System.Threading.Thread(() => { pic = PictureAt(p); });
-    t.IsBackground = true; t.Start();
-    bool done = t.Join(1200);
-    bool picture = done && pic != null, up;
-    lock (rightLock) {
-      rightDeciding = false;
-      up = rightUpSeen;
-      if (picture && !up) rightSwallowUp = true; // the button is still held: its release must not open a menu
+    string decision = "uia busy";
+    if (System.Threading.Interlocked.Exchange(ref pictureBusy, 1) == 0) {
+      var t = new System.Threading.Thread(() => {
+        try { pic = PictureAt(p, window); }
+        finally { System.Threading.Interlocked.Exchange(ref pictureBusy, 0); }
+      });
+      t.IsBackground = true; t.Start();
+      if (!t.Join(1200)) { decision = "uia timeout"; }
+      else { decision = pic == null ? "no image" : "image"; }
     }
-    if (picture) { Say(pic); return; }
-    // (outside the lock: the hook runs for these clicks and takes the lock too)
-    mouse_event(0x0008, 0, 0, 0, IntPtr.Zero); // right down
-    if (up) mouse_event(0x0010, 0, 0, 0, IntPtr.Zero); // right up (else the real one follows)
+    bool picture = decision == "image" && active;
+    Say("right decision " + decision + (active ? "" : " paused"));
+    bool replay;
+    lock (rightLock) {
+      replay = click.Decide(picture);
+      if (click.Finished) rightClick = null;
+    }
+    if (picture) Say(pic);
+    if (replay) ReplayRight();
   }
   static bool snipping;
   static int downX, downY, lastDownTime, lastMove;
@@ -147,18 +239,24 @@ public static class StudyHook {
       var m = (MSLL)Marshal.PtrToStructure(lParam, typeof(MSLL));
       bool injected = (m.flags & 1) != 0;
       int msg = wParam.ToInt32();
+      if (!injected && msg == WM_RBUTTONUP) lock (rightLock) {
+        if (rightClick != null) {
+          bool replay = rightClick.Release();
+          if (rightClick.Finished) rightClick = null;
+          if (replay) System.Threading.ThreadPool.QueueUserWorkItem(_ => ReplayRight());
+          return (IntPtr)1;
+        }
+      }
       if (!injected && active) {
         bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0;
         bool alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
         if (msg == WM_RBUTTONDOWN && !alt && !ctrl) {
-          lock (rightLock) { if (rightDeciding) return (IntPtr)1; rightDeciding = true; rightUpSeen = false; rightSwallowUp = false; }
+          var click = new RightClickDecision();
+          lock (rightLock) { if (rightClick != null) return (IntPtr)1; rightClick = click; }
           var pt = m.pt;
-          var th = new System.Threading.Thread(() => Right(pt)); th.IsBackground = true; th.Start();
+          var window = WindowFromPoint(pt);
+          System.Threading.ThreadPool.QueueUserWorkItem(_ => Right(pt, window, click));
           return (IntPtr)1;
-        }
-        if (msg == WM_RBUTTONUP) lock (rightLock) {
-          if (rightDeciding) { rightUpSeen = true; return (IntPtr)1; }
-          if (rightSwallowUp) { rightSwallowUp = false; return (IntPtr)1; }
         }
         if (msg == WM_LBUTTONDOWN && alt && !ctrl) { altClick = true; Key(0xE8); Window(m.pt); return (IntPtr)1; }
         if (altClick && msg == WM_LBUTTONUP) { altClick = false; return (IntPtr)1; }
@@ -183,9 +281,14 @@ public static class StudyHook {
     // physical pixels on every monitor, also with different scaling (per-monitor v2; older Windows: system DPI)
     try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch { SetProcessDPIAware(); }
     keep = Proc;
-    SetWindowsHookEx(14, keep, GetModuleHandle(null), 0);
+    if (SetWindowsHookEx(14, keep, GetModuleHandle(null), 0) == IntPtr.Zero)
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     var clipWatch = new ClipWatch();
-    var t = new System.Threading.Thread(() => { string l; while ((l = Console.In.ReadLine()) != null) { if (l == "on") active = true; else if (l == "off") { active = false; snipping = false; down = false; lock (rightLock) rightSwallowUp = false; } } Environment.Exit(0); });
+    var warmTimer = new Timer { Interval = 350 };
+    warmTimer.Tick += (s, e) => WarmForeground();
+    warmTimer.Start();
+    WarmForeground();
+    var t = new System.Threading.Thread(() => { string l; while ((l = Console.In.ReadLine()) != null) { if (l == "on") active = true; else if (l == "off") { active = false; snipping = false; down = false; } } Environment.Exit(0); });
     t.IsBackground = true; t.Start();
     Say("ready");
     Application.Run();

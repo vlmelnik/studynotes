@@ -7,6 +7,11 @@ import { setLang } from './i18n.js';
 import { ReaderView } from './reader-view.js';
 
 export async function bootSub(kind) {
+  // Subscribe during page load so the main process can draw after did-finish-load.
+  if (kind === 'sniplive') {
+    document.body.classList.add('sub', 'sub-sniplive');
+    return snipLive();
+  }
   const info = await window.api.info();
   const s = info.settings || {};
   const pref = s.theme || 'light';
@@ -17,7 +22,6 @@ export async function bootSub(kind) {
   if (kind === 'reader') return readerWindow();
   if (kind === 'study') return studyBar();
   if (kind === 'snip') return snipWindow();
-  if (kind === 'sniplive') return snipLive();
 }
 
 function readerWindow() {

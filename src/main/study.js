@@ -26,16 +26,25 @@ const clip = fakeClip ? {
   async readText() { try { return String(await electron.clipboard.readText() || ''); } catch { return ''; } },
   async readImage() {
     try {
-      for (const item of await electron.clipboard.read()) {
+      const items = await electron.clipboard.read();
+      // On Windows Electron exposes both native PNG and CF_DIB as image/png.
+      for (const item of items) {
         for (const type of item.types.filter((t) => /^image\//.test(t))) {
-          const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer()));
-          if (!img.isEmpty()) return img;
+          try {
+            const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer()));
+            if (!img.isEmpty()) return img;
+          } catch { /* another representation may still be readable */ }
         }
-        // "Copy image" in some browsers: only HTML with the picture's address
-        if (item.types.includes('text/html')) {
-          const m = /<img[^>]+src="([^"]+)"/i.exec(await (await item.getType('text/html')).text());
-          if (m) { const img = await fetchImage(m[1].replace(/&amp;/g, '&')); if (img && !img.isEmpty()) return img; }
-        }
+      }
+      for (const item of items.filter((i) => i.types.includes('text/html'))) {
+        try {
+          const html = await (await item.getType('text/html')).text();
+          const src = /<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>\x60]+))/i.exec(html);
+          if (src) {
+            const img = await fetchImage((src[1] || src[2] || src[3]).replace(/&amp;/g, '&'));
+            if (img && !img.isEmpty()) return img;
+          }
+        } catch { /* another item may still be readable */ }
       }
     } catch { /* nothing readable */ }
     return nativeImage.createEmpty();
@@ -52,7 +61,7 @@ async function fetchImage(src) {
     if (/^data:image\//.test(src)) img = nativeImage.createFromDataURL(src);
     else if (/^https?:/.test(src)) { const r = await electron.net.fetch(src); if (r.ok) img = nativeImage.createFromBuffer(Buffer.from(await r.arrayBuffer())); }
   } catch { img = null; }
-  imgCache.set(src, img);
+  if (img && !img.isEmpty()) imgCache.set(src, img);
   return img;
 }
 
@@ -61,8 +70,10 @@ const { spawn } = require('child_process');
 const HOOK = path.join(__dirname, 'scripts', 'study-hook.ps1');
 function startHook(onLine, env = {}) {
   if (process.platform !== 'win32') return null;
-  const b64 = Buffer.from(fs.readFileSync(HOOK, 'utf8'), 'utf16le').toString('base64');
-  const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', b64], { windowsHide: true, env: { ...process.env, ...env } });
+  // The script may be inside app.asar and is too large for a Windows command line.
+  const source = fs.readFileSync(HOOK).toString('base64');
+  const command = 'Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine())))';
+  const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true, env: { ...process.env, ...env } });
   let buf = '';
   ps.stdout.setEncoding('utf8');
   ps.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) onLine(line); } });
@@ -70,6 +81,7 @@ function startHook(onLine, env = {}) {
   ps.on('error', () => {});
   ps.stdin.on('error', () => {});
   ps.say = (l) => { try { ps.stdin.write(l + '\n'); } catch { /* gone */ } };
+  ps.say(source);
   return ps;
 }
 
@@ -210,14 +222,14 @@ class Study {
     return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(t));
   }
 
-  /** Reads the clipboard; true when there was nothing at all to read (locked, or empty). */
+  /** Reads the clipboard. Returns true if a notification may have arrived before its data. */
   async checkClipboard() {
     if (!this.active) return false;
     if (this.checking) { this.again = true; return false; }
     this.checking = true;
-    let empty = false;
-    try { do { this.again = false; empty = await this.readClipboard(); } while (this.again && this.active); } finally { this.checking = false; }
-    return empty;
+    let retry = false;
+    try { do { this.again = false; retry = await this.readClipboard(); } while (this.again && this.active); } finally { this.checking = false; }
+    return retry;
   }
 
   async readClipboard() {
@@ -228,11 +240,11 @@ class Study {
     const key = this.imageKey(img);
     if (key && key !== this.lastImage) { this.lastImage = key; got = true; await this.add({ kind: 'region', image: await this.keepImage(img) }); }
     // nothing usable: what was there goes to a log (a picture a browser copies in a form we do not read yet)
-    if (!got && !text && !key && this.clip.types && this.folder) {
+    if (!got && !key && this.clip.types && this.folder) {
       const types = ((await this.within(this.clip.types())) || []).join(',');
       if (types && types !== this.lastTypes) { this.lastTypes = types; fsp.appendFile(path.join(this.o.dir, 'clipboard.log'), `${new Date().toISOString()} ${types}\n`).catch(() => {}); }
     }
-    return !text && !key;
+    return !got && !key;
   }
 
   // the screen under the mouse as a picture (test: a fixed picture)
@@ -273,7 +285,7 @@ class Study {
       w.on('closed', () => { if (this.snipDone) this.snipDone(null); });
       w.loadURL('sn://app/index.html#sub=snip');
       w.webContents.once('did-finish-load', () => { w.webContents.send('snip:image', img.toDataURL()); });
-      w.once('ready-to-show', () => { w.show(); w.focus(); });
+      w.once('ready-to-show', () => { if (this.o.test) w.showInactive(); else { w.show(); w.focus(); } });
       this.snipWin = w;
     });
   }
@@ -285,8 +297,14 @@ class Study {
     if (!this.active) return;
     const [what, xs, ys, ws, hs] = line.split(' ');
     if (what === 'clip') {
-      // nothing readable yet (another app still holds the clipboard): once more a little later
-      const read = (left) => this.checkClipboard().then((empty) => { if (empty && left) setTimeout(() => read(left - 1), this.o.retryDelay || 250); }).catch(() => {});
+      // The owner may still be rendering the image even if the old text is readable.
+      const id = this.s.id;
+      const read = (left) => {
+        if (!this.active || this.s.id !== id) return;
+        this.checkClipboard().then((retry) => {
+          if (retry && left) setTimeout(() => read(left - 1), this.o.retryDelay || 250);
+        }).catch(() => {});
+      };
       setTimeout(() => read(2), 60);
       return;
     }
@@ -307,7 +325,12 @@ class Study {
       w.setAlwaysOnTop(true, 'screen-saver');
       w.setIgnoreMouseEvents(true);
       w.setContentProtection(true);
-      w.loadURL('sn://app/index.html#sub=sniplive');
+      w.webContents.once('did-finish-load', () => {
+        this.veilReady = true;
+        if (this.live) this.showVeil(w, this.live);
+      });
+      this.veilReady = false;
+      w.loadURL('sn://app/index.html#sub=sniplive').catch((err) => this.error(err));
     }
     const b = w.getBounds();
     if (b.x !== d.bounds.x || b.y !== d.bounds.y || b.width !== d.bounds.width || b.height !== d.bounds.height) w.setBounds(d.bounds);
@@ -317,19 +340,22 @@ class Study {
   liveStart(pt) {
     if (!this.active || this.live) return;
     const d = screen.getDisplayNearestPoint(pt);
-    this.live = { d, a: pt, b: pt };
+    this.live = { d, a: pt };
     const w = this.veil(d);
-    w.webContents.send('snip:rect', null);
+    if (this.veilReady) this.showVeil(w, this.live);
+  }
+
+  showVeil(w, live) {
+    w.webContents.send('snip:rect', live.rect || null);
     w.showInactive();
   }
 
   liveMove(pt) {
     const live = this.live;
     if (!live) return;
-    live.b = pt;
     const b = live.d.bounds;
-    const r = { x: Math.min(live.a.x, pt.x) - b.x, y: Math.min(live.a.y, pt.y) - b.y, width: Math.abs(pt.x - live.a.x), height: Math.abs(pt.y - live.a.y) };
-    if (this.veilWin && !this.veilWin.isDestroyed()) this.veilWin.webContents.send('snip:rect', r);
+    live.rect = { x: Math.min(live.a.x, pt.x) - b.x, y: Math.min(live.a.y, pt.y) - b.y, width: Math.abs(pt.x - live.a.x), height: Math.abs(pt.y - live.a.y) };
+    if (this.veilReady && !this.veilWin.isDestroyed()) this.veilWin.webContents.send('snip:rect', live.rect);
   }
 
   endLive() {
