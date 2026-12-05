@@ -3,9 +3,9 @@
 // Keeps src/platform/memory.js pure (zero DOM/IDB dependencies) and inherits
 // its full PlatformFs contract (path normalization, error codes, atomic writes,
 // MD5/SHA hashing). On start-up, all stored files and folders are hydrated into
-// memory; every mutating fs call stages its changes against a shadow copy,
-// commits the exact key diff in a single IndexedDB readwrite transaction, and
-// publishes to live memory only after the transaction commits.
+// memory; every mutating fs call stages only the keys it touches in a
+// copy-on-write overlay, commits that diff in a single IndexedDB readwrite
+// transaction, and publishes to live memory only after the transaction commits.
 
 import memoryMod from '../platform/memory.js';
 
@@ -13,12 +13,13 @@ const { createMemoryPlatform } = memoryMod;
 const FILES_STORE = 'files';
 const DIRS_STORE = 'dirs';
 
-// Fallback in-context registry of active writers per IndexedDB instance when
-// navigator.locks is unavailable (e.g. non-secure HTTP origins or Node tests).
-const activeWritersByIdb = new WeakMap();
+export const NO_LOCKS_MESSAGE = 'This browser cannot guarantee safe saving – StudyNotes opens read-only';
 
-function readOnlyError() {
-  const err = new Error('StudyNotes is open in another tab. This tab is read-only.');
+function readOnlyError(reason) {
+  const msg = reason === 'no-locks'
+    ? NO_LOCKS_MESSAGE
+    : 'StudyNotes is open in another tab. This tab is read-only.';
+  const err = new Error(msg);
   err.code = 'EROFS';
   return err;
 }
@@ -29,109 +30,50 @@ function closedError() {
   return err;
 }
 
-async function acquireWriterLock(indexedDB, dbName, locks, BroadcastChannelCtor) {
+async function acquireWriterLock(dbName, locks) {
+  if (!locks || typeof locks.request !== 'function') {
+    return { acquired: false, reason: 'no-locks', release: () => Promise.resolve() };
+  }
   const lockName = `studynotes-writer:${dbName}`;
-  if (locks && typeof locks.request === 'function') {
-    // Allow any synchronous close() in the same turn to finish releasing its lock.
-    await Promise.resolve();
-    return new Promise((resolve, reject) => {
-      let releaseHold = null;
-      let settled = false;
-      const reqPromise = locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, (lock) => {
-        if (!lock) {
-          if (!settled) {
-            settled = true;
-            resolve({ acquired: false, release: () => Promise.resolve() });
-          }
-          return;
-        }
-        return new Promise((releaseLock) => {
-          releaseHold = releaseLock;
-          if (!settled) {
-            settled = true;
-            resolve({
-              acquired: true,
-              release: () => {
-                if (releaseHold) {
-                  const fn = releaseHold;
-                  releaseHold = null;
-                  fn();
-                }
-                return Promise.resolve(reqPromise).catch(() => {});
-              },
-            });
-          }
-        });
-      });
-      Promise.resolve(reqPromise).catch((err) => {
+  // Allow any synchronous close() in the same turn to finish releasing its lock.
+  await Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let releaseHold = null;
+    let settled = false;
+    const reqPromise = locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+      if (!lock) {
         if (!settled) {
           settled = true;
-          reject(err);
+          resolve({ acquired: false, reason: 'locked', release: () => Promise.resolve() });
+        }
+        return;
+      }
+      return new Promise((releaseLock) => {
+        releaseHold = releaseLock;
+        if (!settled) {
+          settled = true;
+          resolve({
+            acquired: true,
+            reason: null,
+            release: () => {
+              if (releaseHold) {
+                const fn = releaseHold;
+                releaseHold = null;
+                fn();
+              }
+              return Promise.resolve(reqPromise).catch(() => {});
+            },
+          });
         }
       });
     });
-  }
-
-  let writers = activeWritersByIdb.get(indexedDB);
-  if (!writers) {
-    writers = new Set();
-    activeWritersByIdb.set(indexedDB, writers);
-  }
-  if (writers.has(dbName)) {
-    return { acquired: false, release: () => {} };
-  }
-  writers.add(dbName);
-
-  let channel = null;
-  if (typeof BroadcastChannelCtor === 'function') {
-    const myId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    try {
-      channel = new BroadcastChannelCtor(lockName);
-      const otherAlive = await new Promise((resolve) => {
-        let done = false;
-        const finish = (alive) => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          resolve(alive);
-        };
-        const timer = setTimeout(() => finish(false), 80);
-        channel.onmessage = (ev) => {
-          const msg = ev && ev.data;
-          if (!msg || msg.id === myId) return;
-          if (msg.type === 'pong') finish(true);
-        };
-        channel.postMessage({ type: 'ping', id: myId });
-      });
-      if (otherAlive) {
-        try { channel.close(); } catch { /* ignore */ }
-        writers.delete(dbName);
-        return { acquired: false, release: () => {} };
+    Promise.resolve(reqPromise).catch((err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
       }
-      channel.onmessage = (ev) => {
-        const msg = ev && ev.data;
-        if (msg && msg.type === 'ping' && msg.id !== myId) {
-          try { channel.postMessage({ type: 'pong', id: myId }); } catch { /* ignore */ }
-        }
-      };
-    } catch {
-      if (channel) { try { channel.close(); } catch { /* ignore */ } channel = null; }
-    }
-  }
-
-  let released = false;
-  return {
-    acquired: true,
-    release: () => {
-      if (released) return;
-      released = true;
-      writers.delete(dbName);
-      if (channel) {
-        try { channel.close(); } catch { /* ignore */ }
-        channel = null;
-      }
-    },
-  };
+    });
+  });
 }
 
 function toUint8Array(data) {
@@ -224,24 +166,71 @@ function commitDiff(db, { putFiles = [], delFiles = [], putDirs = [], delDirs = 
   });
 }
 
-function computeDiff(live, staged) {
-  const delFiles = [];
-  const putFiles = [];
-  const delDirs = [];
-  const putDirs = [];
-  for (const k of live._files.keys()) {
-    if (!staged._files.has(k)) delFiles.push(k);
+const DELETED = Symbol('deleted');
+
+// Copy-on-write Map overlay: reads fall through to `base` in O(1), while writes
+// and deletes record only the keys touched during a single staged operation.
+class OverlayMap {
+  constructor(base) {
+    this.base = base;
+    this.staged = new Map();
   }
-  for (const [k, v] of staged._files.entries()) {
-    if (!live._files.has(k) || live._files.get(k) !== v) putFiles.push([k, v]);
+
+  has(k) {
+    if (this.staged.has(k)) return this.staged.get(k) !== DELETED;
+    return this.base.has(k);
   }
-  for (const k of live._dirs.keys()) {
-    if (!staged._dirs.has(k)) delDirs.push(k);
+
+  get(k) {
+    if (this.staged.has(k)) {
+      const v = this.staged.get(k);
+      return v === DELETED ? undefined : v;
+    }
+    return this.base.get(k);
   }
-  for (const [k, v] of staged._dirs.entries()) {
-    if (!live._dirs.has(k) || live._dirs.get(k) !== v) putDirs.push([k, v]);
+
+  set(k, v) {
+    this.staged.set(k, v);
+    return this;
   }
-  return { putFiles, delFiles, putDirs, delDirs };
+
+  delete(k) {
+    if (!this.has(k)) return false;
+    if (this.base.has(k)) this.staged.set(k, DELETED);
+    else this.staged.delete(k);
+    return true;
+  }
+
+  *[Symbol.iterator]() {
+    for (const [k, v] of this.base) {
+      if (this.staged.has(k)) {
+        const sv = this.staged.get(k);
+        if (sv !== DELETED) yield [k, sv];
+      } else {
+        yield [k, v];
+      }
+    }
+    for (const [k, sv] of this.staged) {
+      if (sv !== DELETED && !this.base.has(k)) yield [k, sv];
+    }
+  }
+
+  entries() { return this[Symbol.iterator](); }
+  *keys() { for (const [k] of this) yield k; }
+  *values() { for (const [, v] of this) yield v; }
+
+  toDiff() {
+    const put = [];
+    const del = [];
+    for (const [k, sv] of this.staged) {
+      if (sv === DELETED) {
+        if (this.base.has(k)) del.push(k);
+      } else if (!this.base.has(k) || this.base.get(k) !== sv) {
+        put.push([k, sv]);
+      }
+    }
+    return { put, del };
+  }
 }
 
 function applyDiff(live, { putFiles, delFiles, putDirs, delDirs }) {
@@ -253,24 +242,25 @@ function applyDiff(live, { putFiles, delFiles, putDirs, delDirs }) {
 
 /**
  * Open an IndexedDB-backed Platform adapter layered over createMemoryPlatform.
- * Enforces a single active writer per database for the whole session via the
- * Web Locks API (with BroadcastChannel + in-context fallback). A second adapter
- * on the same database opens read-only (`readOnly: true`) and rejects writes.
- * Falls back to an unpersisted memory platform if IndexedDB is unavailable.
+ * Requires the Web Locks API for writing so only one tab can write to a
+ * database at a time. Without navigator.locks (or when another tab already
+ * holds the lock), the adapter opens read-only (`readOnly: true`) and rejects
+ * writes with EROFS. Falls back to an unpersisted memory platform if IndexedDB
+ * is unavailable.
  */
 export async function openIndexedDbPlatform({
   dbName = 'studynotes-library',
   indexedDB = globalThis.indexedDB,
   locks = globalThis.navigator && globalThis.navigator.locks,
-  BroadcastChannel: BroadcastChannelCtor = globalThis.BroadcastChannel,
   now,
   uuid,
 } = {}) {
   const mem = createMemoryPlatform({ now, uuid });
-  if (!indexedDB) return { ...mem, readOnly: false, close: () => {} };
+  if (!indexedDB) return { ...mem, readOnly: false, readOnlyReason: null, close: () => Promise.resolve() };
 
-  const writerLock = await acquireWriterLock(indexedDB, dbName, locks, BroadcastChannelCtor);
+  const writerLock = await acquireWriterLock(dbName, locks);
   const readOnly = !writerLock.acquired;
+  const readOnlyReason = writerLock.reason || null;
 
   let db;
   try {
@@ -296,6 +286,7 @@ export async function openIndexedDbPlatform({
   }
 
   let closed = false;
+  let lastStageStats = null;
 
   // Serialize mutating ops so memory state and IndexedDB transactions stay in strict lockstep.
   let queue = Promise.resolve();
@@ -305,16 +296,30 @@ export async function openIndexedDbPlatform({
     return run;
   };
 
-  // Stage mutations against a shadow copy of mem, commit the net diff to
-  // IndexedDB in one transaction, and publish to live memory only on commit.
+  // Stage mutations in a copy-on-write overlay (touching only affected keys),
+  // commit the net diff to IndexedDB in one transaction, and publish to live
+  // memory only after the transaction completes.
   const stageAndCommit = (fn) => enqueue(async () => {
-    if (readOnly) throw readOnlyError();
+    if (readOnly) throw readOnlyError(readOnlyReason);
     if (closed) throw closedError();
-    const staged = createMemoryPlatform({ now: mem.now, uuid: mem.uuid });
-    for (const [k, v] of mem._files.entries()) staged._files.set(k, v);
-    for (const [k, v] of mem._dirs.entries()) staged._dirs.set(k, v);
+    const stagedFiles = new OverlayMap(mem._files);
+    const stagedDirs = new OverlayMap(mem._dirs);
+    const staged = createMemoryPlatform({
+      now: mem.now,
+      uuid: mem.uuid,
+      files: stagedFiles,
+      dirs: stagedDirs,
+    });
     const result = await fn(staged.fs);
-    const diff = computeDiff(mem, staged);
+    const fileDiff = stagedFiles.toDiff();
+    const dirDiff = stagedDirs.toDiff();
+    const diff = {
+      putFiles: fileDiff.put,
+      delFiles: fileDiff.del,
+      putDirs: dirDiff.put,
+      delDirs: dirDiff.del,
+    };
+    lastStageStats = { files: stagedFiles.staged.size, dirs: stagedDirs.staged.size };
     await commitDiff(db, diff);
     applyDiff(mem, diff);
     return result;
@@ -342,6 +347,8 @@ export async function openIndexedDbPlatform({
     ...mem,
     fs,
     readOnly,
+    readOnlyReason,
+    get _lastStageStats() { return lastStageStats; },
     close: () => {
       if (closed) return Promise.resolve();
       closed = true;

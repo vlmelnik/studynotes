@@ -154,8 +154,11 @@ class App {
     this.showStartupReport();
     // (tests: only where they ask for it)
     // one after the other: the agreement first, "What's new" once it is accepted
-    const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
-    agreed.then(() => maybeShowWhatsNew(this));
+    // (skip when opened read-only, since acceptance cannot be saved)
+    if (!this.info.readOnly) {
+      const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+      agreed.then(() => maybeShowWhatsNew(this));
+    }
     // PDF files opened with StudyNotes from Explorer.
     if (this.hasCap('externalPdf')) {
       window.api.onOpenFile((file) => this.openPdfFile(file));
@@ -382,35 +385,54 @@ class App {
     const overlay = h('div', { class: 'loading-overlay' }, h('div', { class: 'spinner' }), h('div', { class: 'loading-text' }, 'Opening…'));
     document.body.append(overlay);
     const setText = (t) => { overlay.lastChild.textContent = t; };
-    let doc;
+    let doc = null;
+    let editor = null;
+    let tabEl = null;
+    let prevActive = null;
     // Pin asset/PDF URLs and tell Drive sync before loading so nothing evicts or writes into this notebook.
     this.opening.add(rel);
     setOpenLibNotebooks(this.pinnedRels());
     if (this.hasCap('driveSync')) await window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
     try {
-      doc = await this.loadDoc(rel, setText);
+      try {
+        doc = await this.loadDoc(rel, setText);
+      } catch (err) {
+        console.error(err);
+        toast('Could not open notebook: ' + (err.message || err), { error: true, timeout: 6000 });
+        return null;
+      }
+      if (pageIndex !== null) doc.startPage = pageIndex;
+      editor = new Editor(this, doc);
+      if (this.fillNext === rel) { editor.fillMode = true; this.fillNext = null; }
+      tabEl = this.makeTab(editor);
+      prevActive = this.active;
+      this.editors.push({ editor, tabEl });
+      if (prevActive) { prevActive.recordView(); prevActive.el.remove(); } else this.library.el.remove();
+      this.active = editor;
+      this.main.replaceChildren(editor.el);
+      editor.mount();
+      if (hit) setTimeout(() => editor.goToHit(hit, query), 50);
+      return editor;
     } catch (err) {
+      if (editor) {
+        const i = this.editors.findIndex((x) => x.editor === editor);
+        if (i >= 0) this.editors.splice(i, 1);
+      }
+      if (tabEl) tabEl.remove();
+      if (this.active === editor) {
+        this.active = prevActive;
+        if (prevActive) this.main.replaceChildren(prevActive.el);
+        else this.main.replaceChildren(this.library.el);
+      }
+      if (doc && doc.pdfs) {
+        for (const pdf of doc.pdfs.values()) pdf.destroy();
+      }
+      throw err;
+    } finally {
       this.opening.delete(rel);
       this.updateTabs();
       overlay.remove();
-      console.error(err);
-      toast('Could not open notebook: ' + (err.message || err), { error: true, timeout: 6000 });
-      return null;
     }
-    if (pageIndex !== null) doc.startPage = pageIndex;
-    this.opening.delete(rel);
-    const editor = new Editor(this, doc);
-    if (this.fillNext === rel) { editor.fillMode = true; this.fillNext = null; }
-    const tabEl = this.makeTab(editor);
-    this.editors.push({ editor, tabEl });
-    if (this.active) { this.active.recordView(); this.active.el.remove(); } else this.library.el.remove();
-    this.active = editor;
-    this.main.replaceChildren(editor.el);
-    editor.mount();
-    this.updateTabs();
-    overlay.remove();
-    if (hit) setTimeout(() => editor.goToHit(hit, query), 50);
-    return editor;
   }
 
   async loadDoc(rel, setText = () => {}) {

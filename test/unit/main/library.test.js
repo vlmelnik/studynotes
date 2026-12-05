@@ -11,6 +11,20 @@ test('sanitizeName strips illegal Windows characters', () => {
   assert.strictEqual(sanitizeName('CON'), '_CON');
   assert.strictEqual(sanitizeName('name. '), 'name');
   assert.strictEqual(sanitizeName(''), 'Untitled');
+  assert.strictEqual(sanitizeName('.trash'), 'trash');
+  assert.strictEqual(sanitizeName('...'), 'Untitled');
+});
+
+testLibrary('createFolder and rename refuse names starting with "."', async ({ lib }) => {
+  const f = await lib.createFolder('', 'Folder');
+  const nb = await lib.createNotebook(f, { title: 'Note' });
+  await assert.rejects(lib.createFolder('', '.trash'), /start with "\."/i);
+  await assert.rejects(lib.createFolder('', '.hidden'), /start with "\."/i);
+  await assert.rejects(lib.createFolder('', ' .spaced'), /start with "\."/i);
+  await assert.rejects(lib.rename(f, '.trash'), /start with "\."/i);
+  await assert.rejects(lib.rename(nb, '.dot'), /start with "\."/i);
+  assert.deepStrictEqual((await lib.listFolder('')).folders.map((x) => x.name), ['Folder']);
+  assert.deepStrictEqual((await lib.listFolder(f)).notebooks.map((x) => x.name), ['Note']);
 });
 
 testLibrary('folders and notebooks', async ({ lib }) => {

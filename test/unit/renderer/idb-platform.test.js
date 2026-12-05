@@ -14,6 +14,7 @@ function createFakeIndexedDB() {
   const databases = new Map(); // name -> { stores: Map<storeName, Map<key, val>> }
   let nextWriteFailure = null;
   let writeTxCount = 0;
+  let lastWriteOpCount = 0;
 
   function makeReq(run) {
     const req = { result: undefined, error: null, onsuccess: null, onerror: null };
@@ -36,8 +37,12 @@ function createFakeIndexedDB() {
     getWriteTxCount() {
       return writeTxCount;
     },
+    getLastWriteOpCount() {
+      return lastWriteOpCount;
+    },
     resetWriteTxCount() {
       writeTxCount = 0;
+      lastWriteOpCount = 0;
     },
     open(name) {
       let created = false;
@@ -80,6 +85,7 @@ function createFakeIndexedDB() {
                   if (op.type === 'put') map.set(op.key, op.val);
                   else map.delete(op.key);
                 }
+                if (isWrite) lastWriteOpCount = stagedOps.length;
                 if (tx.oncomplete) tx.oncomplete({ target: tx });
               }
             });
@@ -142,12 +148,35 @@ function createFakeIndexedDB() {
   };
 }
 
+// Minimal fake navigator.locks supporting exclusive + ifAvailable semantics.
+function createFakeLocks() {
+  const held = new Set();
+  return {
+    held,
+    async request(name, optsOrCb, maybeCb) {
+      const opts = typeof optsOrCb === 'function' ? {} : (optsOrCb || {});
+      const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+      if (held.has(name)) {
+        if (opts.ifAvailable) return cb(null);
+        throw new Error('Unexpected blocking lock request in test');
+      }
+      held.add(name);
+      try {
+        return await cb({ name, mode: opts.mode || 'exclusive' });
+      } finally {
+        held.delete(name);
+      }
+    },
+  };
+}
+
 test('idb-platform persists files, binary data, folders, renames, copies and deletes across reloads', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
   // First session: create folders, text files, binary files, rename, copy, delete
-  const p1 = await openIndexedDbPlatform({ dbName: 'test-sn', indexedDB });
+  const p1 = await openIndexedDbPlatform({ dbName: 'test-sn', indexedDB, locks });
   await p1.fs.mkdirp('Math/Algebra/pages');
   await p1.fs.writeAtomic('Math/Algebra/notebook.json', JSON.stringify({ title: 'Algebra' }));
   const bin = new Uint8Array([0, 1, 2, 127, 128, 254, 255]);
@@ -162,10 +191,10 @@ test('idb-platform persists files, binary data, folders, renames, copies and del
   await p1.fs.mkdirp('TrashMe/sub');
   await p1.fs.writeAtomic('TrashMe/sub/file.txt', 'gone');
   await p1.fs.remove('TrashMe');
-  p1.close();
+  await p1.close();
 
   // Second session (simulated reload): hydrate from the same IndexedDB
-  const p2 = await openIndexedDbPlatform({ dbName: 'test-sn', indexedDB });
+  const p2 = await openIndexedDbPlatform({ dbName: 'test-sn', indexedDB, locks });
   assert.equal(await p2.fs.readText('Math/Algebra/notebook.json'), JSON.stringify({ title: 'Algebra' }));
   assert.deepEqual(await p2.fs.readFile('Math/Algebra/assets/pic.png'), bin);
   assert.equal(await p2.fs.readText('Archive/AlgebraMoved/notebook.json'), JSON.stringify({ title: 'Algebra' }));
@@ -175,14 +204,15 @@ test('idb-platform persists files, binary data, folders, renames, copies and del
   assert.equal(await p2.fs.stat('temp.txt'), null);
   assert.equal(await p2.fs.stat('Doomed'), null);
   assert.equal(await p2.fs.stat('TrashMe'), null);
-  p2.close();
+  await p2.close();
 });
 
 test('idb-platform: aborted delete does not advance memory; retry persists across reload', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
-  const p1 = await openIndexedDbPlatform({ dbName: 'abort-delete', indexedDB });
+  const p1 = await openIndexedDbPlatform({ dbName: 'abort-delete', indexedDB, locks });
   await p1.fs.writeAtomic('note.txt', 'keep-until-deleted');
 
   const abortErr = Object.assign(new Error('Transaction aborted by browser'), { name: 'AbortError' });
@@ -198,18 +228,19 @@ test('idb-platform: aborted delete does not advance memory; retry persists acros
   // Retrying the delete must actually commit to IndexedDB so the file stays gone after reload.
   await p1.fs.removeFile('note.txt');
   assert.equal(await p1.fs.stat('note.txt'), null);
-  p1.close();
+  await p1.close();
 
-  const p2 = await openIndexedDbPlatform({ dbName: 'abort-delete', indexedDB });
+  const p2 = await openIndexedDbPlatform({ dbName: 'abort-delete', indexedDB, locks });
   assert.equal(await p2.fs.stat('note.txt'), null, 'deleted file must not come back after reload');
-  p2.close();
+  await p2.close();
 });
 
 test('idb-platform: QuotaExceededError on writeAsset leaves memory clean so retry writes to IndexedDB', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
-  const p1 = await openIndexedDbPlatform({ dbName: 'quota-asset', indexedDB });
+  const p1 = await openIndexedDbPlatform({ dbName: 'quota-asset', indexedDB, locks });
   const lib = new Library(p1);
   const nbRel = await lib.createNotebook('', { title: 'Photos', paper: 'blank', pageCount: 1 });
   const imgBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 42, 43, 44]);
@@ -225,19 +256,20 @@ test('idb-platform: QuotaExceededError on writeAsset leaves memory clean so retr
   // Retry after freeing space: Library.writeAsset must NOT think the asset already exists in memory.
   const assetName = await lib.writeAsset(nbRel, imgBytes, 'png');
   assert.deepEqual(await p1.fs.readFile(`${nbRel}/${assetName}`), imgBytes);
-  p1.close();
+  await p1.close();
 
   // Reload from IndexedDB: asset must actually be persisted on disk.
-  const p2 = await openIndexedDbPlatform({ dbName: 'quota-asset', indexedDB });
+  const p2 = await openIndexedDbPlatform({ dbName: 'quota-asset', indexedDB, locks });
   assert.deepEqual(await p2.fs.readFile(`${nbRel}/${assetName}`), imgBytes);
-  p2.close();
+  await p2.close();
 });
 
 test('idb-platform: aborted overwrite, mkdir, rename, copy and remove leave memory unchanged', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
-  const p1 = await openIndexedDbPlatform({ dbName: 'abort-ops', indexedDB });
+  const p1 = await openIndexedDbPlatform({ dbName: 'abort-ops', indexedDB, locks });
   await p1.fs.writeAtomic('a/file.txt', 'v1');
 
   const e1 = Object.assign(new Error('abort overwrite'), { name: 'AbortError' });
@@ -266,30 +298,8 @@ test('idb-platform: aborted overwrite, mkdir, rename, copy and remove leave memo
   await assert.rejects(() => p1.fs.remove('a'), (err) => err === e5);
   assert.equal(await p1.fs.readText('a/file.txt'), 'v1');
 
-  p1.close();
+  await p1.close();
 });
-
-// Minimal fake navigator.locks supporting exclusive + ifAvailable semantics.
-function createFakeLocks() {
-  const held = new Set();
-  return {
-    held,
-    async request(name, optsOrCb, maybeCb) {
-      const opts = typeof optsOrCb === 'function' ? {} : (optsOrCb || {});
-      const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
-      if (held.has(name)) {
-        if (opts.ifAvailable) return cb(null);
-        throw new Error('Unexpected blocking lock request in test');
-      }
-      held.add(name);
-      try {
-        return await cb({ name, mode: opts.mode || 'exclusive' });
-      } finally {
-        held.delete(name);
-      }
-    },
-  };
-}
 
 test('idb-platform: second adapter on the same database becomes read-only and never writes (Web Locks)', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
@@ -339,31 +349,66 @@ test('idb-platform: second adapter on the same database becomes read-only and ne
   p3.close();
 });
 
-test('idb-platform: second adapter on the same database becomes read-only even without Web Locks', async () => {
+test('idb-platform: without navigator.locks, opens read-only (no BroadcastChannel writer election) and rejects all writes', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
-  const p1 = await openIndexedDbPlatform({ dbName: 'multi-tab-fallback', indexedDB, locks: null });
-  const p2 = await openIndexedDbPlatform({ dbName: 'multi-tab-fallback', indexedDB, locks: null });
-  assert.equal(p1.readOnly, false);
-  assert.equal(p2.readOnly, true);
+  // Seed a file while a proper Web Locks writer holds the DB.
+  const writer = await openIndexedDbPlatform({ dbName: 'no-locks-ro', indexedDB, locks });
+  assert.equal(writer.readOnly, false);
+  await writer.fs.writeAtomic('hello.txt', 'persisted');
+  await writer.close();
 
-  await assert.rejects(() => p2.fs.writeAtomic('x.txt', 'no'), /another tab/i);
-  p2.close();
-  p1.close();
+  // Even if BroadcastChannel exists, missing navigator.locks must open read-only.
+  let bcUsed = false;
+  class FakeBroadcastChannel {
+    constructor() { bcUsed = true; }
+    postMessage() {}
+    close() {}
+  }
 
-  const p3 = await openIndexedDbPlatform({ dbName: 'multi-tab-fallback', indexedDB, locks: null });
-  assert.equal(p3.readOnly, false);
-  await p3.fs.writeAtomic('x.txt', 'yes');
-  assert.equal(await p3.fs.readText('x.txt'), 'yes');
-  p3.close();
+  indexedDB.resetWriteTxCount();
+  const ro1 = await openIndexedDbPlatform({
+    dbName: 'no-locks-ro',
+    indexedDB,
+    locks: null,
+    BroadcastChannel: FakeBroadcastChannel,
+  });
+  const ro2 = await openIndexedDbPlatform({
+    dbName: 'no-locks-ro',
+    indexedDB,
+    locks: {},
+    BroadcastChannel: FakeBroadcastChannel,
+  });
+  assert.equal(bcUsed, false, 'BroadcastChannel writer election must be removed');
+  assert.equal(ro1.readOnly, true);
+  assert.equal(ro1.readOnlyReason, 'no-locks');
+  assert.equal(ro2.readOnly, true);
+  assert.equal(ro2.readOnlyReason, 'no-locks');
+
+  // Existing data remains readable.
+  assert.equal(await ro1.fs.readText('hello.txt'), 'persisted');
+  assert.equal(await ro2.fs.readText('hello.txt'), 'persisted');
+
+  // Every write rejects with EROFS and the clear read-only message, with zero IDB write transactions.
+  const expectedMsg = /This browser cannot guarantee safe saving – StudyNotes opens read-only/;
+  await assert.rejects(() => ro1.fs.writeAtomic('x.txt', 'no'), (err) => err.code === 'EROFS' && expectedMsg.test(err.message));
+  await assert.rejects(() => ro1.fs.mkdir('dir'), (err) => err.code === 'EROFS' && expectedMsg.test(err.message));
+  await assert.rejects(() => ro1.fs.removeFile('hello.txt'), (err) => err.code === 'EROFS' && expectedMsg.test(err.message));
+  await assert.rejects(() => ro2.fs.writeAtomic('y.txt', 'no'), (err) => err.code === 'EROFS' && expectedMsg.test(err.message));
+  assert.equal(indexedDB.getWriteTxCount(), 0, 'read-only adapter without Web Locks must never write to IDB');
+
+  await ro2.close();
+  await ro1.close();
 });
 
 test('idb-platform: fs.batch makes case-only rename, title update and move atomic in one IDB transaction (crash-in-the-middle safe)', async () => {
   const { openIndexedDbPlatform } = await loadIdbPlatform();
   const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
 
-  const p1 = await openIndexedDbPlatform({ dbName: 'atomic-rename', indexedDB });
+  const p1 = await openIndexedDbPlatform({ dbName: 'atomic-rename', indexedDB, locks });
   assert.equal(typeof p1.fs.batch, 'function', 'idb-platform fs must expose batch(fn)');
   const lib = new Library(p1);
 
@@ -411,15 +456,108 @@ test('idb-platform: fs.batch makes case-only rename, title update and move atomi
   const moved = await lib.move('physics', folderB);
   assert.equal(moved, 'Archive/physics');
   assert.equal(indexedDB.getWriteTxCount(), 1, 'move must commit in a single IDB transaction');
-  p1.close();
+  await p1.close();
 
   // Reload from IndexedDB: verify final state has zero .renaming leftovers and exact title.
-  const p2 = await openIndexedDbPlatform({ dbName: 'atomic-rename', indexedDB });
+  const p2 = await openIndexedDbPlatform({ dbName: 'atomic-rename', indexedDB, locks });
   assert.deepEqual((await p2.fs.list('')).map((e) => e.name), ['Archive']);
   assert.deepEqual((await p2.fs.list('Archive')).map((e) => e.name), ['physics']);
   const lib2 = new Library(p2);
   assert.equal((await lib2.readNotebook('Archive/physics')).title, 'physics');
-  p2.close();
+  await p2.close();
+});
+
+test('idb-platform: single-page write on a library with thousands of entries stages only touched keys (no full-library scan/copy)', async () => {
+  const { openIndexedDbPlatform } = await loadIdbPlatform();
+  const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
+
+  const p = await openIndexedDbPlatform({ dbName: 'big-library-incremental', indexedDB, locks });
+  const lib = new Library(p);
+
+  // Seed >2400 files and >600 dirs in one batch so the library has thousands of entries.
+  const targetNb = 'Book000';
+  const targetPageId = 'pg000001';
+  await p.fs.batch(async (txFs) => {
+    for (let b = 0; b < 200; b++) {
+      const nb = `Book${String(b).padStart(3, '0')}`;
+      await txFs.writeAtomic(`${nb}/notebook.json`, JSON.stringify({
+        version: 1,
+        id: `nb${b}`,
+        title: nb,
+        pages: Array.from({ length: 10 }, (_, j) => ({ id: `pg${String(b).padStart(3, '0')}${String(j).padStart(3, '0')}` })),
+      }));
+      await txFs.mkdirp(`${nb}/pages`);
+      for (let j = 0; j < 10; j++) {
+        const pid = `pg${String(b).padStart(3, '0')}${String(j).padStart(3, '0')}`;
+        await txFs.writeAtomic(`${nb}/pages/${pid}.json`, '{"strokes":[],"texts":[],"items":[]}');
+      }
+    }
+  });
+  assert.ok(p._files.size >= 2200, `expected >2200 files, got ${p._files.size}`);
+  assert.ok(p._dirs.size >= 400, `expected >400 dirs, got ${p._dirs.size}`);
+
+  // Instrument live maps to count any iteration over the full library store.
+  let baseIterations = 0;
+  for (const map of [p._files, p._dirs]) {
+    for (const key of ['entries', 'keys', 'values', Symbol.iterator]) {
+      const orig = map[key].bind(map);
+      map[key] = function* (...args) {
+        for (const item of orig(...args)) {
+          baseIterations++;
+          yield item;
+        }
+      };
+    }
+    const origForEach = map.forEach.bind(map);
+    map.forEach = function (cb, thisArg) {
+      return origForEach((v, k, m) => {
+        baseIterations++;
+        return cb.call(thisArg, v, k, m);
+      });
+    };
+  }
+
+  // Single-page autosave on an existing page must touch ONLY 1 staged file key, 0 dir keys, 0 base iterations.
+  indexedDB.resetWriteTxCount();
+  await lib.writePage(targetNb, targetPageId, {
+    strokes: [{ id: 's1', t: 'pen', c: '#000', s: 2, p: [1, 2, 0.5, 3, 4, 0.5] }],
+    texts: [],
+    items: [],
+  });
+  assert.equal(baseIterations, 0, `single-page write must not scan the whole library (scanned ${baseIterations} entries)`);
+  assert.ok(p._lastStageStats, 'platform must report _lastStageStats for staged key count');
+  assert.equal(p._lastStageStats.files, 1, `expected 1 staged file key, got ${p._lastStageStats.files}`);
+  assert.equal(p._lastStageStats.dirs, 0, `expected 0 staged dir keys, got ${p._lastStageStats.dirs}`);
+  assert.equal(indexedDB.getWriteTxCount(), 1);
+  assert.equal(indexedDB.getLastWriteOpCount(), 1);
+
+  // Removing an empty page also touches only 1 staged file key and 0 base iterations.
+  indexedDB.resetWriteTxCount();
+  await lib.writePage(targetNb, targetPageId, { strokes: [], texts: [], items: [] });
+  assert.equal(baseIterations, 0, `empty-page delete must not scan the whole library (scanned ${baseIterations} entries)`);
+  assert.equal(p._lastStageStats.files, 1);
+  assert.equal(p._lastStageStats.dirs, 0);
+  assert.equal(indexedDB.getWriteTxCount(), 1);
+  assert.equal(indexedDB.getLastWriteOpCount(), 1);
+
+  // Write a brand-new page and verify persistence across reload.
+  const freshPageId = 'pg999999';
+  await lib.writePage(targetNb, freshPageId, {
+    strokes: [],
+    texts: [{ id: 't1', x: 0, y: 0, w: 100, fs: 14, c: '#000', text: 'Incremental save' }],
+    items: [],
+  });
+  assert.equal(baseIterations, 0);
+  assert.equal(p._lastStageStats.files, 1);
+  assert.equal(p._lastStageStats.dirs, 0);
+  await p.close();
+
+  const p2 = await openIndexedDbPlatform({ dbName: 'big-library-incremental', indexedDB, locks });
+  const lib2 = new Library(p2);
+  assert.equal((await lib2.readPage(targetNb, freshPageId)).texts[0].text, 'Incremental save');
+  assert.equal(await p2.fs.stat(`${targetNb}/pages/${targetPageId}.json`), null);
+  await p2.close();
 });
 
 let contractSeq = 0;
@@ -428,6 +566,7 @@ contract('idb-platform', async () => {
   const platform = await openIndexedDbPlatform({
     dbName: `contract-${++contractSeq}`,
     indexedDB: createFakeIndexedDB(),
+    locks: createFakeLocks(),
   });
   return { platform, cleanup: () => platform.close() };
 });

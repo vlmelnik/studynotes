@@ -566,6 +566,53 @@ test('web trash moves notebooks and folders into hidden .trash/, supports restor
   }
 });
 
+test('emptyTrash and deleteTrashItem only remove valid trash entries and refuse dot-prefixed folder/rename names', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: blobs });
+  try {
+    // 1. Refuse creating or renaming to ".trash" or any dot-prefixed name.
+    const folder = await api.createFolder('', 'SafeFolder');
+    const nbRel = await api.createNotebook(folder, { title: 'KeepMe', paper: 'lined', pageCount: 1 });
+    await assert.rejects(() => api.createFolder('', '.trash'), /start with "\."/i);
+    await assert.rejects(() => api.createFolder('', '.hidden'), /start with "\."/i);
+    await assert.rejects(() => api.rename(folder, '.trash'), /start with "\."/i);
+    await assert.rejects(() => api.rename(nbRel, '.secret'), /start with "\."/i);
+    assert.equal((await api.list('SafeFolder')).notebooks.length, 1);
+
+    // 2. Even if foreign data already exists under .trash/ (e.g. a non-trash notebook or mismatched meta.json),
+    //    listTrash(), deleteTrashItem(), and emptyTrash() must leave it untouched.
+    await platform.fs.writeAtomic('.trash/UserNotebook/notebook.json', JSON.stringify({ title: 'UserNotebook', pages: [] }));
+    await platform.fs.writeAtomic('.trash/stray.txt', 'do-not-delete');
+    await platform.fs.writeAtomic('.trash/badmeta/item/notebook.json', JSON.stringify({ title: 'BadMeta', pages: [] }));
+    await platform.fs.writeAtomic('.trash/badmeta/meta.json', JSON.stringify({ id: 'wrong-id', name: 'BadMeta', originalPath: 'BadMeta' }));
+
+    const doomed = await api.createNotebook('', { title: 'ActuallyTrashed', paper: 'blank', pageCount: 1 });
+    await api.trash(doomed);
+
+    const listed = await api.listTrash();
+    assert.equal(listed.length, 1, 'listTrash must only list entries created by trash() with matching meta.json id');
+    assert.equal(listed[0].title, 'ActuallyTrashed');
+
+    // deleteTrashItem must refuse to remove non-trash entries under .trash/.
+    await assert.rejects(() => api.deleteTrashItem('UserNotebook'), { code: 'ENOENT' });
+    await assert.rejects(() => api.deleteTrashItem('badmeta'), { code: 'ENOENT' });
+    assert.ok(await platform.fs.stat('.trash/UserNotebook/notebook.json'));
+    assert.ok(await platform.fs.stat('.trash/badmeta/item/notebook.json'));
+
+    // emptyTrash must only delete the valid trashed entry and leave all foreign files/notebooks intact.
+    await api.emptyTrash();
+    assert.deepEqual(await api.listTrash(), []);
+    assert.equal(await platform.fs.stat(`.trash/${listed[0].id}`), null, 'valid trashed entry must be removed');
+    assert.ok(await platform.fs.stat('.trash/UserNotebook/notebook.json'), 'foreign notebook in .trash/ must not be deleted');
+    assert.equal(await platform.fs.readText('.trash/stray.txt'), 'do-not-delete');
+    assert.ok(await platform.fs.stat('.trash/badmeta/item/notebook.json'), 'entry with mismatched meta.id must not be deleted');
+  } finally {
+    dispose();
+  }
+});
+
 test('web Pro is locked by default (like stable build without a key) and opt-in via proOpen', async () => {
   const { createLocalApi } = await loadApiLocal();
   const blobs = makeFakeBlobApi();
@@ -611,4 +658,50 @@ test('desktop index.html keeps font-src without blob:, and web build scopes font
   const webFontSrc = /font-src\s+[^;"]+/.exec(webHtml);
   assert.ok(webFontSrc, 'web index.html must declare font-src');
   assert.equal(webFontSrc[0].includes('blob:'), true, `web font-src must include blob: (${webFontSrc[0]})`);
+});
+
+test('installWebApi reloads on persisted pageshow (bfcache restore after pagehide cleanup)', async () => {
+  const { installWebApi } = await loadApiLocal();
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  const prevLocation = globalThis.location;
+  let reloadCalls = 0;
+
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = listeners.get(type);
+      if (set) set.delete(fn);
+    },
+  };
+  globalThis.location = {
+    reload() { reloadCalls++; },
+  };
+
+  let installed;
+  try {
+    installed = await installWebApi({
+      indexedDB: null,
+      blobUrlApi: makeFakeBlobApi(),
+    });
+    const emit = (type, ev) => {
+      for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+    };
+    // Initial non-persisted pageshow must NOT reload.
+    emit('pageshow', { persisted: false });
+    assert.equal(reloadCalls, 0);
+    // Simulate bfcache: pagehide tears down, then persisted pageshow restores.
+    emit('pagehide', { persisted: true });
+    emit('pageshow', { persisted: true });
+    assert.equal(reloadCalls, 1, 'persisted pageshow must trigger location.reload()');
+  } finally {
+    if (installed) installed.dispose();
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevLocation === undefined) delete globalThis.location;
+    else globalThis.location = prevLocation;
+  }
 });

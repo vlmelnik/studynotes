@@ -29,9 +29,15 @@ const APP_ID = /^[a-z0-9]{6,40}$/;  // ids the app generates (hex / base36)
 function sanitizeName(name) {
   let n = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/[. ]+$/, ''); // Windows: no trailing dot/space
+  n = n.replace(/^[. ]+/, ''); // no leading dot (hidden/internal dirs like .trash, .fonts)
   if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n = '_' + n;
   if (!n) n = 'Untitled';
   return n.slice(0, 120);
+}
+
+function assertVisibleName(name) {
+  const n = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (n.startsWith('.')) throw new Error('Name cannot start with "."');
 }
 
 function normalizeRel(rel) {
@@ -146,6 +152,7 @@ class Library {
   }
 
   async createFolder(parentRel, name) {
+    if (name !== undefined && name !== null && String(name).trim() !== '') assertVisibleName(name);
     const parent = normalizeRel(parentRel);
     await this.fs.mkdirp(parent);
     const dir = paths.join(parent, await uniqueChild(this.fs, parent, name || 'New Folder'));
@@ -433,6 +440,7 @@ class Library {
   // Rename a folder, or a notebook (title + directory). Returns the new path.
   async rename(rel, newName) {
     if (this.isRoot(rel)) throw new Error('Cannot rename the library root');
+    assertVisibleName(newName);
     const src = normalizeRel(rel);
     const parent = paths.dirname(src);
     let nbRes = null;

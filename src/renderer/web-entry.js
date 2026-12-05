@@ -4,6 +4,7 @@
 // Desktop Electron builds use src/renderer/main.js directly and never load this file.
 
 import { installWebApi } from './api-local.js';
+import { NO_LOCKS_MESSAGE } from './idb-platform.js';
 
 const version = typeof __STUDYNOTES_VERSION__ === 'string' ? __STUDYNOTES_VERSION__ : '0.0.0';
 const proOpen = typeof __STUDYNOTES_PRO_OPEN__ === 'boolean' ? __STUDYNOTES_PRO_OPEN__ : false;
@@ -28,11 +29,24 @@ function showAnotherTabNotice() {
   host.append(box);
 }
 
+function showReadOnlyBanner() {
+  const host = document.getElementById('app') || document.body;
+  const bar = document.createElement('div');
+  bar.className = 'web-readonly-banner';
+  bar.setAttribute('role', 'status');
+  bar.style.cssText = 'flex:none;padding:8px 16px;background:#fef3c7;color:#78350f;border-bottom:1px solid #f59e0b;font-size:13px;font-weight:500;text-align:center;';
+  bar.textContent = NO_LOCKS_MESSAGE;
+  host.prepend(bar);
+}
+
 installWebApi({ version, proOpen })
   .then((res) => {
-    if (res && res.readOnly) {
+    if (res && res.readOnly && !res.api) {
       showAnotherTabNotice();
       return;
+    }
+    if (res && res.readOnly && res.readOnlyReason === 'no-locks') {
+      showReadOnlyBanner();
     }
     return import('./main.js');
   })

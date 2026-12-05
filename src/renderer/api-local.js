@@ -330,6 +330,17 @@ function assertTrashId(id) {
   return s;
 }
 
+async function readValidTrashEntry(fs, id) {
+  if (!TRASH_ID.test(id)) return null;
+  const entryDir = paths.join(TRASH_DIR, id);
+  const itemPath = paths.join(entryDir, 'item');
+  const itemStat = await fs.stat(itemPath).catch(() => null);
+  if (!itemStat) return null;
+  const meta = await readJsonFile(fs, paths.join(entryDir, 'meta.json'), null);
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta) || meta.id !== id) return null;
+  return { id, entryDir, itemPath, meta };
+}
+
 // ---------- Local API factory ----------
 
 /**
@@ -453,6 +464,8 @@ export async function createLocalApi({
       version,
       platform: platformName,
       capabilities: { ...caps },
+      readOnly: !!platform.readOnly,
+      readOnlyReason: platform.readOnlyReason || null,
       test: !!test,
       agreementTest: !!agreementTest,
       pro: proState(),
@@ -557,12 +570,10 @@ export async function createLocalApi({
       const entries = await platform.fs.list(TRASH_DIR).catch(() => []);
       const out = [];
       for (const e of entries) {
-        if (!e.dir || !TRASH_ID.test(e.name)) continue;
-        const entryDir = paths.join(TRASH_DIR, e.name);
-        const itemStat = await platform.fs.stat(paths.join(entryDir, 'item')).catch(() => null);
-        if (!itemStat) continue;
-        const meta = await readJsonFile(platform.fs, paths.join(entryDir, 'meta.json'), null);
-        if (!meta || typeof meta !== 'object') continue;
+        if (!e.dir) continue;
+        const valid = await readValidTrashEntry(platform.fs, e.name);
+        if (!valid) continue;
+        const { meta } = valid;
         out.push({
           id: e.name,
           originalPath: String(meta.originalPath || meta.name || e.name),
@@ -578,11 +589,9 @@ export async function createLocalApi({
     restoreTrash: async (id) => {
       const safeId = assertTrashId(id);
       return runFsBatch(platform.fs, async (fs) => {
-        const entryDir = paths.join(TRASH_DIR, safeId);
-        const itemPath = paths.join(entryDir, 'item');
-        const itemStat = await fs.stat(itemPath);
-        if (!itemStat) throw Object.assign(new Error('Trash item not found'), { code: 'ENOENT' });
-        const meta = await readJsonFile(fs, paths.join(entryDir, 'meta.json'), {});
+        const valid = await readValidTrashEntry(fs, safeId);
+        if (!valid) throw Object.assign(new Error('Trash item not found'), { code: 'ENOENT' });
+        const { entryDir, itemPath, meta } = valid;
         const orig = meta && meta.originalPath ? normalizeRel(meta.originalPath) : '';
         const origParent = orig ? paths.dirname(orig) : '';
         const parent = (await canRestoreIntoParent(fs, origParent)) ? origParent : '';
@@ -591,15 +600,30 @@ export async function createLocalApi({
         const target = await uniquePathInDir(fs, parent, name);
         await fs.rename(itemPath, target);
         await fs.remove(entryDir);
+        await fs.removeEmptyDir(TRASH_DIR).catch(() => {});
         return target;
       });
     },
     deleteTrashItem: async (id) => {
       const safeId = assertTrashId(id);
-      await platform.fs.remove(paths.join(TRASH_DIR, safeId));
+      await runFsBatch(platform.fs, async (fs) => {
+        const valid = await readValidTrashEntry(fs, safeId);
+        if (!valid) throw Object.assign(new Error('Trash item not found'), { code: 'ENOENT' });
+        await fs.remove(valid.entryDir);
+        await fs.removeEmptyDir(TRASH_DIR).catch(() => {});
+      });
     },
     emptyTrash: async () => {
-      await platform.fs.remove(TRASH_DIR);
+      await runFsBatch(platform.fs, async (fs) => {
+        const entries = await fs.list(TRASH_DIR).catch(() => []);
+        for (const e of entries) {
+          if (!e.dir) continue;
+          const valid = await readValidTrashEntry(fs, e.name);
+          if (!valid) continue;
+          await fs.remove(valid.entryDir);
+        }
+        await fs.removeEmptyDir(TRASH_DIR).catch(() => {});
+      });
     },
     search: () => notSupported('search'),
 
@@ -885,11 +909,14 @@ export async function installWebApi(opts = {}) {
       locks: opts.locks,
     }),
   ]);
-  if (platform.readOnly || statePlatform.readOnly) {
+  const lockedByOtherTab = platform.readOnlyReason === 'locked' || statePlatform.readOnlyReason === 'locked';
+  if (lockedByOtherTab) {
     platform.close();
     statePlatform.close();
-    return { readOnly: true, api: null, platform: null, statePlatform: null, dispose: () => {} };
+    return { readOnly: true, readOnlyReason: 'locked', api: null, platform: null, statePlatform: null, dispose: () => {} };
   }
+  const readOnly = !!(platform.readOnly || statePlatform.readOnly);
+  const readOnlyReason = platform.readOnlyReason || statePlatform.readOnlyReason || null;
   const local = await createLocalApi({
     ...opts,
     platform,
@@ -901,8 +928,21 @@ export async function installWebApi(opts = {}) {
     platform.close();
     statePlatform.close();
   };
+  const onPageShow = (event) => {
+    if (event && event.persisted && globalThis.location && typeof globalThis.location.reload === 'function') {
+      globalThis.location.reload();
+    }
+  };
+  const dispose = () => {
+    if (typeof globalThis.window.removeEventListener === 'function') {
+      globalThis.window.removeEventListener('pagehide', cleanup);
+      globalThis.window.removeEventListener('pageshow', onPageShow);
+    }
+    cleanup();
+  };
   if (typeof globalThis.window.addEventListener === 'function') {
     globalThis.window.addEventListener('pagehide', cleanup, { once: true });
+    globalThis.window.addEventListener('pageshow', onPageShow);
   }
-  return { ...local, readOnly: false, platform, statePlatform, dispose: cleanup };
+  return { ...local, readOnly, readOnlyReason, platform, statePlatform, dispose };
 }

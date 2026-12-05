@@ -41,6 +41,12 @@ function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      if (urlPath === '/away.html') {
+        const html = Buffer.from('<!doctype html><html><head><link rel="icon" href="data:,"><title>Away</title></head><body>Away</body></html>');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': html.length });
+        res.end(html);
+        return;
+      }
       const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
       const abs = path.resolve(rootDir, rel);
       if (abs !== rootDir && !abs.startsWith(rootDir + path.sep)) {
@@ -71,9 +77,10 @@ function startStaticServer(rootDir) {
 // bundled Playwright browser is installed.
 async function launchChromium() {
   const custom = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.CHROME_BIN;
+  const base = { headless: true, ignoreDefaultArgs: ['--disable-back-forward-cache'] };
   const attempts = custom
-    ? [{ headless: true, executablePath: custom }]
-    : [{ headless: true }, { headless: true, channel: 'chrome' }, { headless: true, channel: 'msedge' }];
+    ? [{ ...base, executablePath: custom }]
+    : [base, { ...base, channel: 'chrome' }, { ...base, channel: 'msedge' }];
   let lastErr;
   for (const opts of attempts) {
     try {
@@ -328,6 +335,72 @@ function makePng(width, height, [r, g, b, a]) {
     );
     await page2.close();
 
+    // ---------- 7b. Browser Back (bfcache): navigating away and going back keeps writes working ----------
+    await ed(() => { window.__beforeBackNav = true; });
+    await page.goto(url + '/away.html', { waitUntil: 'load' });
+    await page.goBack({ waitUntil: 'commit' });
+    // If restored from bfcache, pageshow(persisted) triggers a clean reload so __beforeBackNav clears.
+    await page.waitForFunction(
+      () => !window.__beforeBackNav && document.querySelector('.library') && window.__app && window.__app.info,
+      null,
+      { timeout: 10000 }
+    ).catch(() => {});
+    const afterBack = await ed(async (r) => {
+      try {
+        const probe = await window.api.createFolder('', 'BackProbe');
+        await window.api.trash(probe);
+        await window.api.emptyTrash();
+        await window.__app.openNotebook(r);
+        const e = window.__app.active;
+        const d = e.pageData(e.pages[0].id);
+        const it = d.items.find((x) => x.type === 'img');
+        const assetUrl = it ? e.assetUrl(it.src) : '';
+        return { ok: true, reloaded: !window.__beforeBackNav, assetUrl };
+      } catch (err) {
+        return { ok: false, reloaded: !window.__beforeBackNav, code: err && err.code, message: String(err && err.message || err) };
+      }
+    }, rel);
+    check(
+      'bfcache: navigating away and pressing Back restores a working writable editor',
+      afterBack.ok && /^blob:/.test(afterBack.assetUrl),
+      JSON.stringify(afterBack)
+    );
+
+    // ---------- 7c. Missing Web Locks opens library read-only with clear message ----------
+    const roPage = await context.newPage();
+    roPage.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
+    await roPage.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    });
+    await roPage.goto(url + '/index.html', { waitUntil: 'load' });
+    await roPage.waitForSelector('.web-readonly-banner', { timeout: 10000 });
+    await roPage.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 15000 });
+    const roInfo = await roPage.evaluate(async (r) => {
+      const banner = document.querySelector('.web-readonly-banner');
+      const listed = (await window.api.list('')).notebooks.map((n) => n.path);
+      let writeErr = null;
+      try {
+        await window.api.createFolder('', 'ShouldFail');
+      } catch (err) {
+        writeErr = { code: err && err.code, message: String(err && err.message || err) };
+      }
+      return {
+        bannerText: banner ? banner.textContent : '',
+        readOnly: window.__app.info.readOnly,
+        hasNotebook: listed.includes(r),
+        writeErr,
+      };
+    }, rel);
+    check(
+      'no-locks: opens library read-only with clear message and blocks writes',
+      roInfo.bannerText === 'This browser cannot guarantee safe saving – StudyNotes opens read-only'
+        && roInfo.readOnly === true
+        && roInfo.hasNotebook === true
+        && roInfo.writeErr && roInfo.writeErr.code === 'EROFS',
+      JSON.stringify(roInfo)
+    );
+    await roPage.close();
+
     // ---------- 8. Recoverable Trash: trash and restore ----------
     const trashRoundTrip = await ed(async (r) => {
       await window.__app.closeNotebooksUnder(r);
@@ -346,6 +419,54 @@ function makePng(width, height, [r, g, b, a]) {
         && trashRoundTrip.restored === rel
         && trashRoundTrip.listedAfterRestore.includes(rel),
       JSON.stringify(trashRoundTrip)
+    );
+
+    // ---------- 8b. Pins and overlay refresh in finally when editor construction/mount throws ----------
+    const pinCleanup = await ed(async (r) => {
+      const app = window.__app;
+      await app.closeNotebooksUnder(r);
+      const origMakeTab = app.makeTab;
+      const origUpdateTabs = app.updateTabs;
+      const origRevoke = URL.revokeObjectURL;
+      let updateTabsCalls = 0;
+      const revoked = [];
+      app.makeTab = () => { throw new Error('injected editor failure'); };
+      app.updateTabs = function (...args) {
+        updateTabsCalls++;
+        return origUpdateTabs.apply(this, args);
+      };
+      URL.revokeObjectURL = function (u) {
+        revoked.push(u);
+        return origRevoke.call(this, u);
+      };
+      let threw = false;
+      try {
+        await app.openNotebook(r);
+      } catch (err) {
+        threw = /injected editor failure/.test(String(err && err.message || err));
+      } finally {
+        app.makeTab = origMakeTab;
+        app.updateTabs = origUpdateTabs;
+        URL.revokeObjectURL = origRevoke;
+      }
+      return {
+        threw,
+        updateTabsCalls,
+        revokedCount: revoked.length,
+        openingSize: app.opening.size,
+        overlayCount: document.querySelectorAll('.loading-overlay').length,
+        editorsCount: app.editors.length,
+      };
+    }, rel);
+    check(
+      'pins: failed editor construction/mount still refreshes pins and removes loading overlay',
+      pinCleanup.threw
+        && pinCleanup.updateTabsCalls >= 1
+        && pinCleanup.revokedCount >= 1
+        && pinCleanup.openingSize === 0
+        && pinCleanup.overlayCount === 0
+        && pinCleanup.editorsCount === 0,
+      JSON.stringify(pinCleanup)
     );
 
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
