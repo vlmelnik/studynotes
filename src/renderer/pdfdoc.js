@@ -2,7 +2,7 @@
 // requests, so a 300 MB script opens instantly), a page-proxy LRU and a
 // prioritised render queue shared by all open notebooks.
 import * as pdfjs from 'pdfjs-dist/build/pdf.mjs';
-import { encodeRel } from './ui.js';
+import { libUrl } from './lib-url.js';
 import { extensions } from './extensions.js';
 import { imageRects } from '../shared/pdf-images.js';
 
@@ -54,7 +54,7 @@ export class PdfDoc {
   static async open(rel, file = 'source.pdf', onProgress) {
     const task = pdfjs.getDocument({
       // a full sn:// address: a PDF opened only to read (reference reader)
-      url: /^sn:\/\//.test(rel) ? rel : `sn://lib/${encodeRel(rel)}/${file.split('/').map(encodeURIComponent).join('/')}`,
+      url: /^sn:\/\//.test(rel) ? rel : libUrl(rel, file),
       rangeChunkSize: 1 << 20,
       disableAutoFetch: true,
       cMapUrl: 'sn://app/cmaps/',

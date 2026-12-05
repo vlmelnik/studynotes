@@ -1,7 +1,16 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
+const TEST = process.env.STUDYNOTES_TEST === '1';
+const testCalls = TEST ? [] : null;
+const testStubs = TEST ? Object.create(null) : null;
+const invoke = (ch) => (...args) => {
+  if (TEST) {
+    testCalls.push(ch);
+    if (Object.hasOwn(testStubs, ch)) return Promise.resolve(testStubs[ch](...args));
+  }
+  return ipcRenderer.invoke(ch, ...args);
+};
 
 contextBridge.exposeInMainWorld('api', {
   info: invoke('app:info'),
@@ -161,3 +170,13 @@ contextBridge.exposeInMainWorld('api', {
   // Absolute path of a dropped file (for drag & drop import).
   pathForFile: (file) => webUtils.getPathForFile(file),
 });
+
+if (TEST) {
+  // Test-only IPC spy/stub hook (window.api itself is frozen by contextBridge).
+  contextBridge.exposeInMainWorld('__testApi', {
+    calls: () => testCalls.slice(),
+    clear: () => { testCalls.length = 0; },
+    stub: (ch, fn) => { testStubs[ch] = fn; },
+    unstub: (ch) => { delete testStubs[ch]; },
+  });
+}

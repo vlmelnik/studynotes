@@ -19,8 +19,12 @@ import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
+import { hasCap } from '../shared/capabilities.js';
 
 class App {
+  /** Whether the host supports a capability reported by window.api.info().capabilities. */
+  hasCap(name) { return hasCap(this.info, name); }
+
   /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
@@ -80,8 +84,10 @@ class App {
     this.applyTheme();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
-    window.api.onCloudStatus((st) => this.onCloudStatus(st));
-    window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
+    if (this.hasCap('driveSync')) {
+      window.api.onCloudStatus((st) => this.onCloudStatus(st));
+      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
+    }
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });
     this.toolState = { ...defaultToolState(), ...(this.settings.toolState || {}) };
     for (const k of ['pen', 'hl', 'eraser', 'shape', 'text', 'laser']) this.toolState[k] = { ...defaultToolState()[k], ...(this.toolState[k] || {}) };
@@ -149,10 +155,12 @@ class App {
     const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
     agreed.then(() => maybeShowWhatsNew(this));
     // PDF files opened with StudyNotes from Explorer.
-    window.api.onOpenFile((file) => this.openPdfFile(file));
-    window.api.onExtError(({ message }) => toast('Could not save into the PDF: ' + message, { error: true, timeout: 6000 }));
-    window.api.onExtConflict(({ path: p }) => toast(`The PDF was changed by another program, so it was not overwritten. Your notes are saved in "${p.split(/[\\/]/).pop()}" next to it.`, { timeout: 9000 }));
-    for (const file of await window.api.extPending().catch(() => [])) this.openPdfFile(file);
+    if (this.hasCap('externalPdf')) {
+      window.api.onOpenFile((file) => this.openPdfFile(file));
+      window.api.onExtError(({ message }) => toast('Could not save into the PDF: ' + message, { error: true, timeout: 6000 }));
+      window.api.onExtConflict(({ path: p }) => toast(`The PDF was changed by another program, so it was not overwritten. Your notes are saved in "${p.split(/[\\/]/).pop()}" next to it.`, { timeout: 9000 }));
+      for (const file of await window.api.extPending().catch(() => [])) this.openPdfFile(file);
+    }
   }
 
   // After a crash or power cut: say what happened and what was repaired.
@@ -186,21 +194,24 @@ class App {
     }
     for (const { editor } of this.editors) editor.freezeSaves();
     // PDFs opened from the computer: the notes must reach the files.
-    for (;;) {
-      const failed = await window.api.extWriteAll().catch(() => []);
-      if (!failed.length) break;
-      const retry = await confirmDialog('Notes not saved into a PDF',
-        failed.map((f) => `${f.path.split(/[\\/]/).pop()}: ${f.message}`).join('\n') + '\n\nClose the PDF in the other program and try again. If you close now, the notes stay in StudyNotes and are written the next time you open this file.',
-        { okLabel: 'Try again', cancelLabel: 'Close anyway' });
-      if (!retry) break;
+    if (this.hasCap('externalPdf')) {
+      for (;;) {
+        const failed = await window.api.extWriteAll().catch(() => []);
+        if (!failed.length) break;
+        const retry = await confirmDialog('Notes not saved into a PDF',
+          failed.map((f) => `${f.path.split(/[\\/]/).pop()}: ${f.message}`).join('\n') + '\n\nClose the PDF in the other program and try again. If you close now, the notes stay in StudyNotes and are written the next time you open this file.',
+          { okLabel: 'Try again', cancelLabel: 'Close anyway' });
+        if (!retry) break;
+      }
     }
-    await window.api.backupSnapshotNow().catch(() => {});
+    if (this.hasCap('backups')) await window.api.backupSnapshotNow().catch(() => {});
     await this.syncBeforeClose();
     window.api.closeReady();
   }
 
   // Closing: wait for Google Drive with a progress window (can be skipped).
   async syncBeforeClose() {
+    if (!this.hasCap('driveSync')) return;
     const info = await window.api.cloudInfo().catch(() => null);
     if (!info || !info.account) return;
     this.closingSync = true;
@@ -229,6 +240,7 @@ class App {
 
   // Save every open notebook, then sync with Google Drive (if signed in).
   async syncAll({ quiet = false } = {}) {
+    if (!this.hasCap('driveSync')) return false;
     const info = await window.api.cloudInfo().catch(() => null);
     if (!info || !info.account) return false;
     if (!quiet) toast('Syncing with Google Drive…', { timeout: 1200 });
@@ -262,7 +274,7 @@ class App {
     this.libTab.classList.toggle('active', !this.active);
     for (const t of this.editors) t.tabEl.classList.toggle('active', t.editor === this.active);
     // Drive sync leaves notebooks that are open alone until they are closed.
-    window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
+    if (this.hasCap('driveSync')) window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
   }
 
   // Notebooks Drive sync must not write into: open ones and ones being opened.
@@ -292,7 +304,7 @@ class App {
     try {
       await editor.flush();
       // Opened PDF file: put the notes into the file now (stays open on failure).
-      if (editor.isExternal) await window.api.extWrite(editor.rel);
+      if (editor.isExternal && this.hasCap('externalPdf')) await window.api.extWrite(editor.rel);
     } catch (err) {
       editor.closing = false;
       toast('Could not save, the notebook stays open: ' + err.message, { error: true, timeout: 6000 });
@@ -330,6 +342,7 @@ class App {
   // ---------- opening ----------
   // A PDF file from the computer: edited in place, the notes go into that file.
   async openPdfFile(file, { fill = false } = {}) {
+    if (!this.hasCap('externalPdf')) return null;
     try {
       const { rel, recovered, imported } = await window.api.extOpen(file);
       if (recovered) toast(`The PDF was changed outside StudyNotes. Notes that were not in it yet are kept in your library: "${recovered}".`, { timeout: 10000 });
@@ -363,7 +376,7 @@ class App {
     let doc;
     // Tell Drive sync first, so it doesn't write into this notebook while it loads.
     this.opening.add(rel);
-    await window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
+    if (this.hasCap('driveSync')) await window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
     try {
       doc = await this.loadDoc(rel, setText);
     } catch (err) {
@@ -541,25 +554,25 @@ class App {
         check('Pasted text keeps formatting', 'pasteFormatting', 'Off: text is always pasted as plain text. On: bold, italic, underline and lists are kept'),
         this.tabletSettings(),
       ]],
-      ['library', 'Library & backups', 'folder', () => [
-        h('div', { class: 'field' }, h('span', {}, 'Library folder'), libPath,
+      ...(this.hasCap('chooseLibraryFolder') || this.hasCap('backups') ? [['library', 'Library & backups', 'folder', () => [
+        this.hasCap('chooseLibraryFolder') ? h('div', { class: 'field' }, h('span', {}, 'Library folder'), libPath,
           h('div', { class: 'row' },
             h('button', { class: 'btn', onclick: async () => {
               const r = await window.api.chooseLibrary();
               if (r) { this.info.libraryRoot = r; libPath.textContent = r; await this.closeAll(); this.library.load(''); toast('Library folder changed'); }
             } }, 'Change…'),
             h('button', { class: 'btn', onclick: () => window.api.showLibraryFolder() }, 'Open in Explorer')),
-          h('small', { class: 'hint' }, 'Sync: choose a folder inside OneDrive, Google Drive or Dropbox and your notes sync between PCs automatically. Avoid editing the same notebook on two PCs at the same time.')),
-        h('div', { class: 'field' }, h('span', {}, 'Backup & moving to a new version or PC'),
+          h('small', { class: 'hint' }, 'Sync: choose a folder inside OneDrive, Google Drive or Dropbox and your notes sync between PCs automatically. Avoid editing the same notebook on two PCs at the same time.')) : null,
+        this.hasCap('backups') ? h('div', { class: 'field' }, h('span', {}, 'Backup & moving to a new version or PC'),
           h('div', { class: 'row wrap' },
             h('button', { class: 'btn', onclick: () => this.exportSettings() }, 'Export settings…'),
             h('button', { class: 'btn', onclick: () => this.importSettings() }, 'Import settings…'),
             h('button', { class: 'btn', onclick: () => this.exportBackup() }, 'Back up all notes…'),
             h('button', { class: 'btn', onclick: () => this.importBackup() }, 'Import notes…'),
             h('button', { class: 'btn', onclick: () => window.api.backupOpenFolder() }, 'Open automatic backups')),
-          h('small', { class: 'hint' }, 'Settings include your tools, favourite pens and colours. A notes backup (.studynotes) contains every folder and notebook; importing it never overwrites anything – it goes into a new folder. Files from older versions always open in newer ones. Automatic backups: every hour, next to your library (right-click a notebook → Restore from backup).')),
-      ]],
-      ['sync', 'Google Drive', 'cloud', () => [this.driveSettings()]],
+          h('small', { class: 'hint' }, 'Settings include your tools, favourite pens and colours. A notes backup (.studynotes) contains every folder and notebook; importing it never overwrites anything – it goes into a new folder. Files from older versions always open in newer ones. Automatic backups: every hour, next to your library (right-click a notebook → Restore from backup).')) : null,
+      ]]] : []),
+      ...(this.hasCap('driveSync') ? [['sync', 'Google Drive', 'cloud', () => [this.driveSettings()]]] : []),
       ['ai', 'AI assistant', 'ai', () => [this.aiSettings()]],
       ['builtin', 'Built in', 'check', () => [h('small', { class: 'hint wrap' }, 'Part of StudyNotes, always on, nothing to download.'), this.addonSettings(true)]],
       ['addons', 'Add-ons', 'star', () => [this.addonSettings(false)]],
@@ -567,7 +580,9 @@ class App {
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),
-        h('small', { class: 'hint' }, `StudyNotes ${this.info.version}. Graphics tablet: pressure works when the driver uses "Windows Ink" (newer Wacom drivers: Wacom Tablet Properties → Mapping → Use Windows Ink; older Bamboo drivers do it automatically).`),
+        h('small', { class: 'hint' }, this.hasCap('windowsInk')
+          ? `StudyNotes ${this.info.version}. Graphics tablet: pressure works when the driver uses "Windows Ink" (newer Wacom drivers: Wacom Tablet Properties → Mapping → Use Windows Ink; older Bamboo drivers do it automatically).`
+          : `StudyNotes ${this.info.version}.`),
       ]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
@@ -810,28 +825,39 @@ class App {
     }, () => {});
 
     // handwriting to text: Windows (offline) or Google (online)
+    const hasWinInk = this.hasCap('windowsInk');
+    const hasInk = this.hasCap('inkToText');
     const engine = s.inkEngine === 'windows' ? 'windows' : 'google';
-    const recSel = h('select', { class: 'rec-select', onchange: () => { s.inkRecognizer = recSel.value; this.saveSettings(); } }, h('option', { value: '' }, 'Windows default'));
-    const recState = h('small', { class: 'hint' }, '');
-    window.api.inkRecognizers().then((list) => {
-      for (const n of list) recSel.append(h('option', { value: n, class: 'no-i18n' }, n));
-      recSel.value = list.includes(s.inkRecognizer) ? s.inkRecognizer : '';
-      if (!list.length) recState.textContent = 'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.';
-    }, (err) => { recSel.disabled = true; recState.textContent = 'The Windows recognizer is not available on this PC: ' + errorText(err) + ' – choose Google above.'; });
-    const winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
-    const exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
-    const langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
-      h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));
-    const engineRow = h('div', { class: 'row' }, ...[['windows', 'Windows (offline)'], ['google', 'Google (online, fast)']].map(([v, label]) => h('button', {
-      class: `chip${engine === v ? ' active' : ''}`,
-      onclick: (e) => {
-        s.inkEngine = v; this.saveSettings();
-        engineRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget));
-        winRow.hidden = v !== 'windows';
-        langRow.hidden = v !== 'google';
-      },
-    }, label)));
+    let winRow = null, exportRow = null, langRow = null, engineRow = null;
+    if (hasInk) {
+      const recSel = h('select', { class: 'rec-select', onchange: () => { s.inkRecognizer = recSel.value; this.saveSettings(); } }, h('option', { value: '' }, 'Windows default'));
+      const recState = h('small', { class: 'hint' }, '');
+      if (hasWinInk) {
+        window.api.inkRecognizers().then((list) => {
+          for (const n of list) recSel.append(h('option', { value: n, class: 'no-i18n' }, n));
+          recSel.value = list.includes(s.inkRecognizer) ? s.inkRecognizer : '';
+          if (!list.length) recState.textContent = 'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.';
+        }, (err) => { recSel.disabled = true; recState.textContent = 'The Windows recognizer is not available on this PC: ' + errorText(err) + ' – choose Google above.'; });
+        winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
+          h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
+        exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
+      } else if (engine === 'windows') {
+        winRow = h('div', { class: 'addon-sub' },
+          h('small', { class: 'hint wrap' }, 'Windows handwriting recognition is not available here – choose Google above.'));
+      }
+      langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
+        h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));
+      const engines = hasWinInk ? [['windows', 'Windows (offline)'], ['google', 'Google (online, fast)']] : [['google', 'Google (online, fast)']];
+      engineRow = h('div', { class: 'row' }, ...engines.map(([v, label]) => h('button', {
+        class: `chip${engine === v ? ' active' : ''}`,
+        onclick: (e) => {
+          s.inkEngine = v; this.saveSettings();
+          engineRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget));
+          if (winRow) winRow.hidden = v !== 'windows';
+          langRow.hidden = v !== 'google';
+        },
+      }, label)));
+    }
 
     // speech to text (Whisper on this computer) for recordings in the chat
     const sp = s.speech = speechSettings(s);
@@ -928,16 +954,16 @@ class App {
         name: 'Editable scans', icon: 'scanText', pro: true,
         about: 'Turns text in scans, photos and PDFs into text boxes you can edit, in a matching font, size, colour, tilt and look (lasso → Text area, or the page button in the toolbar). Handwriting becomes typed text.',
         on: !!s.editableScans, setOn: (v) => { s.editableScans = v; this.saveSettings(); },
-        settings: [
+        settings: this.hasCap('googleOcr') ? [
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.googleOcrOffer !== false, onchange: (e) => { s.googleOcrOffer = e.target.checked; this.saveSettings(); } }),
             h('span', {}, 'Offer "Read better with Google"', h('small', {}, 'After recognising handwriting or an unsure reading: read it once more with Google (online, your Google account; the pictures are deleted right away)'))),
-        ],
+        ] : undefined,
       }),
-      card({
+      hasInk ? card({
         name: 'Handwriting to text', icon: 'pen',
         about: 'Your pen writing → text: select it → "Copy as text" or "To text". Windows reads it on this PC; Google reads it online with your Google account (better for untidy writing).',
-        settings: [h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Read with'), engineRow), winRow, langRow, exportRow],
-      }),
+        settings: [h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Read with'), engineRow), winRow, langRow, exportRow].filter(Boolean),
+      }) : null,
       // extensions (src/extensions, docs/EXTENSIONS.md): off until switched on
       ...extensions.list().filter((x) => !x.hidden).map((x) => card({
         name: x.name, about: x.description, icon: x.icon || 'star', pro: x.pro,
@@ -1030,6 +1056,7 @@ class App {
   // ---------- Google Drive ----------
   // Cloud button in the library: sync now, or open the settings to sign in.
   async cloudClick() {
+    if (!this.hasCap('driveSync')) return;
     if (!(await this.syncAll())) this.showSettings();
   }
 
@@ -1139,6 +1166,7 @@ class App {
   }
 
   async exportBackup() {
+    if (!this.hasCap('backups')) return;
     await Promise.all(this.editors.map(({ editor }) => editor.flush().catch(() => {})));
     const t = toast('Creating backup…', { timeout: 600000 });
     try {
@@ -1149,6 +1177,7 @@ class App {
   }
 
   async importBackup() {
+    if (!this.hasCap('backups')) return;
     const t = toast('Importing…', { timeout: 600000 });
     try {
       const r = await window.api.importBackup();

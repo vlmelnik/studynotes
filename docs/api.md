@@ -25,7 +25,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `info` | none | `{ libraryRoot, settings, version, platform, test, pro }` | Returns the library folder, the saved settings, the app version and the platform. | needed |
+| `info` | none | `{ libraryRoot, settings, version, platform, capabilities, test, pro }` | Returns the library folder, the saved settings, the app version, the platform and the host capabilities. | needed |
 | `setSettings` | `settings` (partial object) | the merged settings object | Merges settings and writes the config file. If supplied, `keys` replaces the shortcut overrides and updates the global study binding. Invalid or unavailable bindings reject the update. | needed |
 | `setTheme` | `pref` (`'dark'`, `'system'` or other = light) | nothing | Sets the native window theme and its background colour. | needed |
 | `chooseLibrary` | none | new library path, or `null` if cancelled | Opens a folder dialog and switches the library to the chosen folder. | desktop-only |

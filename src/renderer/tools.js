@@ -924,8 +924,8 @@ export class Tools {
     if (strokes.length && !texts.length && !items.length) {
       parts.push(h('span', { class: 'sep' }), btn('minus', 'Thinner', () => this.restyle({ width: 0.8 })), btn('plus', 'Thicker', () => this.restyle({ width: 1.25 })));
     }
-    // handwriting → text (Windows' handwriting recognizer)
-    if (strokes.some((st) => st.t === 'pen' && !st.sh)) {
+    // handwriting → text (Windows' handwriting recognizer or Google)
+    if (this.editor.app.hasCap('inkToText') && strokes.some((st) => st.t === 'pen' && !st.sh)) {
       parts.push(h('span', { class: 'sep' }),
         tbtn('Copy as text', 'Recognise the handwriting and copy it as text', () => this.editor.handwritingToText('copy')),
         tbtn('To text', 'Replace the handwriting by a text box', () => this.editor.handwritingToText('convert')));
@@ -978,7 +978,7 @@ export class Tools {
       op.addEventListener('change', () => this.restyleItem(it.id, { o: op.value >= 100 ? undefined : op.value / 100 }));
       parts.push(h('span', { class: 'sep' }),
         h('label', { class: 'opacity-box', title: 'Transparency' }, h('span', { class: 'opacity-ic', html: icon('opacity', 16) }), op, pct),
-        h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background', this.editor.app.proTag()));
+        ...(this.editor.app.hasCap('bgRemove') ? [h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background', this.editor.app.proTag())] : []));
     }
     if (!tables.length) {
       parts.push(h('span', { class: 'sep' }),

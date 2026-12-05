@@ -1,6 +1,7 @@
 // Text boxes (rich text), pictures, tables, clipboard paste, drag & drop and
 // the insert dialogs. Installed on Editor.prototype.
-import { h, toast, modal, encodeRel, promptDialog, parseRange } from './ui.js';
+import { h, toast, modal, promptDialog, parseRange } from './ui.js';
+import { libUrl } from './lib-url.js';
 import { uid, textBBox, itemBBox } from './tools.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
@@ -969,7 +970,7 @@ export const objectsMixin = {
   },
 
   // ---------- pictures & tables ----------
-  assetUrl(src) { return `sn://lib/${encodeRel(this.rel)}/${src}`; },
+  assetUrl(src) { return libUrl(this.rel, src, { rawFile: true }); },
 
   // Is (x, y) (page units) on a visible part of the picture? Transparent
   // pixels let clicks through to the ink / pictures behind it.
@@ -1016,6 +1017,7 @@ export const objectsMixin = {
   // "Remove background": the picture is replaced by a new transparent PNG
   // (the original file stays, so undo brings it back).
   async removePictureBackground(pageId, id) {
+    if (!this.app.hasCap('bgRemove')) return;
     if (!this.app.needPro('bgRemove')) return;
     const it = this.pageData(pageId).items.find((q) => q.id === id);
     if (!it || this.bgBusy) return;
@@ -1434,7 +1436,7 @@ export const objectsMixin = {
     if (clip.rel !== this.rel) {
       for (const it of clip.items || []) {
         if (it.type !== 'img') continue;
-        const res = await fetch(`sn://lib/${encodeRel(clip.rel)}/${it.src}`);
+        const res = await fetch(libUrl(clip.rel, it.src, { rawFile: true }));
         const bytes = new Uint8Array(await res.arrayBuffer());
         await window.api.writeAsset(this.rel, bytes, it.src.split('.').pop());
       }

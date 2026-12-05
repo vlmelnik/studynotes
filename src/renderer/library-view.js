@@ -1,5 +1,6 @@
 // Library: folders, notebooks with covers, import, library-wide search.
-import { h, iconButton, showMenu, promptDialog, confirmDialog, toast, modal, formatDate, encodeRel, debounce } from './ui.js';
+import { h, iconButton, showMenu, promptDialog, confirmDialog, toast, modal, formatDate, debounce } from './ui.js';
+import { libUrl } from './lib-url.js';
 import { icon } from './icons.js';
 import { PAPERS, PAGE_SIZES, isDark } from '../shared/paper.js';
 import { drawPaper } from './inkrender.js';
@@ -48,11 +49,15 @@ export class LibraryView {
     this.header = h('header', { class: 'lib-header' },
       h('div', { class: 'lib-title' }, this.crumbs, this.updateBtn),
       h('div', { class: 'lib-actions' }, this.searchInput,
-        h('button', { class: 'btn', title: 'Fill in form fields and sign a PDF', onclick: () => this.fillAndSign() }, h('span', { html: icon('fillSign', 18) }), 'Fill & sign'),
+        this.app.hasCap('fillSign') && this.app.hasCap('externalPdf')
+          ? h('button', { class: 'btn', title: 'Fill in form fields and sign a PDF', onclick: () => this.fillAndSign() }, h('span', { html: icon('fillSign', 18) }), 'Fill & sign')
+          : null,
         h('button', { class: 'btn', onclick: () => this.importPdf() }, h('span', { html: icon('importPdf', 18) }), 'Import PDF'),
         newBtn,
-        this.cloudLabel = h('span', { class: 'cloud-label' }),
-        this.cloudBtn = h('button', { class: 'icon-btn cloud-btn', title: 'Google Drive sync', html: icon('cloud', 20), onclick: () => this.app.cloudClick() }),
+        ...(this.app.hasCap('driveSync') ? [
+          this.cloudLabel = h('span', { class: 'cloud-label' }),
+          this.cloudBtn = h('button', { class: 'icon-btn cloud-btn', title: 'Google Drive sync', html: icon('cloud', 20), onclick: () => this.app.cloudClick() }),
+        ] : []),
         iconButton('moon', 'Dark mode on / off', () => this.app.toggleDark()),
         iconButton('settings', 'Settings', () => this.app.showSettings())));
     this.grid = h('div', { class: 'lib-grid' });
@@ -153,7 +158,7 @@ export class LibraryView {
     const cover = h('div', { class: 'cover', style: { '--cover': nb.coverColor || '#3b6ea5' } });
     if (nb.hasPdf && nb.cover) {
       cover.classList.add('pdf-cover');
-      cover.append(h('img', { src: `sn://lib/${encodeRel(nb.path)}/cover.png?v=${nb.cover}`, alt: '', draggable: 'false' }));
+      cover.append(h('img', { src: libUrl(nb.path, 'cover.png', { v: nb.cover }), alt: '', draggable: 'false' }));
     } else if (nb.hasPdf) {
       cover.classList.add('pdf-cover', 'placeholder');
       cover.append(h('span', { html: icon('page', 40) }));
@@ -191,7 +196,7 @@ export class LibraryView {
       { label: 'Duplicate', icon: 'duplicate', onClick: () => this.duplicate(nb.path) },
       { label: 'Move to…', icon: 'folder', onClick: () => this.moveDialog(nb.path) },
       { label: 'Export as PDF…', icon: 'export', onClick: () => this.exportNb(nb.path) },
-      { label: 'Restore from backup…', icon: 'history', onClick: () => this.restoreDialog(nb) },
+      ...(this.app.hasCap('backups') ? [{ label: 'Restore from backup…', icon: 'history', onClick: () => this.restoreDialog(nb) }] : []),
       'sep',
       { label: 'Delete', icon: 'trash', danger: true, onClick: () => this.remove(nb.path, nb.title) },
     ], x, y);
@@ -247,6 +252,7 @@ export class LibraryView {
 
   // Fill & sign: open one PDF from the computer; it is saved into itself.
   async fillAndSign() {
+    if (!this.app.hasCap('fillSign') || !this.app.hasCap('externalPdf')) return;
     const file = await window.api.extPickFill();
     if (file) this.app.openPdfFile(file, { fill: true });
   }
@@ -280,6 +286,7 @@ export class LibraryView {
   }
 
   async restoreDialog(nb) {
+    if (!this.app.hasCap('backups')) return;
     const list = await window.api.backupList(nb.path).catch(() => []);
     if (!list.length) {
       modal({ title: 'Restore from backup', body: h('p', {}, 'There is no backup of this notebook yet. Backups are made every hour while you work.'), actions: [{ label: 'Open backup folder', result: 'open' }, { label: 'OK', primary: true, result: null }], onClose: (v) => { if (v === 'open') window.api.backupOpenFolder(); } });

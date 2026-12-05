@@ -183,8 +183,13 @@ function createWindow() {
 }
 
 let closeAcked = false;
-ipcMain.handle('app:close-ack', () => { closeAcked = true; });
+const ipcLogFile = TEST_MODE ? process.env.STUDYNOTES_IPC_LOG : '';
+function logIpc(name) {
+  if (ipcLogFile) { try { fs.appendFileSync(ipcLogFile, name + '\n'); } catch { /* ignore */ } }
+}
+ipcMain.handle('app:close-ack', () => { logIpc('app:close-ack'); closeAcked = true; });
 ipcMain.handle('app:close-ready', async () => {
+  logIpc('app:close-ready');
   closing = true;
   await extWriteAll();
   await endSession();
@@ -193,11 +198,20 @@ ipcMain.handle('app:close-ready', async () => {
 
 // ---------- IPC ----------
 function handle(name, fn) {
-  ipcMain.handle(name, async (_e, ...args) => fn(...args));
+  ipcMain.handle(name, async (_e, ...args) => { logIpc(name); return fn(...args); });
 }
 
 // ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
 const licence = require('./licence');
+const { desktopCapabilities, allOffCapabilities } = require('../shared/capabilities');
+function capabilities() {
+  if (TEST_MODE && process.env.STUDYNOTES_NO_CAPABILITIES) return allOffCapabilities();
+  const caps = desktopCapabilities(process.platform);
+  // Tests outside Windows can opt into the fake Windows ink recognizer.
+  if (TEST_MODE && process.env.STUDYNOTES_FAKE_INK) caps.windowsInk = true;
+  if (TEST_MODE && process.env.STUDYNOTES_NO_WINDOWS_INK) caps.windowsInk = false;
+  return caps;
+}
 function proState() {
   // (tests lock it with STUDYNOTES_PRO_LOCKED to check the locked app)
   if (!app.isPackaged && !process.env.STUDYNOTES_PRO_LOCKED) return { pro: true, reason: 'development' };
@@ -215,6 +229,7 @@ handle('app:info', () => ({
   settings: config.settings,
   version: app.getVersion(),
   platform: process.platform,
+  capabilities: capabilities(),
   test: TEST_MODE,
   agreementTest: TEST_MODE && !!process.env.STUDYNOTES_AGREEMENT,
   pro: proState(),
