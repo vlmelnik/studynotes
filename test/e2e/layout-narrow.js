@@ -23,7 +23,7 @@ const { launch } = require('./harness/app');
       const overlaps = [];
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (Math.min(boxes[i].r, boxes[j].r) - Math.max(boxes[i].l, boxes[j].l) > 1) overlaps.push(`${boxes[i].t} / ${boxes[j].t}`);
       const out = boxes.filter((b) => b.l < -1 || b.r > tb.clientWidth + 1).map((b) => b.t);
-      return { tb: tb.clientWidth, overlaps, out, folded: (window.__app.active.foldable || []).filter((f) => f.el.hidden).map((f) => f.label), undo: !!window.__app.active.undoBtn.offsetParent };
+      return { tb: tb.clientWidth, overlaps, out, folded: (window.__app.active.foldable || []).filter((f) => f.el.hidden && (f.el !== window.__app.active.aiBtn || window.__app.active.showAiButton())).map((f) => f.label), undo: !!window.__app.active.undoBtn.offsetParent };
     });
     check(`${width} px: no toolbar buttons overlap or leave the window`, !r.overlaps.length && !r.out.length, JSON.stringify(r));
     check(`${width} px: undo stays visible`, r.undo);

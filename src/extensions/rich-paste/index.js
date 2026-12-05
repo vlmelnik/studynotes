@@ -16,6 +16,7 @@ export default {
   version: '1.0.0',
   defaultEnabled: false,
   core: true,
+  hidden: true,
   activate(host) {
     const t = host.ui.t;
     const auto = () => host.settings.get(AUTO, true);

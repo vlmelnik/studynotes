@@ -86,6 +86,7 @@ const yMid = (st) => { const r = yRange(st); return (r[0] + r[1]) / 2; };
 
 export class Editor {
   constructor(app, doc) {
+    this.pendingOcr = new Set();
     this.app = app;
     this.doc = doc; // { rel, nb, pdfs: Map, pages: {id: data}, textIndexes: {src: index} }
     this.settings = app.settings;
@@ -568,6 +569,7 @@ export class Editor {
     this.destroyed = true;
     this.saveSoon.cancel();
     this.indexingStopped = true;
+    this.pendingOcr.clear();
     if (this._ocrRun) this._ocrRun.stop = true;
     this.tools.clearSelection(true);
     this.tools.laser.destroy();
@@ -681,14 +683,18 @@ export class Editor {
   // fit on the right go into "More" (undo / redo and "More" always stay).
   fitToolbarButtons() {
     const tb = this.topbar, [, center, right] = tb.children;
+    const foldable = this.foldable.filter((f) => f.el !== this.aiBtn || this.showAiButton());
+    if (this.aiBtn) this.aiBtn.hidden = !this.showAiButton();
     if (!tb.clientWidth) return;
-    for (const f of this.foldable) { f.el.hidden = false; f.w = f.el.offsetWidth + 2; }
+    for (const f of foldable) { f.el.hidden = false; f.w = f.el.offsetWidth + 2; }
     const fixed = [...right.children].filter((el) => !this.foldable.some((f) => f.el === el)).reduce((sum, el) => sum + el.offsetWidth + 2, 0);
     const side = (tb.clientWidth - 16 - center.offsetWidth) / 2 - 8;
-    const fit = fitToolbar([{ id: 'right', items: this.foldable.map((f, i) => ({ id: i, w: f.w, rank: f.rank })) }], side - fixed, { gap: 0, minGap: 0, more: 0 });
+    const fit = fitToolbar([{ id: 'right', items: foldable.map((f, i) => ({ id: i, w: f.w, rank: f.rank })) }], side - fixed, { gap: 0, minGap: 0, more: 0 });
     const hidden = new Set(fit.overflow);
-    this.foldable.forEach((f, i) => { f.el.hidden = hidden.has(i); });
+    foldable.forEach((f, i) => { f.el.hidden = hidden.has(i); });
   }
+
+  showAiButton() { return !this.app.hasPro() || !!this.settings.ai?.enabled; }
 
   updateUndoButtons() {
     if (!this.undoBtn) return;
@@ -830,7 +836,7 @@ export class Editor {
         break;
       case 'lasso': {
         const mode = ts.lasso && ts.lasso.mode === 'text' && this.app.hasPro() ? 'text' : 'free';
-        const setMode = (m) => { if (m === 'text' && !this.app.needPro('ocr')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
+        const setMode = (m) => { if (m === 'text' && !this.app.needPro('editableScans')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
         bar.append(group(
           h('button', { class: `opt-chip${mode === 'free' ? ' active' : ''}`, title: 'Select handwriting, text boxes and pictures', onclick: () => setMode('free') }, 'Lasso'),
           h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area', this.app.proTag())));
@@ -892,7 +898,7 @@ export class Editor {
   // Scans / photos / PDF text → editable text boxes (text recognition add-on).
   makePageEditable(index, area = null) {
     if (this.readOnly) { this.notifyReadOnly(); return undefined; }
-    if (!this.app.needPro('ocr')) return undefined;
+    if (!this.app.needPro('editableScans')) return undefined;
     this.tools.clearSelection();
     return makeTextEditable(this, index, area);
   }
@@ -943,7 +949,7 @@ export class Editor {
     const strokes = d.strokes.filter((st) => sel.strokeIds.has(st.id) && st.t === 'pen' && !st.sh);
     if (!strokes.length) return;
     if (this.settings.inkEngine === 'windows' && !this.app.hasCap('windowsInk')) {
-      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Pen & input → Handwriting to text', { timeout: 7000 });
       return;
     }
     const busy = toast('Reading the handwriting…', { timeout: 60000 });
@@ -962,7 +968,7 @@ export class Editor {
       // say why, so it can be fixed: no recognizer, strokes not read, or nothing recognised
       const i = res.info;
       const why = !i ? '' : !i.installed ? ' – Windows has no handwriting recognizer: Settings → Time & language → Language → (language) → Options → Handwriting.'
-        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Add-ons → Handwriting to text.`;
+        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Pen & input → Handwriting to text.`;
       toast('No handwriting recognised' + why, { timeout: why ? 9000 : 3000 });
       return;
     }
@@ -988,7 +994,7 @@ export class Editor {
     this.tools.select(sel.index, sel.pageId, new Set(), new Set([text.id]));
   }
 
-  // Handwriting read by Google (Settings → Add-ons → Handwriting to text →
+  // Handwriting read by Google (Settings → Pen & input → Handwriting to text →
   // Google): the strokes drawn as a picture, read like a photo. Online.
   async readInkWithGoogle(strokes) {
     // first from the strokes themselves, line by line (fast, no account); a picture through Google Drive if that fails
@@ -1157,6 +1163,7 @@ export class Editor {
       clearTimeout(this._badgeT);
       this._badgeT = setTimeout(() => this.pageBadge.classList.remove('show'), 1400);
       this.sidebar.setActive(i);
+      if (this.el.classList.contains('searching')) this.searchPanel.updateStatus(this.searchPanel.lastCount);
     }
     if (!this.readOnly) {
       this.nbDirty = true;
@@ -1366,7 +1373,7 @@ export class Editor {
   moreMenu(anchor) {
     const s = this.settings;
     const ro = this.readOnly;
-    const folded = (this.foldable || []).filter((f) => f.el.hidden);
+    const folded = this.foldable.filter((f) => f.el.hidden && (f.el !== this.aiBtn || this.showAiButton()));
     showMenu([
       ...folded.map((f) => ({ label: f.label, icon: f.icon, disabled: ro && f.editOnly, onClick: () => setTimeout(f.run) })),
       ...(folded.length ? ['sep'] : []),
@@ -1694,26 +1701,46 @@ export class Editor {
   // the highlighter work on the scan afterwards. Calling it again stops it.
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
-  async autoOcr(src = 'main') {
-    if (this.isBoard || this._ocrRun || this.destroyed || !this.app.hasPro()) return;
-    const idx = this.doc.textIndexes && this.doc.textIndexes[src];
-    const ocr = this.doc.ocr && this.doc.ocr[src];
-    if (!idx) return;
-    const used = [...new Set(this.pages.filter((p) => p.kind === 'pdf' && (p.src || 'main') === src).map((p) => p.pdfPage))];
-    if (!used.some((n) => idx.pages[n] !== undefined && !String(idx.pages[n]).trim() && !(ocr && ocr.pages && ocr.pages[n]))) return;
-    const st = await window.api.ocrStatus().catch(() => null);
-    if (!st) return;
-    if (!st.installed) { warnOcrData(true); return; }
-    this.runOcr(src, { auto: true });
+  autoOcr(src = 'main') {
+    if (this.isBoard || this.destroyed || this.app.info?.platform === 'web') return;
+    this.pendingOcr.add(src);
+    return this.drainAutoOcr();
+  }
+
+  async drainAutoOcr() {
+    if (this.drainingOcr) return;
+    this.drainingOcr = true;
+    try {
+      for (const src of this.pendingOcr) {
+        if (this._ocrRun || this.destroyed) break;
+        this.pendingOcr.delete(src);
+        const idx = this.doc.textIndexes?.[src];
+        const ocr = this.doc.ocr?.[src];
+        const needsOcr = idx && this.pages.some((p) => p.kind === 'pdf' && (p.src || 'main') === src &&
+          idx.pages[p.pdfPage] !== undefined && !String(idx.pages[p.pdfPage]).trim() && !ocr?.pages?.[p.pdfPage]);
+        if (!needsOcr) continue;
+        const st = await window.api.ocrStatus().catch(() => null);
+        if (!st) continue;
+        if (!st.installed) { warnOcrData(true); continue; }
+        if (this._ocrRun) {
+          // A manual run may have started while checking the OCR data.
+          if (!this.destroyed) this.pendingOcr.add(src);
+          break;
+        }
+        await this.runOcr(src, { auto: true });
+      }
+    } finally {
+      this.drainingOcr = false;
+    }
   }
 
   async runOcr(src = 'main', { auto = false } = {}) {
-    if (!this.app.hasPro()) { if (!auto) this.app.needPro('ocr'); return; }
     if (this._ocrRun) { if (!auto) this._ocrRun.stop = true; return; }
-    if (this.isBoard) return;
+    if (this.isBoard || this.app.info?.platform === 'web') return;
     const pdf = this.doc.pdfs.get(src);
     if (!pdf) { if (!auto) toast('The PDF is still loading – try again in a moment'); return; }
     if (!auto && !(await ensureOcr())) return; // (built in; missing only in a damaged install)
+    if (this._ocrRun || this.destroyed) return;
     const run = { stop: false };
     this._ocrRun = run;
     this.doc.ocr = this.doc.ocr || {};
@@ -1762,7 +1789,6 @@ export class Editor {
         if (found && found % 5 === 0) await save();
       }
     } finally {
-      this._ocrRun = null;
       if (!this.destroyed) {
         if (found) await save();
         if (!run.stop && !failed) idx.complete = used.every((n) => idx.pages[n] !== undefined);
@@ -1771,6 +1797,8 @@ export class Editor {
         if (found && !auto) toast(`Text recognised on ${found} page${found === 1 ? '' : 's'}${run.stop ? ' (stopped)' : ''}`, { timeout: 4000 });
         else if (!failed && !auto) toast(run.stop ? 'Text recognition stopped' : 'Nothing to recognise – every page already has text', { timeout: 3000 });
       }
+      this._ocrRun = null;
+      this.drainAutoOcr();
     }
   }
 

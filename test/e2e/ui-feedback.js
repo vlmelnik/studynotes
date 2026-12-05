@@ -8,7 +8,7 @@ const { at } = require('./harness/page');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ui-'));
-  const { app, win, ed } = await launch({ tmp, viewport: { width: 900, height: 640 }, env: { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0' } });
+  const { app, win, ed } = await launch({ tmp, viewport: { width: 900, height: 640 }, env: { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0-beta.6' } });
   const shot = async (label) => {
     if (!process.env.UI_FEEDBACK_SHOTS) return;
     const dir = process.env.UI_FEEDBACK_SHOT_DIR || path.join(root, 'test', 'out', 'ui-feedback');
@@ -91,9 +91,10 @@ const { at } = require('./harness/page');
     const sizeMenu = win.locator('.size-list');
     await size.hover();
     await shot('pen-size');
-    check('hover opens a dark size menu with a tick below the pen options', await ed(() => {
+    check('hover opens a narrow, dark size menu with a highlighted preset', await ed(() => {
       const m = document.querySelector('.size-list');
-      return m?.classList.contains('dark-menu') && m.querySelector('.mi-tick') &&
+      return m?.classList.contains('dark-menu') && m.querySelector('.menu-item.checked') &&
+        !m.querySelector('.mi-tick') && m.getBoundingClientRect().width <= 64 &&
         m.getBoundingClientRect().top >= document.querySelector('.tool-options').getBoundingClientRect().bottom;
     }));
     await win.mouse.move(...point);
@@ -128,6 +129,10 @@ const { at } = require('./harness/page');
     await win.mouse.wheel(0, -120);
     await win.waitForFunction(() => window.__app.toolState.pen.size === 5.5);
     check('the wheel increments the size field', await size.inputValue() === '5.5');
+    await win.locator('.tool-options').getByRole('button', { name: 'Increase size' }).click();
+    check('the pen size stepper increases width', await size.inputValue() === '6');
+    await win.locator('.tool-options').getByRole('button', { name: 'Decrease size' }).click();
+    check('the pen size stepper decreases width', await size.inputValue() === '5.5');
 
     await ed(() => window.__app.active.aiPanel.open());
     await win.locator('.ai-panel').waitFor();
@@ -213,6 +218,10 @@ const { at } = require('./harness/page');
     await checkCustomBox('selected', '#fff6c8');
 
     const textSize = win.locator('.text-bar .tb-size');
+    const originalSize = Number(await textSize.inputValue());
+    await win.locator('.text-bar').getByRole('button', { name: 'Increase size' }).click();
+    check('the text size stepper increases the selected text size', Number(await textSize.inputValue()) === originalSize + 1);
+    await win.locator('.text-bar').getByRole('button', { name: 'Decrease size' }).click();
     for (const [trigger, content] of [
       ['.tb-font', '.font-menu'], ['.tb-color', '.menu .color-grid'],
       ['.tb-box', '.box-menu'], ['button[title="More"]', '.menu .menu-item'],
@@ -324,8 +333,8 @@ const { at } = require('./harness/page');
     }
     await win.locator('.settings-tab[data-key=addons]').click();
     await shot('settings-addons');
-    check('Add-ons includes both former Built in entries', await win.locator('.addon', { hasText: 'Searchable scans' }).count() === 1 &&
-      await win.locator('.addon', { hasText: 'Handwriting to text' }).count() === 1 &&
+    check('Add-ons omits built-in searchable scans and formatted paste', await win.locator('.addon', { hasText: 'Searchable scans' }).count() === 0 &&
+      await win.locator('.addon', { hasText: 'Formulas and formatting on paste' }).count() === 0 &&
       await win.locator('.settings-tab[data-key=builtin]').count() === 0);
     await win.locator('.settings-tab[data-key=about]').click();
     check('About labels the Pro key in English', await win.getByLabel('StudyNotes Pro key', { exact: true }).count() === 1);

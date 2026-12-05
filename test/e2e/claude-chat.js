@@ -28,7 +28,7 @@ const { chooseDropdown } = require('./harness/page');
   // ---- settings ----
   await ed(() => window.__app.showSettings('ai'));
   const ai = win.locator('.ai-settings');
-  await ai.getByRole('switch', { name: 'AI assistant' }).press('Space');
+  await ai.getByRole('switch', { name: 'AI button in notebooks' }).press('Space');
   await ai.getByRole('radio', { name: /Claude Code/ }).click();
   await win.locator('.mcp-line').first().waitFor();
   const found = await win.locator('.mcp-line').first().textContent();

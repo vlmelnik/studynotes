@@ -856,6 +856,7 @@ export async function createLocalApi({
 
     // ---------- Events ----------
     onBeforeClose: noopListener,
+    onProChanged: noopListener,
     onOpenFile: noopListener,
     onUpdate: noopListener,
     onUpdateProgress: noopListener,

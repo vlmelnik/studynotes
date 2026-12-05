@@ -759,9 +759,13 @@ button.contents-row { cursor: pointer; }
 .size-row { display: flex; align-items: center; gap: 6px; color: #c3c5cc; margin-top: 6px; }
 .size-num { width: 70px; background: #26272c; color: #fff; border: 1px solid #44464d; border-radius: 6px; padding: 4px 6px; }
 .size-ctl { position: relative; display: inline-flex; align-items: center; }
-.size-ctl .tb-size, .size-ctl .opt-size { width: 62px; padding-inline: 5px 17px; text-align: left; }
-.size-chevron { position: absolute; right: 3px; display: flex; pointer-events: none; opacity: .75; }
-.size-list { min-width: 74px; }
+.size-ctl .tb-size, .size-ctl .opt-size { width: 66px; padding-inline: 5px 32px; text-align: left; }
+.size-chevron { position: absolute; right: 17px; display: flex; pointer-events: none; opacity: .75; }
+.size-steppers { position: absolute; right: 3px; display: grid; }
+.size-ctl .size-steppers button { width: 14px; height: 12px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
+.size-ctl .size-steppers button:hover { background: rgba(122, 167, 236, .22); }
+.size-list { min-width: 54px; }
+.size-list .menu-item { padding-inline: 6px; }
 .size-list .mi-icon, .choices-menu .mi-icon { display: none; }
 .app-dropdown { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; max-width: 100%; padding: 5px 8px; border: 1px solid #52545b; border-radius: 8px; background: var(--pill); color: var(--pill-ink); cursor: pointer; font: inherit; }
 .app-dropdown:hover, .app-dropdown[aria-expanded="true"] { background: var(--pill-2); }
@@ -871,7 +875,7 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .addon-title .addon-state { color: var(--muted); font-size: 12px; }
 .addon-always { color: var(--muted); font-size: 12px; }
 .addon-settings { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--line, rgba(127,127,127,.25)); }
-.addon-settings[hidden], .addon-sub[hidden] { display: none; }
+.addon-settings[hidden], .addon-settings [hidden], .addon-sub[hidden] { display: none; }
 .addon-sub { display: flex; flex-direction: column; gap: 8px; }
 .btn.small { height: 28px; padding: 0 10px; font-size: 12.5px; }
 .switch { position: relative; display: inline-block; width: 40px; height: 22px; flex: none; cursor: pointer; }

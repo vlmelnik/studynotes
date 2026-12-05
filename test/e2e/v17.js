@@ -663,6 +663,49 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
       }
     });
     check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
+
+    // Hold the first OCR run until the inserted source has completed indexing.
+    await ed(async (file) => {
+      const e = window.__app.active;
+      const pdf = e.doc.pdfs.get('main');
+      const readText = pdf.pageText.bind(pdf);
+      pdf.pageText = (...args) => new Promise((resolve) => {
+        window.__releaseFirstOcr = () => { pdf.pageText = readText; resolve(readText(...args)); };
+      });
+      window.__firstOcr = e.runOcr('main');
+      const startIndexing = e.startIndexing.bind(e);
+      e.startIndexing = (src) => {
+        e.startIndexing = startIndexing;
+        return window.__secondIndex = startIndexing(src);
+      };
+      window.__insertScan = e.insertPdfFile(file, 0);
+    }, pdfFile);
+    await win.getByRole('button', { name: 'Insert', exact: true }).click();
+    await ed(async () => {
+      await window.__insertScan;
+      await window.__secondIndex;
+      window.__releaseFirstOcr();
+      await window.__firstOcr;
+    });
+    const secondRecognised = () => {
+      const e = window.__app.active;
+      return !!e.doc.ocr[e.pages[1].src]?.pages[1] && !e._ocrRun;
+    };
+    check('L: the second scan is recognised after indexing during the first OCR run',
+      await win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false));
+
+    await ed(() => {
+      const e = window.__app.active;
+      const src = e.pages[1].src;
+      if (e.doc.ocr[src]) delete e.doc.ocr[src].pages[1];
+      e.doc.textIndexes[src].pages[1] = '';
+      e.viewer.scrollToPage(1, null, true);
+      e.searchPanel.open();
+    });
+    const recognize = win.getByRole('button', { name: 'Recognize text (OCR)', exact: true });
+    check('L: the Search OCR button recognises the current secondary PDF',
+      await recognize.isVisible() && await recognize.click().then(() =>
+        win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false)));
   }
 
   // ===================================================================== Z. (local only) a real screenshot

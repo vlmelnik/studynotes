@@ -5,7 +5,6 @@
 import { toast, confirmDialog } from './ui.js';
 import { checkBlocks, layoutNotes, notesStyle } from '../shared/notes-layout.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
-import { extensions } from './extensions.js';
 import { notebookText, freeSpot, findNotebook } from '../shared/mcp-tools.js';
 import { plainToHtml } from '../shared/richtext.js';
 import { checkPlan, applyPlan, describePlan } from '../shared/ai-plan.js';
@@ -192,18 +191,13 @@ export class McpTools {
           pages: ed.pages, data: (id) => ed.pageData(id), style, measure: measureText, newId: uid, images, place: { free_space: 'free', below: 'below' }[a.place] || 'next',
           newPage: (ref) => { const s = ed.styleOf(ref); return { id: uid(), kind: 'paper', paper: ref.kind === 'pdf' && s.paper === 'blank' ? 'lined' : s.paper, ...(s.pc && s.pc !== 'cream' ? { pc: s.pc } : {}), w: s.w, h: s.h }; },
         });
-        // formulas need the formula add-on to be shown as formulas
-        let note = '';
-        if (blocks.some((b) => b.type === 'formula' || /\$[^$]+\$/.test(b.text || '') || (b.items || []).some((x) => /\$[^$]+\$/.test(x)))) {
-          if (extensions.list().some((e) => e.id === 'rich-paste') && !extensions.isEnabled('rich-paste')) { extensions.setEnabled('rich-paste', true); note = '\nThe formula add-on was switched on so formulas show as formulas.'; }
-        }
         ed.commitPlan(r);
         const first = r.placed[0];
         if (first) ed.viewer.scrollToPage(first.index);
         toast(`Claude wrote notes in "${nb.title}" – Ctrl+Z undoes them`);
         const where = r.placed.map((p) => `page ${p.index + 1}`).join(', ');
         return `Wrote ${blocks.length} block(s) on ${where}${r.added.length ? ` (${r.added.length} new page${r.added.length === 1 ? '' : 's'})` : ''} of "${nb.title}" as one undo step.`
-          + (problems.length || r.problems.length ? '\nLeft out:\n' + [...problems, ...r.problems].map((p) => '- ' + p).join('\n') : '') + note;
+          + (problems.length || r.problems.length ? '\nLeft out:\n' + [...problems, ...r.problems].map((p) => '- ' + p).join('\n') : '');
       }
       case 'clear_page': {
         const nb = await this.notebookFor(a.notebook);

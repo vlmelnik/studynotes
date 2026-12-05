@@ -22,7 +22,7 @@ const SOURCE = String.raw`\frac{400}{230}\approx 1{,}73=\sqrt{3}`;
     // built in: always on, no switch
     await ed(() => window.__app.showSettings('addons'));
     const card = win.locator('.addon', { has: win.locator('.addon-title b', { hasText: NAME }) });
-    check('Add-ons: built in and always on, no switch', await card.locator('.addon-always').count() === 1 && await card.getByRole('switch').count() === 0);
+    check('Add-ons omits built-in formatted paste', await card.count() === 0);
     await win.getByRole('button', { name: 'Done', exact: true }).click();
     const rel = await ed(async (f) => (await window.api.importFiles('', [f]))[0], pdf);
     await ed((r) => window.__app.openNotebook(r), rel);

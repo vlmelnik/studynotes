@@ -27,14 +27,20 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
       STUDYNOTES_LIBRARY: library || path.join(tmp, 'Library'),
       STUDYNOTES_USERDATA: userData || path.join(tmp, 'u'),
       ...env,
+      STUDYNOTES_E2E_RUNNER_PID: String(process.pid),
     },
   });
-  const win = await app.firstWindow();
-  win.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  win.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-  if (viewport) await win.setViewportSize(viewport);
-  await win.waitForFunction(() => window.__app);
-  return { app, win, ed: (fn, arg) => win.evaluate(fn, arg) };
+  try {
+    const win = await app.firstWindow();
+    win.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    win.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+    if (viewport) await win.setViewportSize(viewport);
+    await win.waitForFunction(() => window.__app);
+    return { app, win, ed: (fn, arg) => win.evaluate(fn, arg) };
+  } catch (err) {
+    await app.close().catch(() => {});
+    throw err;
+  }
 }
 
 module.exports = { launch, root };

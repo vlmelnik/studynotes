@@ -106,6 +106,7 @@ export class AiPanel {
   open() {
     const ed = this.editor;
     this.close();
+    if (!ed.app.hasPro()) { ed.app.showSettings('ai'); return; }
     const sel = ed.tools.sel && ed.tools.sel.textIds && ed.tools.sel.textIds.size ? { page: ed.tools.sel.index + 1, ids: [...ed.tools.sel.textIds] } : null;
     this.scope = sel ? 'selection' : 'page';
     this.selection = sel;
@@ -137,15 +138,6 @@ export class AiPanel {
     ed.body.append(this.el);
     ed.el.classList.add('ai-open');
     ed.viewer.scheduleUpdate();
-    // the AI assistant is part of StudyNotes Pro (test builds: always there)
-    if (!ed.app.hasPro()) {
-      body.append(h('div', { class: 'ai-empty' },
-        h('span', { class: 'ai-empty-ic', html: icon('ai', 34) }),
-        h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
-        h('p', {}, 'Enter your Pro key in Settings → About.'),
-        h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('about'); } }, 'Enter a Pro key')));
-      return;
-    }
     if (!this.ready()) {
       const claude = !!ed.app.settings.mcp && (this.cfg.via === 'claude');
       body.append(h('div', { class: 'ai-empty' },

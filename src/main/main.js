@@ -27,6 +27,17 @@ const handwriting = require('./handwriting');
 const DIST = path.join(__dirname, '..', '..', 'dist');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
 const TEST_MODE = !!process.env.STUDYNOTES_TEST;
+const testRunnerPid = Number(process.env.STUDYNOTES_E2E_RUNNER_PID);
+if (TEST_MODE && Number.isSafeInteger(testRunnerPid) && testRunnerPid > 1) {
+  // A hard-killed test runner cannot run Playwright's exit handlers.
+  const checkRunner = () => {
+    try { process.kill(testRunnerPid, 0); } catch (err) {
+      if (err.code === 'ESRCH') app.exit(1);
+    }
+  };
+  checkRunner();
+  setInterval(checkRunner, 500).unref();
+}
 // e2e on a desktop someone works at: windows far off the screen and never focused
 const OFFSCREEN = TEST_MODE && !!process.env.STUDYNOTES_E2E_OFFSCREEN;
 if (OFFSCREEN) app.on('browser-window-created', (_e, w) => { const b = w.getBounds(); w.setBounds({ ...b, x: -30000 + b.x, y: b.y }); });
@@ -219,9 +230,10 @@ function proState() {
   return licence.state((!app.isPackaged && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion(), (config.settings || {}).proKey || '', testKey || undefined);
 }
 handle('licence:set', async (key) => {
-  config.settings = { ...config.settings, proKey: String(key || '').replace(/\s+/g, '') };
-  await saveConfig();
-  return proState();
+  await updateSettings({ proKey: String(key || '').replace(/\s+/g, '') });
+  const state = proState();
+  for (const window of BrowserWindow.getAllWindows()) window.webContents.send('licence:changed', state);
+  return state;
 });
 handle('app:info', () => ({
   libraryRoot: library.root,
@@ -267,7 +279,8 @@ function updateSettings(s) {
   settingsWrite = write.catch(() => {});
   return write;
 }
-handle('app:setSettings', updateSettings);
+// Only licence:set writes the key, even if a renderer saves an older settings snapshot.
+handle('app:setSettings', ({ proKey, ...settings }) => updateSettings(settings));
 // ---------- the user's own fonts (.ttf / .otf in the library's hidden .fonts folder) ----------
 const { addUserFonts, USER_FILE } = require('../shared/fonts');
 const userFontsDir = () => path.join(library.root, '.fonts');
@@ -910,9 +923,15 @@ const speechInst = () => (speech ||= new Speech(path.join(app.getPath('userData'
 const speechProgress = (id) => (f, file) => { if (win && !win.isDestroyed()) win.webContents.send('speech:progress', id, f, file); };
 handle('speech:info', () => speechInfoPayload());
 handle('speech:status', (key) => speechInst().status(key));
-handle('speech:download', (key, id) => speechInst().download(key, speechProgress(id)));
+handle('speech:download', (key, id) => {
+  if (!proState().pro) throw new Error('Dictation – part of StudyNotes Pro');
+  return speechInst().download(key, speechProgress(id));
+});
 handle('speech:remove', (key) => speechInst().remove(key));
-handle('speech:transcribe', (samples, opts, id) => speechInst().transcribe(samples, opts, speechProgress(id)));
+handle('speech:transcribe', (samples, opts, id) => {
+  if (!proState().pro) throw new Error('Dictation – part of StudyNotes Pro');
+  return speechInst().transcribe(samples, opts, speechProgress(id));
+});
 // Telegram sticker packs (src/main/stickers.js)
 const { Stickers } = require('./stickers');
 let stickerStore = null;

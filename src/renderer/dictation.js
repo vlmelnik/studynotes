@@ -15,58 +15,87 @@ const NAMES = { german: 'German', english: 'English', russian: 'Russian', french
 const NOISE = /^[\s.,!?…-]*$|^\(.*\)$|^\[.*\]$|untertitel|subtitles by|thank(s| you) for watching|продолжение следует|субтитры/i;
 
 class Dictation {
-  constructor() { this.on = false; }
-
-  // pro: StudyNotes Pro is on (src/shared/pro-features.js) – checked here so no way in skips it
-  async start({ settings, pro, onText, onState }) {
-    if (this.on) return;
-    if (!pro) throw new Error(tr('Dictation – part of StudyNotes Pro'));
-    this.cfg = speechSettings(settings);
-    this.onText = onText;
-    this.onState = onState || (() => {});
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-    this.ctx = new AudioContext({ sampleRate: 16000 });
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    // (ScriptProcessor: no worklet file to load under the app's content policy)
-    const proc = this.ctx.createScriptProcessor(4096, 1, 1);
-    this.cut = phrases({ rate: 16000 });
-    this.queue = Promise.resolve();
-    proc.onaudioprocess = (e) => {
-      const frame = new Float32Array(e.inputBuffer.getChannelData(0));
-      const r = this.cut.push(frame);
-      this.onState({ level: r.level, speaking: r.speaking });
-      for (const seg of r.done) this.transcribe(seg);
-    };
-    src.connect(proc);
-    proc.connect(this.ctx.destination);
-    this.proc = proc;
-    this.on = true;
-    this.onState({ on: true });
-  }
-
-  transcribe(samples) {
-    this.queue = this.queue.then(async () => {
-      this.onState({ busy: true });
-      try {
-        const text = (await window.api.speechTranscribe(samples, { model: this.cfg.model, language: this.cfg.language })).trim();
-        if (text && !NOISE.test(text)) this.onText(text);
-      } catch (err) {
-        toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
-      }
-      this.onState({ busy: false });
+  constructor() {
+    window.api?.onProChanged?.(({ pro }) => {
+      this.pro = pro;
+      if (!pro) this.stop({ discard: true });
     });
   }
 
-  async stop() {
-    if (!this.on) return;
-    this.on = false;
-    const last = this.cut.flush();
-    if (last) this.transcribe(last);
-    try { this.proc.disconnect(); } catch { /* gone */ }
-    for (const t of this.stream.getTracks()) t.stop();
-    await this.ctx.close().catch(() => {});
-    await this.queue;
-    this.onState({ on: false });
+  get on() { return !!this.session?.on; }
+
+  async start({ settings, pro, onText, onState = () => {} }) {
+    if (this.session) return false;
+    if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
+    const cfg = speechSettings(settings);
+    const session = this.session = { cfg, onText, onState, queue: Promise.resolve() };
+    try {
+      session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      if (session.discard) {
+        for (const track of session.stream.getTracks()) track.stop();
+        this.session = null;
+        return false;
+      }
+      session.ctx = new AudioContext({ sampleRate: 16000 });
+      const src = session.ctx.createMediaStreamSource(session.stream);
+      // (ScriptProcessor: no worklet file to load under the app's content policy)
+      const proc = session.proc = session.ctx.createScriptProcessor(4096, 1, 1);
+      const cut = session.cut = phrases({ rate: 16000 });
+      proc.onaudioprocess = (e) => {
+        const frame = new Float32Array(e.inputBuffer.getChannelData(0));
+        const r = cut.push(frame);
+        onState({ level: r.level, speaking: r.speaking });
+        for (const seg of r.done) this.transcribe(session, seg);
+      };
+      src.connect(proc);
+      proc.connect(session.ctx.destination);
+    } catch (err) {
+      for (const track of session.stream?.getTracks() || []) track.stop();
+      await session.ctx?.close().catch(() => {});
+      this.session = null;
+      throw err;
+    }
+    session.on = true;
+    onState({ on: true });
+    return true;
+  }
+
+  transcribe(session, samples) {
+    const { cfg, onText, onState } = session;
+    session.queue = session.queue.then(async () => {
+      if (session.discard) return;
+      onState({ busy: true });
+      try {
+        const text = (await window.api.speechTranscribe(samples, { model: cfg.model, language: cfg.language })).trim();
+        if (!session.discard && text && !NOISE.test(text)) onText(text);
+      } catch (err) {
+        if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      } finally {
+        if (!session.discard) onState({ busy: false });
+      }
+    });
+  }
+
+  async stop({ discard = false } = {}) {
+    const session = this.session;
+    if (!session) return;
+    if (discard) session.discard = true;
+    if (!session.on) return;
+    session.on = false;
+    session.proc.onaudioprocess = null;
+    try { session.proc.disconnect(); } catch { /* gone */ }
+    for (const track of session.stream.getTracks()) track.stop();
+    if (!session.discard) {
+      const last = session.cut.flush();
+      if (last) this.transcribe(session, last);
+    }
+    await session.ctx.close().catch(() => {});
+    try {
+      if (!session.discard) await session.queue;
+    } finally {
+      this.session = null;
+      session.onState({ on: false, busy: false });
+    }
   }
 }
 
@@ -87,7 +116,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
     const t = target();
     if (!t) return;
     try {
-      await dictation.start({
+      const started = await dictation.start({
         settings: app.settings, pro: app.hasPro(),
         onText: (text) => t.insert(text),
         onState: (st) => {
@@ -96,7 +125,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
           if ('busy' in st) btn.classList.toggle('busy', st.busy);
         },
       });
-      toast(tr('Listening… click the microphone again to stop.'), { timeout: 2500 });
+      if (started) toast(tr('Listening… click the microphone again to stop.'), { timeout: 2500 });
     } catch (err) {
       toast(`${tr('The microphone could not be used')}: ${err.message || err}`, { error: true });
     }

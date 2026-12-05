@@ -221,12 +221,10 @@ async function makePdf(file) {
     const sw2 = win.locator('.addon', { hasText: 'Editable scans' }).locator('.switch');
     await sw2.click(); await win.waitForTimeout(150);
     const es = await ed(() => window.__app.settings.editableScans);
-    // Built-in features share the Add-ons tab and show "Always on".
-    const always = await win.locator('.addon .addon-always').count();
-    check('Q: Add-ons includes optional features and the always-on tools',
-      ['Editable scans', 'Speech to text', 'Searchable scans', 'Handwriting to text', 'Formulas and formatting on paste'].every((n) => names.includes(n))
-      && !names.includes('Dark pages') && always >= 3 && es === true, JSON.stringify({ names, always, es }));
-    await win.locator('.addon', { hasText: 'Handwriting to text' }).locator('button', { hasText: 'Settings' }).click();
+    check('Q: Add-ons includes the four Pro add-ons',
+      ['Editable scans', 'Speech to text', 'Handwriting becomes text', 'Remove background'].every((n) => names.includes(n))
+      && names.length === 4 && es === true, JSON.stringify({ names, es }));
+    await win.locator('.settings-tab[data-key=pen]').click();
     await win.locator('.chip', { hasText: 'Google (online' }).click();
     const eng = await ed(() => window.__app.settings.inkEngine);
     check('Q: handwriting engine: Windows or Google', eng === 'google', eng);

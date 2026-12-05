@@ -35,8 +35,14 @@ export function fontMenu(anchor, current, pick) {
 export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, min = 4, max = 400, title = 'Text size – type any number', unit = '' } = {}) {
   const round = (n) => Math.round(n * 10) / 10;
   const input = h('input', { class: cls, type: 'number', min, max, step: min < 1 ? '0.1' : '1', value: String(round(value)), title, 'aria-label': title });
+  const stepButton = (dir, label, arrow) => h('button', {
+    type: 'button', 'aria-label': label, title: label,
+    onmousedown: (e) => e.preventDefault(),
+    onclick: (e) => { e.stopPropagation(); stepSize(dir); },
+  }, h('span', { 'aria-hidden': 'true' }, arrow));
   const ctl = h('div', { class: 'size-ctl' }, input,
-    h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }));
+    h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }),
+    h('span', { class: 'size-steppers' }, stepButton(1, 'Increase size', '▴'), stepButton(-1, 'Decrease size', '▾')));
   let menu, leaveTimer;
   let hovered = false;
   const dismiss = () => { if (menu?.isConnected) closeMenu(); };
@@ -52,7 +58,7 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     keepOpen();
     if (menu?.isConnected) return;
     menu = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => pick(s) })),
-      0, 0, ctl, { dark: true, keepAnchor: true, maxHeight: 320 });
+      0, 0, ctl, { dark: true, keepAnchor: true, maxHeight: 320, showCheckmark: false });
     menu.classList.add('size-list');
     menu.addEventListener('mousedown', (e) => e.preventDefault());
     menu.addEventListener('pointerenter', keepOpen);
@@ -85,19 +91,21 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     e.preventDefault();
     open();
   });
+  const stepSize = (dir) => {
+    const cur = parseFloat(input.value) || value;
+    const inc = cur < 2 ? 0.1 : cur < 10 ? 0.5 : 1;
+    const next = round(Math.min(max, Math.max(min, Math.round((cur + dir * inc) / inc) * inc)));
+    if (Math.abs(next - cur) < 0.01) return;
+    pick(next);
+  };
   // Mouse wheel over the size field: finer steps than the list
   let acc = 0;
   ctl.addEventListener('wheel', (e) => {
     e.preventDefault(); e.stopPropagation();
     acc += e.deltaY;
     if (Math.abs(acc) < 40 && Math.abs(e.deltaY) < 40) return; // touchpads send many small steps
-    const dir = acc < 0 ? 1 : -1;
+    stepSize(acc < 0 ? 1 : -1);
     acc = 0;
-    const cur = parseFloat(input.value) || value;
-    const inc = cur < 2 ? 0.1 : cur < 10 ? 0.5 : 1;
-    const next = round(Math.min(max, Math.max(min, Math.round((cur + dir * inc) / inc) * inc)));
-    if (Math.abs(next - cur) < 0.01) return;
-    pick(next);
   }, { passive: false });
   return ctl;
 }

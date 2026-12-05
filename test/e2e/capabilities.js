@@ -65,7 +65,7 @@ const DISABLED_IPC_CHANNELS = [
   'app:showLibraryFolder',
 ];
 
-const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text';
+const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Pen & input → Handwriting to text';
 
 function readIpcLog(file) {
   if (!fs.existsSync(file)) return [];
@@ -263,13 +263,11 @@ async function drawAndSelectStroke(win, ed) {
     offShortcutRows.length > 0 && !offShortcutRows.some((t) => /Handwriting becomes text/i.test(t)),
     JSON.stringify(offShortcutRows)
   );
-  await win.locator('.settings-tab[data-key=addons]').click();
+  await win.locator('.settings-tab[data-key=pen]').click();
   await win.waitForTimeout(200);
-  const builtinCards = await win.locator('.addon .addon-title b').allTextContents();
   check(
-    'off: Add-ons hides Handwriting to text',
-    !builtinCards.some((t) => /Handwriting to text/i.test(t)),
-    JSON.stringify(builtinCards)
+    'off: Pen & input hides handwriting recognition settings',
+    await win.locator('.settings-section').getByText('Handwriting to text', { exact: true }).count() === 0,
   );
   await win.locator('.modal-actions .btn').first().click();
 
