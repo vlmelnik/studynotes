@@ -11,6 +11,7 @@ import { toast } from './ui.js';
 import { uid } from './tools.js';
 import { layoutNotes, notesStyle } from '../shared/notes-layout.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { notText } from '../shared/ink-junk.js';
 
 const PAUSE = 800; // ms without writing before a group is read (mouse, or the pen away)
 const HOVER = 1500; // the pen still hovers over the page: the word may go on
@@ -88,15 +89,16 @@ export class LiveInk {
     const data = ed.pageData(g.pageId);
     const strokes = data.strokes.filter((st) => g.ids.includes(st.id));
     if (!strokes.length) return;
+    if (strokes.every((st) => st.sh)) return; // a shape from draw-and-hold: no need to ask
     const pts = strokes.map((st) => st.p.filter((_, i) => i % 3 !== 2));
     // Google reads the strokes themselves (fast); the words written just before go along as context
     const prev = data.texts.find((t) => t.id === this.targets.get(g.pageId));
     // (Google unless Windows was chosen: the Windows recognizer reads live writing badly)
     const res = ed.settings.inkEngine !== 'windows'
-      ? await window.api.inkGoogle(pts, { lang: 'auto', pre: prev ? prev.text : '' })
+      ? await window.api.inkGoogle(pts, { lang: 'auto', pre: prev ? prev.text : '', hint: ed.app.settings.lang || '' })
       : await window.api.inkRecognizeLive(pts, ed.settings.inkRecognizer || '');
     const words = String(res.text || '').replace(/\s*\n\s*/g, ' ').trim();
-    if (!words || ed.destroyed) return; // not text (a drawing): the ink stays
+    if (!words || ed.destroyed || notText(strokes, words)) return; // not text (a drawing, a scribble): the ink stays
     const before = ed.pageData(g.pageId);
     const gone = new Set(strokes.map((st) => st.id));
     const after = { ...before, strokes: before.strokes.filter((st) => !gone.has(st.id)), texts: before.texts.slice() };

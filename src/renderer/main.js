@@ -603,9 +603,13 @@ class App {
     const ccOut = h('div', { class: 'mcp-test' });
     const cx = () => ai.engine === 'codex';
     const ag = () => ai.engine === 'agy';
+    // Gemini: the models of the user's plan, filled in once Antigravity was found
+    const agOpt = (v, l) => h('option', { value: v, selected: (ai.agModel || '') === v }, l);
+    const agModel = h('select', { class: 'rec-select', 'aria-label': 'Antigravity model', onchange: (e) => { ai.agModel = e.target.value; save(); } }, agOpt('', 'Default'), ...(ai.agModel ? [agOpt(ai.agModel, ai.agModel)] : []));
     const ccFind = async () => {
       const r = await window.api.chatInfo((cx() ? ai.cxPath : ag() ? ai.agPath : ai.ccPath) || '', cx() ? 'codex' : ag() ? 'agy' : 'claude').catch((err) => ({ found: false, error: errorText(err) }));
       const ok = r.found;
+      if (ag() && r.models && r.models.length) agModel.replaceChildren(agOpt('', 'Default'), ...r.models.map((m) => agOpt(m.id, m.name)));
       const name = cx() ? 'Codex' : ag() ? 'Antigravity' : 'Claude Code';
       ccOut.replaceChildren(h('div', { class: `mcp-line ${ok ? 'ok' : 'bad'}` }, h('span', { html: icon(ok ? 'check' : 'close', 14) }),
         h('span', { class: 'no-i18n' }, ok ? `${name} found: ${r.path}${r.version ? ' (' + r.version + ')' : ''}` : cx()
@@ -633,7 +637,7 @@ class App {
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.agPath || '', placeholder: 'found automatically', 'aria-label': 'Antigravity path', onchange: (e) => { ai.agPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
-        h('input', { type: 'text', class: 'ai-base', value: ai.agModel || '', placeholder: 'e.g. gemini-4-neon-medium', 'aria-label': 'Antigravity model', onchange: (e) => { ai.agModel = e.target.value.trim(); save(); } })),
+        agModel),
       h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Antigravity, which uses your Google plan and its limits. Commands and changes to files are always refused. Gemini is told to use only the StudyNotes tools, but Antigravity lets it read files on this computer and search the web without asking – it cannot be cut off from that.'));
     const drawEngine = () => { claudeOnly.hidden = cx() || ag(); codexOnly.hidden = !cx(); agyOnly.hidden = !ag(); };
     const ccBox = h('div', { class: 'ai-way-body' },

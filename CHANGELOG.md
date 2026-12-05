@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Handwriting becomes text: a scribble, a zigzag or a box stays ink (it used to come back as loose letters like "a . ly d e"); at the start of a page look-alike capitals (КТО / KTO) follow the app language. The text caret is light on dark paper. Chat settings show the models of the engine in use (Gemini: the models of your plan).
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).
 - Turning an object: just a curved double arrow round the corner (no circle), bigger, shown when the pointer is over the spot.

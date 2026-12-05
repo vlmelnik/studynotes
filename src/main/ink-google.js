@@ -47,7 +47,7 @@ function lookalike(ru, de) {
 }
 
 /** No language setting: German or Russian, from what the two recognizers read (Google gives no scores). */
-function pickLanguage({ de = '', ru = '' }, pre = '') {
+function pickLanguage({ de = '', ru = '' }, pre = '', hint = '') {
   if (!ru) return 'de';
   if (!de) return 'ru';
   // the Russian model reads Latin writing as Latin, or mixes scripts inside a word: German
@@ -55,6 +55,8 @@ function pickLanguage({ de = '', ru = '' }, pre = '') {
   if (count(ru, CYR) <= count(ru, LAT) || MIXED.test(ru)) return 'de';
   if (!lookalike(ru, de)) return 'ru';
   // only letters that look the same in both scripts: the words before decide
+  // (nothing written before – the start of a page: the language of the app decides)
+  if (!count(pre, CYR) && !count(pre, LAT)) return hint === 'ru' ? 'ru' : 'de';
   return count(pre, CYR) > count(pre, LAT) ? 'ru' : 'de';
 }
 
@@ -64,7 +66,7 @@ async function recognizeGoogle(strokes, opts = {}, fetch) {
     const [de, ru] = await Promise.allSettled(['de', 'ru'].map((lang) => recognizeGoogle(strokes, { ...opts, lang }, fetch).then((r) => r.text)));
     if (de.status === 'rejected' && ru.status === 'rejected') throw de.reason;
     const t = { de: de.value || '', ru: ru.value || '' };
-    return { text: pickLanguage(t, opts.pre) === 'ru' ? t.ru : t.de };
+    return { text: pickLanguage(t, opts.pre, opts.hint) === 'ru' ? t.ru : t.de };
   }
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 8000);
