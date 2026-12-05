@@ -51,10 +51,19 @@ export function shortcutBinding(e) {
 
 // ---------- context / dropdown menus ----------
 let openMenu = null;
+let openMenuAnchor = null;
+
+export function isMenuOpen() { return !!openMenu?.isConnected; }
+
+export function closeMenuIn(container) {
+  if (openMenuAnchor && container.contains(openMenuAnchor)) closeMenu();
+}
+
 export function closeMenu() {
   if (!openMenu) return;
   const menu = openMenu;
   openMenu = null;
+  openMenuAnchor = null;
   menu.remove();
   menu.dispatchEvent(new Event('menuclose'));
 }
@@ -73,7 +82,7 @@ function onDark(el) {
 /** opts: { search: placeholder text – a filter field on top } */
 export function showMenu(items, x, y, anchor, opts = {}) {
   closeMenu();
-  const menu = h('div', { class: opts.choices ? 'menu choices-menu' : 'menu', role: 'menu' });
+  const menu = h('div', { class: opts.choices ? 'menu choices-menu' : 'menu', role: 'menu', tabindex: opts.choices ? -1 : null });
   if (opts.dark || (anchor && onDark(anchor))) menu.classList.add('dark-menu');
   const build = (list, container) => {
     for (const it of list) {
@@ -157,6 +166,7 @@ export function showMenu(items, x, y, anchor, opts = {}) {
   menu.addEventListener('menuclose', () => observer.disconnect(), { once: true });
   if (opts.keepAnchor) menu.anchor = anchor;
   openMenu = menu;
+  openMenuAnchor = anchor;
   return menu;
 }
 
@@ -230,7 +240,7 @@ export function dropdown(label, options, value, onChange, { search, literal = (v
     if (initialKey?.length === 1) type(initialKey);
     menu.choiceKey = (e) => {
       const active = document.activeElement;
-      if (!menu.contains(active) && active !== button) return false;
+      if (!menu.isConnected || (e.key !== 'Escape' && !menu.contains(active) && active !== button)) return false;
       if (e.key === 'Tab') {
         button.focus({ preventScroll: true });
         closeMenu();

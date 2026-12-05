@@ -1,7 +1,7 @@
 // Notebook editor: toolbar, options bar, page sidebar, viewer, tools,
 // undo/redo, autosave. Text boxes, pictures, tables, paste and insert live in
 // editor-objects.js; thumbnails and search in editor-panels.js.
-import { h, iconButton, showMenu, closeMenu, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, shortcutBinding, sameKey, fitBar } from './ui.js';
+import { h, iconButton, showMenu, closeMenu, closeMenuIn, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, shortcutBinding, sameKey, fitBar } from './ui.js';
 import { icon } from './icons.js';
 import { Viewer, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import { Tools, uid, textBBox, itemBBox } from './tools.js';
@@ -136,10 +136,13 @@ export class Editor {
     // Show the style of the words under the cursor while editing text.
     this._onSelChange = () => {
       if (!this.textEdit || this.destroyed) return;
-      const a = document.activeElement;
-      if (a && a.closest && a.closest('.text-bar, .tool-options')) return;
       cancelAnimationFrame(this._selRaf);
-      this._selRaf = requestAnimationFrame(() => this.textBar.update());
+      this._selRaf = requestAnimationFrame(() => {
+        if (!this.textEdit || this.destroyed) return;
+        // Moving focus into a formatting control can also fire selectionchange.
+        if (document.activeElement?.closest('.text-bar, .tool-options, .menu')) return;
+        this.textBar.update();
+      });
     };
     document.addEventListener('selectionchange', this._onSelChange);
     // Format painter: after picking it up, the next selected text (words in a
@@ -534,6 +537,11 @@ export class Editor {
     }
   }
 
+  detach() {
+    closeMenuIn(this.el);
+    this.el.remove();
+  }
+
   destroy() {
     this.destroyed = true;
     this.indexingStopped = true;
@@ -549,7 +557,7 @@ export class Editor {
     this.tools.unwatchAltKey();
     this.viewer.destroy();
     this.sidebar.destroy();
-    this.el.remove();
+    this.detach();
     if (this._dropCleanup) this._dropCleanup();
   }
 
@@ -674,6 +682,7 @@ export class Editor {
   renderOptions() {
     const ts = this.toolState;
     const bar = this.optionsBar;
+    closeMenuIn(bar);
     bar.replaceChildren();
     const save = () => { this.renderOptions(); this.app.saveToolState(); };
     const group = (...c) => h('div', { class: 'opt-group' }, ...c.filter(Boolean));
@@ -802,7 +811,7 @@ export class Editor {
   shapeMenu(anchor) {
     const menu = h('div', { class: 'shape-grid' }, ...LINE_SHAPES.concat(BOX_SHAPES).map((k) => h('button', {
       class: `icon-btn${k === this.toolState.shape.kind ? ' active' : ''}`, title: SHAPE_LABELS[k], html: icon(SHAPE_ICONS[k], 20),
-      onclick: () => { this.toolState.shape.kind = k; this.renderOptions(); this.app.saveToolState(); menu.closest('.menu').remove(); },
+      onclick: () => { this.toolState.shape.kind = k; this.renderOptions(); this.app.saveToolState(); },
     })));
     const m = showMenu([], 0, 0, anchor);
     m.append(menu);

@@ -2,7 +2,7 @@
 // being edited, or under selected text boxes. Every button goes through
 // editor.applyTextStyle(), which styles the selected words, the whole box
 // being edited, or all selected boxes.
-import { h, showMenu, closeMenu } from './ui.js';
+import { h, showMenu, closeMenu, closeMenuIn, isMenuOpen } from './ui.js';
 import { icon } from './icons.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { addFonts } from './user-fonts.js';
@@ -38,6 +38,7 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
   const ctl = h('div', { class: 'size-ctl' }, input,
     h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }));
   let menu, leaveTimer;
+  let hovered = false;
   const dismiss = () => { if (menu?.isConnected) closeMenu(); };
   const keepOpen = () => clearTimeout(leaveTimer);
   const leave = () => { keepOpen(); leaveTimer = setTimeout(dismiss, 260); };
@@ -72,8 +73,14 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
   input.addEventListener('focus', open);
   input.addEventListener('blur', dismiss);
   ctl.addEventListener('click', open);
-  ctl.addEventListener('pointerenter', (e) => { if (!e.buttons && !e.altKey) open(); });
-  ctl.addEventListener('pointerleave', leave);
+  ctl.addEventListener('pointerenter', keepOpen);
+  // Rebuilding the bar can put a new field under a stationary pointer.
+  ctl.addEventListener('pointermove', (e) => {
+    if (hovered) return;
+    hovered = true;
+    if (!e.buttons && !e.altKey && !isMenuOpen()) open();
+  });
+  ctl.addEventListener('pointerleave', () => { hovered = false; leave(); });
   input.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     open();
@@ -118,6 +125,7 @@ export class TextBar {
 
   /** While a box is dragged the bar fades out, and fades in again where the box lands. */
   hold(on) {
+    if (on) closeMenuIn(this.el);
     this.el.classList.toggle('held', on);
     if (!on) { this.update(); }
   }
@@ -131,12 +139,17 @@ export class TextBar {
     return null;
   }
 
+  hide() {
+    closeMenuIn(this.el);
+    this.el.classList.remove('show');
+  }
+
   update() {
     const t = this.currentTarget();
     this.target = t;
-    if (!t) { this.el.classList.remove('show'); return; }
+    if (!t) { this.hide(); return; }
     const texts = this.editor.pageData(t.pageId).texts.filter((x) => t.ids.includes(x.id));
-    if (!texts.length) { this.el.classList.remove('show'); return; }
+    if (!texts.length) { this.hide(); return; }
     this.render(texts, t);
     this.el.classList.add('show');
     this.position();
@@ -186,6 +199,7 @@ export class TextBar {
       onclick: (e) => this.fontMenu(e.currentTarget, v.ff, (ff) => apply({ ff })),
     }, (FONTS[v.ff] || FONTS[DEFAULT_FONT]).label);
 
+    closeMenuIn(this.el);
     this.el.replaceChildren(
       colorBtn,
       size,
@@ -224,7 +238,7 @@ export class TextBar {
     if (!t) return;
     const v = this.editor.viewer.viewById(t.pageId);
     const host = this.el.parentElement;
-    if (!v || !host) { this.el.classList.remove('show'); return; }
+    if (!v || !host) { this.hide(); return; }
     let r = null;
     for (const id of t.ids) {
       const wrap = v.el.querySelector(`.textbox-wrap[data-id="${id}"]`);
@@ -232,7 +246,7 @@ export class TextBar {
       const b = wrap.getBoundingClientRect();
       r = r ? { left: Math.min(r.left, b.left), top: Math.min(r.top, b.top), right: Math.max(r.right, b.right), bottom: Math.max(r.bottom, b.bottom) } : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
     }
-    if (!r) { this.el.classList.remove('show'); return; }
+    if (!r) { this.hide(); return; }
     const hr = host.getBoundingClientRect();
     const bw = this.el.offsetWidth, bh = this.el.offsetHeight;
     let x = (r.left + r.right) / 2 - hr.left - bw / 2;

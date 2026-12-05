@@ -51,7 +51,7 @@ class App {
             : tr('Without a key: the free features. ');
     };
     show(this.info.pro);
-    const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', 'aria-label': tr('StudyNotes Pro key'), spellcheck: 'false' });
+    const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', spellcheck: 'false' });
     const apply = async () => {
       const p = await window.api.setProKey(input.value);
       this.settings.proKey = input.value.replace(/\s+/g, '');
@@ -253,7 +253,7 @@ class App {
 
   // ---------- tabs ----------
   showLibrary() {
-    if (this.active) { this.active.recordView(); this.active.flush(); this.active.el.remove(); }
+    if (this.active) { this.active.recordView(); this.active.flush(); this.active.detach(); }
     this.active = null;
     this.updateTabs();
     this.main.replaceChildren(this.library.el);
@@ -262,7 +262,7 @@ class App {
 
   activate(editor) {
     if (this.active === editor) return;
-    if (this.active) { this.active.recordView(); this.active.el.remove(); }
+    if (this.active) { this.active.recordView(); this.active.detach(); }
     else this.library.el.remove();
     this.active = editor;
     this.main.replaceChildren(editor.el);
@@ -394,7 +394,7 @@ class App {
     if (this.fillNext === rel) { editor.fillMode = true; this.fillNext = null; }
     const tabEl = this.makeTab(editor);
     this.editors.push({ editor, tabEl });
-    if (this.active) { this.active.recordView(); this.active.el.remove(); } else this.library.el.remove();
+    if (this.active) { this.active.recordView(); this.active.detach(); } else this.library.el.remove();
     this.active = editor;
     this.main.replaceChildren(editor.el);
     editor.mount();
@@ -599,6 +599,7 @@ class App {
       }
       if (!built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
       pane.replaceChildren(built.get(sec[0]));
+      if (sec[0] === 'about') pane.querySelector('.pro-key').setAttribute('aria-label', tr('StudyNotes Pro key'));
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
     };
