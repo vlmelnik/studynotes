@@ -875,11 +875,14 @@ export class Editor {
     const d = this.pageData(sel.pageId);
     const strokes = d.strokes.filter((st) => sel.strokeIds.has(st.id) && st.t === 'pen' && !st.sh);
     if (!strokes.length) return;
+    if (this.settings.inkEngine === 'windows' && !this.app.hasCap('windowsInk')) {
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      return;
+    }
     const busy = toast('Reading the handwriting…', { timeout: 60000 });
     let res;
     try {
-      const useWin = this.settings.inkEngine === 'windows' && this.app.hasCap('windowsInk');
-      res = !useWin ? await this.readInkWithGoogle(strokes)
+      res = this.settings.inkEngine !== 'windows' ? await this.readInkWithGoogle(strokes)
         : await window.api.inkRecognize(strokes.map((st) => st.p.filter((_, i) => i % 3 !== 2)), this.settings.inkRecognizer || '');
     } catch (err) {
       busy.remove();
@@ -1503,14 +1506,14 @@ export class Editor {
     if (sameKey(e, tk.redo)) return this.redo(), true;
     const keys = this.settings.keys;
     const stroke = shortcutBinding(e);
-    const command = Object.keys(commands).find((id) => binding(keys, id) === stroke);
+    const command = Object.keys(commands).find((id) => (id !== 'liveInk' || this.app.hasCap('inkToText')) && binding(keys, id) === stroke);
     if (Object.hasOwn(toolBindings, command)) return this.setTool(command), true;
     if (!this.isBoard && command) {
       if (e.repeat) return true;
       if (command === 'pdf') return openPdfWindow(this), true;
       if (command === 'study') return startStudy(this), true;
       if (command === 'ai') return this.aiPanel.toggle(), true;
-      if (command === 'liveInk') { if (this.app.hasCap('inkToText')) this.liveInk.toggle(); return true; }
+      if (command === 'liveInk') return this.liveInk.toggle(), true;
     }
     if (ctrl && !e.shiftKey && k === 'z') return this.undo(), true;
     if (ctrl && (k === 'y' || (e.shiftKey && k === 'z'))) return this.redo(), true;

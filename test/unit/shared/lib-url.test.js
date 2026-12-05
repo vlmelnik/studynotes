@@ -3,47 +3,82 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { encodeRel, desktopLibUrl, libUrl, setLibUrlResolver } = require('../../../src/shared/lib-url');
 
-// Mirror of the previous inline URL builders across src/renderer/*.js so tests
-// lock in byte-for-byte parity on desktop.
-const legacyEncodeRel = (rel) => rel.split('/').map(encodeURIComponent).join('/');
-const legacyPdfUrl = (rel, file) => `sn://lib/${legacyEncodeRel(rel)}/${file.split('/').map(encodeURIComponent).join('/')}`;
-const legacyCoverUrl = (rel, v) => `sn://lib/${legacyEncodeRel(rel)}/cover.png?v=${v}`;
-const legacyFontUrl = (file) => `sn://lib/.fonts/${encodeURIComponent(file)}`;
+// Exact copies of the original inline URL expressions from main across every
+// renderer call site so tests lock in byte-for-byte parity on desktop.
+const origEncodeRel = (rel) => rel.split('/').map(encodeURIComponent).join('/');
+// src/renderer/editor-objects.js: assetUrl(src)
+const origEditorAssetUrl = (rel, src) => `sn://lib/${origEncodeRel(rel)}/${src}`;
+// src/renderer/editor-objects.js: cross-notebook paste
+const origEditorPasteAssetUrl = (rel, src) => `sn://lib/${origEncodeRel(rel)}/${src}`;
+// src/renderer/library-view.js: notebook cover image
+const origCoverUrl = (rel, cover) => `sn://lib/${origEncodeRel(rel)}/cover.png?v=${cover}`;
+// src/renderer/pdfdoc.js: PdfDoc.open
+const origPdfUrl = (rel, file) => `sn://lib/${origEncodeRel(rel)}/${file.split('/').map(encodeURIComponent).join('/')}`;
+// src/renderer/user-fonts.js: showUserFonts
+const origFontUrl = (f) => `sn://lib/.fonts/${encodeURIComponent(f)}`;
 
 test.afterEach(() => {
   setLibUrlResolver(null);
 });
 
-test('desktopLibUrl matches previous encoding for plain and nested paths', () => {
-  assert.equal(desktopLibUrl('Physics', 'assets/a1b2c3.png'), 'sn://lib/Physics/assets/a1b2c3.png');
-  assert.equal(desktopLibUrl('Semester 1/Physics/Mechanics', 'source.pdf'), legacyPdfUrl('Semester 1/Physics/Mechanics', 'source.pdf'));
-  assert.equal(desktopLibUrl('Semester 1/Physics/Mechanics', 'sources/s1.pdf'), legacyPdfUrl('Semester 1/Physics/Mechanics', 'sources/s1.pdf'));
-  assert.equal(desktopLibUrl('Semester 1/Physics', 'cover.png', { v: 1700000000123 }), legacyCoverUrl('Semester 1/Physics', 1700000000123));
-  assert.equal(desktopLibUrl('.fonts', 'My Font.ttf'), legacyFontUrl('My Font.ttf'));
-});
-
-test('desktopLibUrl encodes spaces, #, %, Cyrillic letters and nested folders', () => {
-  const cases = [
-    ['Notes with spaces', 'source.pdf'],
-    ['Lab #1/50% done', 'assets/pic #2 100%.png'],
-    ['Физика/Конспект #3 (100%)', 'sources/глава 1 #a 50%.pdf'],
-    ['Folder A/Sub #2/Заметки %1', 'cover.png'],
+test('desktopLibUrl matches every original main call site on plain and tricky inputs', () => {
+  const trickyRels = [
+    'Physics',
+    'Notes with spaces',
+    'Semester 1/Physics/Mechanics',
+    'Lab #1/50% done',
+    'Nested/%61/dir #2/100%',
+    'Физика/Конспект #3 (100%)',
+    'Folder A/Sub #2/Заметки %1/%61',
   ];
-  for (const [rel, file] of cases) {
-    assert.equal(desktopLibUrl(rel, file), legacyPdfUrl(rel, file), `${rel} :: ${file}`);
+
+  // 1 & 2. editor-objects.js (assetUrl & cross-notebook paste): must NOT re-encode % in asset path
+  const trickyAssets = [
+    'assets/a1b2c3.png',
+    'assets/%61bc.png',
+    'assets/pic #2 50%.png',
+    'assets/картинка #1 %61 100%.png',
+    'assets/sub dir/img %20 #3.jpg',
+  ];
+  for (const rel of trickyRels) {
+    for (const src of trickyAssets) {
+      assert.equal(desktopLibUrl(rel, src, { rawFile: true }), origEditorAssetUrl(rel, src), `assetUrl: ${rel} :: ${src}`);
+      assert.equal(desktopLibUrl(rel, src, { rawFile: true }), origEditorPasteAssetUrl(rel, src), `paste: ${rel} :: ${src}`);
+    }
   }
-  assert.equal(
-    desktopLibUrl('Физика/Конспект #3 (100%)', 'assets/pic #2 50%.png'),
-    'sn://lib/%D0%A4%D0%B8%D0%B7%D0%B8%D0%BA%D0%B0/%D0%9A%D0%BE%D0%BD%D1%81%D0%BF%D0%B5%D0%BA%D1%82%20%233%20(100%25)/assets/pic%20%232%2050%25.png'
-  );
-  assert.equal(
-    desktopLibUrl('Физика/Конспект #3', 'cover.png', { v: 42 }),
-    legacyCoverUrl('Физика/Конспект #3', 42)
-  );
-  assert.equal(
-    desktopLibUrl('.fonts', 'Шрифт #1 100%.ttf'),
-    legacyFontUrl('Шрифт #1 100%.ttf')
-  );
+  // Explicitly lock in the %61 case: assets/%61bc.png must NOT become assets/%2561bc.png.
+  assert.equal(desktopLibUrl('Lab #1/50% done', 'assets/%61bc.png', { rawFile: true }), 'sn://lib/Lab%20%231/50%25%20done/assets/%61bc.png');
+
+  // 3. library-view.js (cover.png?v=...)
+  for (const rel of trickyRels) {
+    for (const v of [1700000000123, 42]) {
+      assert.equal(desktopLibUrl(rel, 'cover.png', { v }), origCoverUrl(rel, v), `cover: ${rel} :: ${v}`);
+    }
+  }
+
+  // 4. pdfdoc.js (source.pdf & nested sources/*.pdf): DOES encode each segment of file
+  const trickyPdfs = [
+    'source.pdf',
+    'sources/s1.pdf',
+    'sources/глава 1 #a 50%.pdf',
+    'sources/doc %61 #2 (100%).pdf',
+    'sources/nested folder/file % #1.pdf',
+  ];
+  for (const rel of trickyRels) {
+    for (const file of trickyPdfs) {
+      assert.equal(desktopLibUrl(rel, file), origPdfUrl(rel, file), `pdf: ${rel} :: ${file}`);
+    }
+  }
+
+  // 5. user-fonts.js (.fonts/<file>)
+  const trickyFonts = [
+    'My Font.ttf',
+    'Font %61 #1 100%.otf',
+    'Шрифт #1 100% %61.ttf',
+  ];
+  for (const f of trickyFonts) {
+    assert.equal(desktopLibUrl('.fonts', f), origFontUrl(f), `font: ${f}`);
+  }
 });
 
 test('desktopLibUrl handles empty rel and query option cleanly', () => {
@@ -55,6 +90,7 @@ test('desktopLibUrl handles empty rel and query option cleanly', () => {
 
 test('libUrl delegates to desktopLibUrl by default and supports a platform hook', () => {
   assert.equal(libUrl('Folder #1/Note', 'source.pdf'), desktopLibUrl('Folder #1/Note', 'source.pdf'));
+  assert.equal(libUrl('Folder #1/Note', 'assets/%61bc.png', { rawFile: true }), origEditorAssetUrl('Folder #1/Note', 'assets/%61bc.png'));
 
   const calls = [];
   setLibUrlResolver((rel, file, opts) => {
@@ -69,7 +105,7 @@ test('libUrl delegates to desktopLibUrl by default and supports a platform hook'
 
   // Resetting restores desktop behaviour.
   setLibUrlResolver(null);
-  assert.equal(libUrl('Folder #1/Note', 'cover.png', { v: 7 }), legacyCoverUrl('Folder #1/Note', 7));
+  assert.equal(libUrl('Folder #1/Note', 'cover.png', { v: 7 }), origCoverUrl('Folder #1/Note', 7));
 
   assert.throws(() => setLibUrlResolver('not-a-function'), TypeError);
 });

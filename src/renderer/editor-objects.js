@@ -970,7 +970,7 @@ export const objectsMixin = {
   },
 
   // ---------- pictures & tables ----------
-  assetUrl(src) { return libUrl(this.rel, src); },
+  assetUrl(src) { return libUrl(this.rel, src, { rawFile: true }); },
 
   // Is (x, y) (page units) on a visible part of the picture? Transparent
   // pixels let clicks through to the ink / pictures behind it.
@@ -1436,7 +1436,7 @@ export const objectsMixin = {
     if (clip.rel !== this.rel) {
       for (const it of clip.items || []) {
         if (it.type !== 'img') continue;
-        const res = await fetch(libUrl(clip.rel, it.src));
+        const res = await fetch(libUrl(clip.rel, it.src, { rawFile: true }));
         const bytes = new Uint8Array(await res.arrayBuffer());
         await window.api.writeAsset(this.rel, bytes, it.src.split('.').pop());
       }

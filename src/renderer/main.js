@@ -827,7 +827,7 @@ class App {
     // handwriting to text: Windows (offline) or Google (online)
     const hasWinInk = this.hasCap('windowsInk');
     const hasInk = this.hasCap('inkToText');
-    const engine = hasWinInk && s.inkEngine === 'windows' ? 'windows' : 'google';
+    const engine = s.inkEngine === 'windows' ? 'windows' : 'google';
     let winRow = null, exportRow = null, langRow = null, engineRow = null;
     if (hasInk) {
       const recSel = h('select', { class: 'rec-select', onchange: () => { s.inkRecognizer = recSel.value; this.saveSettings(); } }, h('option', { value: '' }, 'Windows default'));
@@ -841,6 +841,9 @@ class App {
         winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
         exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
+      } else if (engine === 'windows') {
+        winRow = h('div', { class: 'addon-sub' },
+          h('small', { class: 'hint wrap' }, 'Windows handwriting recognition is not available here – choose Google above.'));
       }
       langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
         h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));

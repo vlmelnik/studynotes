@@ -57,6 +57,10 @@ export class LiveInk {
     if (!this.editor.app.hasCap('inkToText')) return;
     const s = this.editor.settings;
     if (!s.liveInk && !this.editor.app.needPro('liveInk')) return;
+    if (!s.liveInk && s.inkEngine === 'windows' && !this.editor.app.hasCap('windowsInk')) {
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      return;
+    }
     s.liveInk = !s.liveInk;
     this.editor.app.saveSettings();
     toast(s.liveInk ? 'Handwriting becomes text: on – write anywhere, the words move into the line' : 'Handwriting becomes text: off', { timeout: 2500 });
@@ -89,16 +93,24 @@ export class LiveInk {
 
   async convert(g) {
     const ed = this.editor;
+    if (!ed.app.hasCap('inkToText')) return;
     const data = ed.pageData(g.pageId);
     const strokes = data.strokes.filter((st) => g.ids.includes(st.id));
     if (!strokes.length) return;
     if (strokes.every((st) => st.sh)) return; // a shape from draw-and-hold: no need to ask
+    if (ed.settings.inkEngine === 'windows' && !ed.app.hasCap('windowsInk')) {
+      if (!this._warnedNoWinInk) {
+        this._warnedNoWinInk = true;
+        toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      }
+      return;
+    }
+    this._warnedNoWinInk = false;
     const pts = strokes.map((st) => st.p.filter((_, i) => i % 3 !== 2));
     // Google reads the strokes themselves (fast); the words written just before go along as context
     const prev = data.texts.find((t) => t.id === this.targets.get(g.pageId));
     // (Google unless Windows was chosen: the Windows recognizer reads live writing badly)
-    const useWin = ed.settings.inkEngine === 'windows' && ed.app.hasCap('windowsInk');
-    const res = !useWin
+    const res = ed.settings.inkEngine !== 'windows'
       ? await window.api.inkGoogle(pts, { lang: 'auto', pre: prev ? prev.text : '', hint: ed.app.settings.lang || '' })
       : await window.api.inkRecognizeLive(pts, ed.settings.inkRecognizer || '');
     const words = String(res.text || '').replace(/\s*\n\s*/g, ' ').trim();

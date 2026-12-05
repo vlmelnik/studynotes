@@ -35,7 +35,9 @@ export function shortcutTable(app, editable = false) {
     } finally { panel.disabled = false; }
   };
   const refresh = () => {
-    table.replaceChildren(...Object.entries(commands).map(([command, [def, label, special]]) => {
+    table.replaceChildren(...Object.entries(commands)
+      .filter(([command]) => command !== 'liveInk' || app.hasCap('inkToText'))
+      .map(([command, [def, label, special]]) => {
       const current = binding(app.settings.keys, command);
       const name = h('td', {}, label, special ? h('span', { class: 'shortcut-badge' }, 'StudyNotes') : null);
       if (!editable) return h('tr', {}, name, h('td', {}, h('kbd', { class: 'no-i18n' }, current)));

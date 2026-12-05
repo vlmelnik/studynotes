@@ -10,15 +10,17 @@ function encodeRel(rel) {
 
 /**
  * Desktop URL for a file inside the library (`sn://lib/<rel>/<file>`).
- * Preserves `/` separators and percent-encodes each path segment.
+ * Preserves `/` separators and percent-encodes each path segment unless
+ * `opts.rawFile` is true (matches legacy asset URLs where `file` is appended
+ * verbatim and must not double-encode existing `%XX` escapes).
  * @param {string} rel Notebook or folder path relative to the library root ('' for root).
  * @param {string} file File path relative to `rel` (e.g. 'source.pdf', 'assets/<hash>.png').
- * @param {{ v?: string|number, query?: string }} [opts] Optional cache-buster or query string.
+ * @param {{ v?: string|number, query?: string, rawFile?: boolean }} [opts] Optional cache-buster, query string, or raw file path.
  */
 function desktopLibUrl(rel, file, opts) {
   const parts = [];
   if (rel) parts.push(encodeRel(rel));
-  if (file) parts.push(encodeRel(file));
+  if (file) parts.push(opts && opts.rawFile ? String(file) : encodeRel(file));
   let url = 'sn://lib/' + parts.join('/');
   if (opts && opts.v != null && opts.v !== '') url += '?v=' + encodeURIComponent(String(opts.v));
   else if (opts && opts.query) url += '?' + String(opts.query).replace(/^\?/, '');
