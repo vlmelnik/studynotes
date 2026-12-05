@@ -224,6 +224,8 @@ module.exports = function contract(name, makePlatform) {
       ['rename to', (p) => fs.rename(ok, p)],
       ['remove', (p) => fs.remove(p)],
       ['removeFile', (p) => fs.removeFile(p)],
+      ['removeEmptyDir', (p) => fs.removeEmptyDir(p)],
+      ['md5File', (p) => fs.md5File(p)],
       ['copy from', (p) => fs.copy(p, 'in/c')],
       ['copy to', (p) => fs.copy(ok, p)],
     ];
@@ -252,6 +254,33 @@ module.exports = function contract(name, makePlatform) {
     const long = 'a'.repeat(1000);
     assert.strictEqual(await P.hash.md5(long), 'cabe45dcc9ae5b66ba86600cca6b8ba8');
     assert.strictEqual(await P.hash.sha256(long), '41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3');
+  });
+
+  t('md5File hashes binary data spanning several stream chunks', async (P, fs) => {
+    const bytes = new Uint8Array(256 * 1024 + 17);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+    await fs.writeAtomic('pdf/source.pdf', bytes);
+    assert.strictEqual(await fs.md5File('pdf/source.pdf'), await P.hash.md5(bytes));
+    await assert.rejects(fs.md5File('missing.pdf'), { code: 'ENOENT' });
+  });
+
+  t('removeEmptyDir removes only an empty directory', async (P, fs) => {
+    await fs.writeAtomic('parent/file', 'keep');
+    await fs.mkdir('parent/empty');
+    await assert.rejects(fs.removeEmptyDir('parent'), { code: 'ENOTEMPTY' });
+    await assert.rejects(fs.removeEmptyDir('parent/file')); // Windows reports ENOENT here.
+    await assert.rejects(fs.removeEmptyDir(''), /refusing to act on the library root/);
+    await fs.removeEmptyDir('parent/empty');
+    await assert.rejects(fs.removeEmptyDir('parent/empty'), { code: 'ENOENT' });
+    assert.strictEqual(await fs.readText('parent/file'), 'keep');
+  });
+
+  t('list can omit directory metadata while still reporting folders and file metadata', async (P, fs) => {
+    await fs.mkdir('folder');
+    await fs.writeAtomic('file', 'content');
+    const [file, folder] = await fs.list('', { directoryStats: false });
+    assert.deepStrictEqual(file, { name: 'file', ...await fs.stat('file') });
+    assert.deepStrictEqual(folder, { name: 'folder', dir: true, size: 0, mtimeMs: 0 });
   });
 
   t('sha1 of known vectors', async (P) => {

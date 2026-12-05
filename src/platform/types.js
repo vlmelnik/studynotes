@@ -9,7 +9,7 @@
 // root) and goes through src/shared/paths.js `normalize`. A path that escapes
 // the root ('../x', '/abs', 'a/../../x', 'a\\b', NUL) makes the call reject;
 // nothing is touched on disk. Methods that change something (writeAtomic,
-// mkdir, rename, remove, removeFile, copy target) also refuse the root itself.
+// mkdir, rename, remove, removeFile, removeEmptyDir, copy target) also refuse the root itself.
 //
 // Errors: a missing file rejects with an Error whose `code` is 'ENOENT'
 // (readFile, readText, rename and copy sources). Other failures carry the
@@ -42,10 +42,11 @@
  *   UTF-8. Creates missing parent folders. Concurrent writes to one path:
  *   one complete content wins. While a write runs, a `<name>.<…>.tmp` file
  *   may be visible next to the target (the sync code already ignores *.tmp).
- * @property {(dir: string) => Promise<PlatformEntry[]>} list
+ * @property {(dir: string, opts?: {directoryStats?: boolean}) => Promise<PlatformEntry[]>} list
  *   Direct children sorted by name (plain code-unit order). A missing folder
  *   gives []. Only files and folders are listed (desktop: symlinks and other
- *   special entries are skipped).
+ *   special entries are skipped). With directoryStats: false, folder entries
+ *   come from the listing without a separate stat and have mtimeMs: 0.
  * @property {(p: string) => Promise<PlatformStat|null>} stat
  *   null when nothing exists at p.
  * @property {(p: string) => Promise<void>} mkdirp
@@ -60,6 +61,10 @@
  *   Deletes a file, or a folder with everything in it. Missing: no error.
  * @property {(p: string) => Promise<void>} removeFile
  *   Deletes a file. Missing: no error. Rejects directories.
+ * @property {(p: string) => Promise<void>} removeEmptyDir
+ *   Deletes only an empty directory. Rejects files, missing and non-empty directories.
+ * @property {(p: string) => Promise<string>} md5File
+ *   Lowercase hex MD5 of file contents. Disk adapters hash in bounded chunks.
  * @property {(from: string, to: string) => Promise<void>} copy
  *   Copies a file (replacing an existing file at `to`, never leaving a
  *   half-written copy) or a folder with its contents (merged into `to`).

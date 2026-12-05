@@ -8,11 +8,12 @@ const fsp = require('fs').promises;
 const crypto = require('crypto');
 const { GoogleAuth, DriveRemote } = require('./drive');
 const { syncLibrary } = require('./sync');
+const { SyncScheduler } = require('../core/sync-scheduler');
 const { publish } = require('./publish');
 const { atomicWrite } = require('./library');
 const BUILTIN = require('./google-client');
 
-class CloudSync {
+class CloudSync extends SyncScheduler {
   /**
    * @param {object} o
    * @param {string} o.userData      app data folder (tokens + sync state live here)
@@ -23,10 +24,9 @@ class CloudSync {
    * @param {() => string[]} o.openNotebooks  library-relative paths open in the editor
    */
   constructor(o) {
+    super();
     this.o = o;
-    this.running = null;
     this.status = { state: 'off', last: null, message: '' };
-    this.timer = null;
   }
 
   // ---------- token storage (encrypted) ----------
@@ -145,25 +145,6 @@ class CloudSync {
     return this._remote;
   }
 
-  // Run one sync (calls while one is running share it).
-  // opts.publish = false: only the notes themselves (used when closing the app).
-  // A call while a sync is running gets a fresh one right after it (that one
-  // sees the files saved in the meantime, e.g. the last edits before closing).
-  sync(opts = {}) {
-    if (this.running) {
-      this.nextOpts = opts;
-      if (!this.next) {
-        this.next = this.running.catch(() => {}).then(() => {
-          this.next = null;
-          return this.sync(this.nextOpts);
-        });
-      }
-      return this.next;
-    }
-    this.running = this._sync(opts).finally(() => { this.running = null; });
-    return this.running;
-  }
-
   /**
    * Drive for text recognition only. Signed in for sync: that account.
    * Otherwise its own sign-in (own token file) that never turns sync on –
@@ -280,17 +261,8 @@ class CloudSync {
     this.stopTimer();
     if (!this.config().auto) return;
     const tick = () => (this.o.requestSync ? this.o.requestSync() : this.sync());
-    this.timer = setInterval(tick, AUTO_MS);
-    this._first = setTimeout(tick, 5000);
-  }
-
-  stopTimer() {
-    if (this.timer) clearInterval(this.timer);
-    clearTimeout(this._first);
-    this.timer = null;
+    this.startTimer(tick);
   }
 }
-
-const AUTO_MS = 15 * 60 * 1000;
 
 module.exports = { CloudSync };

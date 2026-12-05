@@ -2,7 +2,7 @@
 // Desktop platform adapter: Node fs.promises + crypto under one library root.
 // Behaviour is defined in ./types.js and checked by test/unit/platform/contract.js.
 
-const fsp = require('fs').promises;
+const { promises: fsp, createReadStream } = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
@@ -57,6 +57,12 @@ function hashHex(algo, bytes) {
 
 const randomHex = (n) => crypto.randomBytes(n).toString('hex');
 
+async function md5File(file) {
+  const hash = crypto.createHash('md5');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 // Fill a temp file next to the target, then rename it over the target.
 async function replaceVia(target, fill) {
   await fsp.mkdir(path.dirname(target), { recursive: true });
@@ -81,6 +87,17 @@ async function atomicWrite(file, data) {
       await fh.close();
     }
   });
+}
+
+// Install by rename, with an atomic copy fallback for cross-volume sources.
+async function installDownload(tmp, target) {
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  try {
+    await renameRetry(tmp, target);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await replaceVia(target, (sibling) => fsp.copyFile(tmp, sibling));
+  }
 }
 
 /**
@@ -132,7 +149,7 @@ function createNodePlatform(rootDir) {
       await atomicWrite(a, data);
     },
 
-    async list(dir) {
+    async list(dir, { directoryStats = true } = {}) {
       const a = abs(dir);
       let entries;
       try {
@@ -146,6 +163,10 @@ function createNodePlatform(rootDir) {
         // Like the existing library and sync code: symlinks and other special
         // entries are not followed.
         if (!e.isFile() && !e.isDirectory()) continue;
+        if (e.isDirectory() && !directoryStats) {
+          out.push({ name: e.name, dir: true, size: 0, mtimeMs: 0 });
+          continue;
+        }
         let st;
         // (removed meanwhile, or locked / not readable – e.g. a sync placeholder: left out, like the old readdir-only listing did)
         try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
@@ -195,6 +216,14 @@ function createNodePlatform(rootDir) {
       await fsp.rm(absTarget(p, 'removeFile'), { force: true });
     },
 
+    async removeEmptyDir(p) {
+      await fsp.rmdir(absTarget(p, 'removeEmptyDir'));
+    },
+
+    async md5File(p) {
+      return md5File(abs(p));
+    },
+
     async copy(from, to) {
       const a = abs(from);
       const b = absTarget(to, 'copy');
@@ -225,4 +254,4 @@ function createNodePlatform(rootDir) {
   };
 }
 
-module.exports = { createNodePlatform, atomicWrite, randomHex };
+module.exports = { createNodePlatform, atomicWrite, randomHex, md5File, installDownload };
