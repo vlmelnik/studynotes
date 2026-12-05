@@ -81,6 +81,24 @@ export class PdfDoc {
     this.destroyed = false;
   }
 
+  outline() {
+    return this.outlinePromise ??= (async () => {
+      const walk = (nodes) => Promise.all(nodes.map(async (node) => {
+        let page = null;
+        try {
+          const dest = typeof node.dest === 'string' ? await this.proxy.getDestination(node.dest) : node.dest;
+          if (Array.isArray(dest)) {
+            const ref = dest[0];
+            if (Number.isInteger(ref)) page = ref + 1;
+            else if (ref) page = (await this.proxy.getPageIndex(ref)) + 1;
+          }
+        } catch { /* an unresolved destination can still have children */ }
+        return { title: node.title || '', page, items: await walk(node.items || []) };
+      }));
+      return walk(await this.proxy.getOutline() || []);
+    })();
+  }
+
   getPage(n) {
     let p = this.pageCache.get(n);
     if (p) {

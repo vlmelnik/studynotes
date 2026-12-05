@@ -31,6 +31,8 @@ function spanStyle(attrs) {
   if (ff && /^[a-z0-9_-]{1,32}$/i.test(ff)) st.ff = ff;
   const c = get('c');
   if (c && /^#[0-9a-f]{6}$/i.test(c)) st.c = c.toLowerCase();
+  const heading = get('heading');
+  if (/^[123]$/.test(heading || '')) st.heading = Number(heading);
   return st;
 }
 

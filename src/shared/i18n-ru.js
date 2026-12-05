@@ -12,6 +12,13 @@ const plural = (n, one, few, many) => {
 };
 
 const words = {
+  'Contents': 'Оглавление',
+  'No headings yet.': 'Заголовков пока нет.',
+  'Insert contents page': 'Вставить страницу оглавления',
+  'Update contents page': 'Обновить страницу оглавления',
+  'Add a PDF…': 'Добавить PDF…',
+  'This contents entry needs updating.': 'Обновите оглавление, чтобы перейти по этой ссылке.',
+  'This heading was deleted – update the contents page': 'Этот заголовок удалён. Обновите страницу оглавления.',
   // ---------- general ----------
   'Cancel': 'Отмена', 'OK': 'ОК', 'Close': 'Закрыть', 'Done': 'Готово', 'Open': 'Открыть', 'Create': 'Создать',
   'Rename': 'Переименовать', 'Rename…': 'Переименовать…', 'Duplicate': 'Дублировать', 'Delete': 'Удалить', 'Delete selection': 'Удалить выделение', 'Ctrl + 0': 'Ctrl + 0',
