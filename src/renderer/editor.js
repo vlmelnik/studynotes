@@ -363,7 +363,7 @@ export class Editor {
   // An AI edit plan (src/shared/ai-plan.js applyPlan): new pages, bookmarks
   // and changes on several pages as one undo step.
   commitPlan({ pages, changes }) {
-    if (this.readOnly) { this.notifyReadOnly(); return; }
+    if (this.readOnly) { this.notifyReadOnly(); return false; }
     this.finishEditing();
     this.tools.clearSelection(true);
     const e = { kind: 'plan', before: this.pages, after: pages, items: changes.map(({ pageId, before, after }) => ({ pageId, before, after })) };
@@ -371,6 +371,7 @@ export class Editor {
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
     this.redoStack.length = 0;
     this.applyHistory(e, 'after');
+    return true;
   }
 
   addStroke(pageId, st) {
@@ -477,7 +478,7 @@ export class Editor {
   }
 
   save() {
-    if (this.savesFrozen) return this.saving;
+    if (this.destroyed || this.savesFrozen) return this.saving;
     this.saving = this.saving.then(() => this._save()).then(() => { this.lastSaveError = null; }, (err) => {
       console.error(err);
       this.lastSaveError = err;
@@ -489,6 +490,7 @@ export class Editor {
   }
 
   async _save() {
+    if (this.destroyed) return;
     const ids = [...this.dirtyPages];
     this.dirtyPages.clear();
     const nbDirty = this.nbDirty;
@@ -497,9 +499,11 @@ export class Editor {
     this.setSaveState('saving');
     try {
       for (const id of ids) {
+        if (this.destroyed) return;
         // The whole object is written, so fields from newer versions survive.
         await window.api.writePage(this.rel, id, this.pageData(id));
       }
+      if (this.destroyed) return;
       this.recordView();
       await window.api.writeNotebook(this.rel, this.doc.nb);
     } catch (err) {
@@ -554,6 +558,7 @@ export class Editor {
 
   destroy() {
     this.destroyed = true;
+    this.saveSoon.cancel();
     this.indexingStopped = true;
     if (this._ocrRun) this._ocrRun.stop = true;
     this.tools.clearSelection(true);

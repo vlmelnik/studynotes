@@ -11,6 +11,7 @@ const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
 const { chromium } = require('playwright-core');
+const { PDFDocument } = require('pdf-lib');
 const { check, errors, finish } = require('./harness/report');
 const { at } = require('./harness/page');
 
@@ -367,6 +368,26 @@ function makePng(width, height, [r, g, b, a]) {
     );
 
     // ---------- 7c. Missing Web Locks opens library read-only with clear message ----------
+    await ed(async () => {
+      const e = window.__app.active;
+      const pageId = e.pages[0].id;
+      const before = e.pageData(pageId);
+      const heading = { ...before.texts[0], html: '<span data-heading="1">Hello from web build</span>' };
+      e.commit(pageId, before, { ...before, texts: [heading] });
+      await e.flush();
+    });
+    const pdf = await PDFDocument.create();
+    pdf.addPage([300, 400]);
+    pdf.addPage([400, 500]);
+    // Import the files without running the editor's page preparation step.
+    const pdfChooser = page.waitForEvent('filechooser');
+    const imports = ed(() => window.api.importDialog(''));
+    await (await pdfChooser).setFiles([
+      { name: 'Interrupted.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) },
+      { name: 'Unreadable.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Incomplete PDF') },
+    ]);
+    const [interrupted, unreadable] = await imports;
+
     const roPage = await context.newPage();
     roPage.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
     await roPage.addInitScript(() => {
@@ -469,6 +490,25 @@ function makePng(width, height, [r, g, b, a]) {
       JSON.stringify(roAfterEditAttempt)
     );
 
+    await roPage.evaluate(() => {
+      const e = window.__app.active;
+      e.viewer.scrollToPage(0);
+      e.sidebar.setFilter('contents');
+    });
+    await roPage.locator('.contents-row', { hasText: 'Hello from web build' }).waitFor({ state: 'attached' });
+    const roContents = await roPage.evaluate(async () => {
+      const e = window.__app.active;
+      const scrollToPage = e.viewer.scrollToPage;
+      let navigated = false;
+      e.viewer.scrollToPage = () => { navigated = true; };
+      try {
+        await e.sidebar.writeContents();
+        return { disabled: e.sidebar.insertContents.disabled, navigated, pages: e.pages.length };
+      } finally { e.viewer.scrollToPage = scrollToPage; }
+    });
+    check('no-locks: Contents disables insertion and a rejected insert does not navigate',
+      roContents.disabled && !roContents.navigated && roContents.pages === 2, JSON.stringify(roContents));
+
     // Closing the notebook tab in read-only mode must always succeed cleanly.
     await roPage.locator('.tab .tab-close').click();
     await roPage.waitForFunction(() => window.__app.editors.length === 0 && window.__app.active === null, null, { timeout: 5000 }).catch(() => {});
@@ -482,6 +522,29 @@ function makePng(width, height, [r, g, b, a]) {
       roAfterClose.editorsCount === 0 && roAfterClose.activeNull && roAfterClose.stuckToast.length === 0,
       JSON.stringify(roAfterClose)
     );
+
+    const roPdf = await roPage.evaluate(async (r) => {
+      const app = window.__app;
+      const editor = await app.openNotebook(r);
+      const stored = await window.api.readNotebook(r);
+      const result = {
+        pages: editor?.pages.map((p) => [p.kind, p.pdfPage, p.w, p.h]),
+        needsInit: stored.needsInit,
+        storedPages: stored.pages.length,
+      };
+      if (editor) await app.closeEditor(editor);
+      return result;
+    }, interrupted);
+    check('no-locks: an interrupted import opens with PDF pages prepared in memory',
+      JSON.stringify(roPdf.pages) === '[["pdf",1,300,400],["pdf",2,400,500]]' &&
+      roPdf.needsInit && roPdf.storedPages === 0, JSON.stringify(roPdf));
+    const unreadablePdf = await roPage.evaluate(async (r) => ({
+      opened: !!await window.__app.openNotebook(r),
+      messages: [...document.querySelectorAll('.toast.error')].map((el) => el.textContent),
+    }), unreadable);
+    check('no-locks: an unreadable interrupted import explains how to finish it',
+      !unreadablePdf.opened && unreadablePdf.messages.some((m) => /finish.*writable session/i.test(m)),
+      JSON.stringify(unreadablePdf));
     await roPage.close();
 
     // ---------- 8. Recoverable Trash: trash and restore ----------

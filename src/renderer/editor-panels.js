@@ -166,7 +166,7 @@ export class Thumbs {
     const ed = this.editor;
     const page = ed.pages[index];
     this.updateContents.hidden = !page || !ed.pageData(page.id).texts.some((box) => box.contents);
-    this.insertContents.disabled = !hasEntries;
+    this.insertContents.disabled = ed.readOnly || !hasEntries;
   }
 
   async writeContents(updatePage) {
@@ -194,8 +194,7 @@ export class Thumbs {
       const before = updatePage ? ed.pageData(page.id) : null;
       const after = { ...before, strokes: before?.strokes || [], items: before?.items || [],
         texts: [...(before?.texts || []).filter((box) => !box.contents), ...texts] };
-      ed.commitPlan({ pages, changes: [{ pageId: page.id, before, after }] });
-      ed.viewer.scrollToPage(index);
+      if (ed.commitPlan({ pages, changes: [{ pageId: page.id, before, after }] })) ed.viewer.scrollToPage(index);
     } finally { this.writingContents = false; }
   }
 

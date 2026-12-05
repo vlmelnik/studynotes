@@ -82,6 +82,7 @@ class App {
 
   async init() {
     this.info = await window.api.info();
+    document.body.classList.toggle('read-only', Boolean(this.info.readOnly));
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     this.applyTheme();
     setLang(this.settings.lang || 'en');
@@ -450,16 +451,27 @@ class App {
     const ocr = {};
     if (nb.hasPdf) {
       setText('Loading PDF…');
-      const pdf = await PdfDoc.open(rel, (nb.sources && nb.sources.main && nb.sources.main.file) || 'source.pdf');
-      pdfs.set('main', pdf);
-      if (nb.needsInit || !nb.pages.length) {
-        setText(`Preparing ${pdf.numPages} pages…`);
-        const sizes = await pdf.pageSizes((n, total) => setText(`Preparing pages ${n} / ${total}…`));
-        nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
-        nb.pdfPageCount = pdf.numPages;
-        delete nb.needsInit;
-        await window.api.writeNotebook(rel, nb);
+      const needsInit = nb.needsInit || !nb.pages.length;
+      let pdf;
+      try {
+        pdf = await PdfDoc.open(rel, (nb.sources && nb.sources.main && nb.sources.main.file) || 'source.pdf');
+        if (needsInit) {
+          setText(`Preparing ${pdf.numPages} pages…`);
+          const sizes = await pdf.pageSizes((n, total) => setText(`Preparing pages ${n} / ${total}…`));
+          if (this.info.readOnly && !sizes.length) throw new Error('The PDF has no pages.');
+          nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
+          nb.pdfPageCount = pdf.numPages;
+          delete nb.needsInit;
+          if (!this.info.readOnly) await window.api.writeNotebook(rel, nb);
+        }
+      } catch (err) {
+        if (pdf) pdf.destroy();
+        if (this.info.readOnly && needsInit) {
+          throw new Error('This PDF import is incomplete. To finish it, open the notebook in a writable session.', { cause: err });
+        }
+        throw err;
       }
+      pdfs.set('main', pdf);
       if (!nb.coverVersion && !this.info.readOnly) {
         // Saved with the notebook by the editor's normal save (same object).
         this.makeCover(rel, pdf).then(() => {

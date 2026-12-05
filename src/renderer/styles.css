@@ -51,7 +51,7 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--panel-2); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
+body.read-only .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover, .btn.primary:hover { background: #284f85; }
 .btn-danger.btn-primary, .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
