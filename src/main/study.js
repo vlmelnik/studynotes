@@ -14,43 +14,63 @@ const fsp = fs.promises;
 const crypto = require('crypto');
 const { newSession, addItem, removeItem, summary } = require('../shared/capture-session');
 
+function within(promise, deadline) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, deadline - performance.now()));
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 // the clipboard (tests: a JSON file { text, image } – reading the X clipboard of a
 // virtual display can block). Electron 44+ only has the async ClipboardItem API.
 const fakeClip = process.env.STUDYNOTES_STUDY_FAKE_CLIPBOARD;
 const clip = fakeClip ? {
   read() { try { return JSON.parse(fs.readFileSync(fakeClip, 'utf8')); } catch { return {}; } },
   async readText() { return this.read().text || ''; },
-  async readImage() { const f = this.read().image; return f ? nativeImage.createFromPath(f) : nativeImage.createEmpty(); },
+  async readImage() { const f = this.read().image; return { image: f ? nativeImage.createFromPath(f) : null }; },
 } : {
   // never fatal: a session must go on even when the clipboard cannot be read
   async readText() { try { return String(await electron.clipboard.readText() || ''); } catch { return ''; } },
-  async readImage() {
+  async readImage(deadline) {
     try {
-      const items = await electron.clipboard.read();
+      const items = await within(electron.clipboard.read(), deadline);
+      if (!items?.length) return { unresolved: true };
+      const types = items.flatMap((item) => item.types).join(',');
       // On Windows Electron exposes both native PNG and CF_DIB as image/png.
-      for (const item of items) {
-        for (const type of item.types.filter((t) => /^image\//.test(t))) {
-          try {
-            const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer()));
-            if (!img.isEmpty()) return img;
-          } catch { /* another representation may still be readable */ }
-        }
+      const formats = items.flatMap((item) => item.types.filter((type) => /^image\//.test(type)).map((type) => ({ item, type })));
+      let unresolved = formats.length > 0;
+      // Reserve most of the time for HTML, even if a native format never renders.
+      const now = performance.now();
+      const nativeDeadline = now + Math.min(900, (deadline - now) / 3);
+      for (const [index, { item, type }] of formats.entries()) {
+        const start = performance.now();
+        if (start >= nativeDeadline) break;
+        const formatDeadline = start + (nativeDeadline - start) / (formats.length - index);
+        try {
+          const bytes = await within(item.getType(type).then((blob) => blob.arrayBuffer()), formatDeadline);
+          if (bytes) {
+            const image = nativeImage.createFromBuffer(Buffer.from(bytes));
+            if (!image.isEmpty()) return { image };
+          }
+        } catch { /* another representation may still be readable */ }
       }
       for (const item of items.filter((i) => i.types.includes('text/html'))) {
+        if (performance.now() >= deadline) { unresolved = true; break; }
         try {
-          const html = await (await item.getType('text/html')).text();
+          const html = await within(item.getType('text/html').then((blob) => blob.text()), deadline);
+          if (html === null) { unresolved = true; continue; }
           const src = /<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>\x60]+))/i.exec(html);
           if (src) {
-            const img = await fetchImage((src[1] || src[2] || src[3]).replace(/&amp;/g, '&'));
-            if (img && !img.isEmpty()) return img;
+            unresolved = true;
+            const image = await within(fetchImage((src[1] || src[2] || src[3]).replace(/&amp;/g, '&')), deadline);
+            if (image && !image.isEmpty()) return { image };
           }
-        } catch { /* another item may still be readable */ }
+        } catch { unresolved = true; }
       }
-    } catch { /* nothing readable */ }
-    return nativeImage.createEmpty();
+      return { unresolved, types };
+    } catch { return { unresolved: true }; }
   },
-  // what is on the clipboard (for the log when a picture is not collected)
-  async types() { try { return (await electron.clipboard.read()).flatMap((i) => i.types); } catch { return []; } },
 };
 
 const imgCache = new Map();
@@ -130,8 +150,9 @@ class Study {
     if (!this.s) return null;
     this.paused = false;
     // what is on the clipboard now is not part of the session
-    this.lastText = (await this.within(this.clip.readText())) || '';
-    this.lastImage = this.imageKey(await this.within(this.clip.readImage()));
+    const { text, image } = await this.clipboardSnapshot();
+    this.lastText = text;
+    this.lastImage = this.imageKey(image);
     clearInterval(this.watch);
     this.watch = null;
     // Windows: the hook says when the clipboard changes; elsewhere it is looked at twice a second
@@ -216,10 +237,12 @@ class Study {
   get clip() { return this.o.clip || clip; }
 
   // a read that never ends (a browser's picture that does not load) must not stop collecting
-  within(p) {
-    let t;
-    const ms = this.o.readTimeout || 5000;
-    return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(null), ms); })]).finally(() => clearTimeout(t));
+  async clipboardSnapshot() {
+    const deadline = performance.now() + (this.o.readTimeout || 5000);
+    const [text, result] = await Promise.all([
+      within(this.clip.readText(), deadline), within(this.clip.readImage(deadline), deadline),
+    ]);
+    return { text: text || '', ...(result || { unresolved: true }) };
   }
 
   /** Reads the clipboard. Returns true if a notification may have arrived before its data. */
@@ -233,18 +256,15 @@ class Study {
   }
 
   async readClipboard() {
-    let got = false;
-    const text = (await this.within(this.clip.readText())) || '';
-    if (text && text !== this.lastText) { this.lastText = text; got = true; await this.add({ kind: 'text', text: text.slice(0, 20000) }); }
-    const img = await this.within(this.clip.readImage());
-    const key = this.imageKey(img);
-    if (key && key !== this.lastImage) { this.lastImage = key; got = true; await this.add({ kind: 'region', image: await this.keepImage(img) }); }
-    // nothing usable: what was there goes to a log (a picture a browser copies in a form we do not read yet)
-    if (!got && !key && this.clip.types && this.folder) {
-      const types = ((await this.within(this.clip.types())) || []).join(',');
-      if (types && types !== this.lastTypes) { this.lastTypes = types; fsp.appendFile(path.join(this.o.dir, 'clipboard.log'), `${new Date().toISOString()} ${types}\n`).catch(() => {}); }
+    const { text, image, unresolved, types } = await this.clipboardSnapshot();
+    if (text && text !== this.lastText) { this.lastText = text; await this.add({ kind: 'text', text: text.slice(0, 20000) }); }
+    const key = this.imageKey(image);
+    if (key && key !== this.lastImage) { this.lastImage = key; await this.add({ kind: 'region', image: await this.keepImage(image) }); }
+    if (!key && (!text || unresolved) && types && types !== this.lastTypes && this.folder) {
+      this.lastTypes = types;
+      fsp.appendFile(path.join(this.o.dir, 'clipboard.log'), `${new Date().toISOString()} ${types}\n`).catch(() => {});
     }
-    return !got && !key;
+    return unresolved || (!text && !key);
   }
 
   // the screen under the mouse as a picture (test: a fixed picture)
@@ -297,7 +317,7 @@ class Study {
     if (!this.active) return;
     const [what, xs, ys, ws, hs] = line.split(' ');
     if (what === 'clip') {
-      // The owner may still be rendering the image even if the old text is readable.
+      // The owner may still be rendering the image even when new text is readable.
       const id = this.s.id;
       const read = (left) => {
         if (!this.active || this.s.id !== id) return;
@@ -353,9 +373,15 @@ class Study {
   liveMove(pt) {
     const live = this.live;
     if (!live) return;
-    const b = live.d.bounds;
-    live.rect = { x: Math.min(live.a.x, pt.x) - b.x, y: Math.min(live.a.y, pt.y) - b.y, width: Math.abs(pt.x - live.a.x), height: Math.abs(pt.y - live.a.y) };
+    live.rect = this.liveRect(live, pt);
     if (this.veilReady && !this.veilWin.isDestroyed()) this.veilWin.webContents.send('snip:rect', live.rect);
+  }
+
+  liveRect({ d: { bounds: b }, a }, pt) {
+    const clamp = (value, min, size) => Math.min(size, Math.max(0, value - min));
+    const ax = clamp(a.x, b.x, b.width), ay = clamp(a.y, b.y, b.height);
+    const bx = clamp(pt.x, b.x, b.width), by = clamp(pt.y, b.y, b.height);
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay) };
   }
 
   endLive() {
@@ -367,8 +393,7 @@ class Study {
     const live = this.live;
     if (!live) return;
     this.endLive();
-    const b = live.d.bounds;
-    const rect = { x: Math.min(live.a.x, pt.x) - b.x, y: Math.min(live.a.y, pt.y) - b.y, width: Math.abs(pt.x - live.a.x), height: Math.abs(pt.y - live.a.y) };
+    const rect = this.liveRect(live, pt);
     if (rect.width < 6 || rect.height < 6) return;
     try {
       // taken after the drag: the veil and the bar are left out of the picture
@@ -392,8 +417,12 @@ class Study {
   error(err) { if (this.bar && !this.bar.isDestroyed()) this.bar.webContents.send('study:error', String((err && err.message) || err)); }
 
   async addRegion(img, d, rect, kind = 'region') {
-    const k = img.getSize().width / d.bounds.width;
-    const crop = img.crop({ x: Math.round(rect.x * k), y: Math.round(rect.y * k), width: Math.max(1, Math.round(rect.width * k)), height: Math.max(1, Math.round(rect.height * k)) });
+    const size = img.getSize();
+    const kx = size.width / d.bounds.width, ky = size.height / d.bounds.height;
+    const x = Math.round(rect.x * kx), y = Math.round(rect.y * ky);
+    const width = Math.max(1, Math.round((rect.x + rect.width) * kx) - x);
+    const height = Math.max(1, Math.round((rect.y + rect.height) * ky) - y);
+    const crop = img.crop({ x, y, width, height });
     await this.add({ kind, image: await this.keepImage(crop) });
   }
 
