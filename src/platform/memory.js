@@ -219,14 +219,14 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}
       files.set(n, { data: bytes, mtimeMs: now() }); // one synchronous step: atomic by nature
     },
 
-    async list(dir) {
+    async list(dir, { directoryStats = true } = {}) {
       const n = paths.normalize(dir);
       if (files.has(n)) throw fsError('ENOTDIR', `not a folder: '${dir}'`);
       if (!isDir(n)) return [];
       const out = [];
       const prefix = n ? n + '/' : '';
       const child = (k) => k.startsWith(prefix) && k.length > prefix.length && !k.includes('/', prefix.length);
-      for (const [k, v] of dirs) if (child(k)) out.push({ name: k.slice(prefix.length), dir: true, size: 0, mtimeMs: v.mtimeMs });
+      for (const [k, v] of dirs) if (child(k)) out.push({ name: k.slice(prefix.length), dir: true, size: 0, mtimeMs: directoryStats ? v.mtimeMs : 0 });
       for (const [k, v] of files) if (child(k)) out.push({ name: k.slice(prefix.length), dir: false, size: v.data.length, mtimeMs: v.mtimeMs });
       return out.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
     },
@@ -279,6 +279,18 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}
       const n = target(p, 'removeFile');
       if (isDir(n)) throw fsError('EISDIR', `is a folder: '${p}'`);
       files.delete(n);
+    },
+
+    async removeEmptyDir(p) {
+      const n = target(p, 'removeEmptyDir');
+      if (files.has(n)) throw fsError('ENOTDIR', `not a folder: '${p}'`);
+      if (!dirs.has(n)) throw fsError('ENOENT', `no such folder: '${p}'`);
+      if (subtree(n).length > 1) throw fsError('ENOTEMPTY', `folder is not empty: '${p}'`);
+      dirs.delete(n);
+    },
+
+    async md5File(p) {
+      return md5Hex(getFile(paths.normalize(p), p).data);
     },
 
     async copy(from, to) {

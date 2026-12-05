@@ -11,46 +11,9 @@ const crypto = require('crypto');
 const { syncLibrary, validRemotePath, md5File } = require('../../../src/main/sync');
 const { GoogleAuth, DriveRemote, createPkce, buildAuthUrl, encodePath, decodePath } = require('../../../src/main/drive');
 const { FakeDriveApi } = require('../../fake-drive-api');
+const { FakeRemote } = require('../../fake-sync-remote');
 
 const md5 = (b) => crypto.createHash('md5').update(b).digest('hex');
-
-// ------------------------------------------------------------ fake remote
-
-class FakeRemote {
-  constructor() {
-    this.files = new Map(); // id -> { id, path, bytes, modifiedTime }
-    this.calls = { upload: 0, update: 0, download: 0, remove: 0 };
-    this.order = [];        // ['upload:<path>', 'download:<path>', ...]
-    this.n = 0;
-    this.rootId = 'root1';
-  }
-  _bytes(src) { return Buffer.isBuffer(src) ? Buffer.from(src) : fs.readFileSync(src); }
-  _stamp() { return new Date(Date.UTC(2026, 0, 1) + ++this.n * 1000).toISOString(); }
-  async list() {
-    return [...this.files.values()].map((f) => ({ id: f.id, path: f.path, md5: md5(f.bytes), size: f.bytes.length, modifiedTime: f.modifiedTime }));
-  }
-  async upload(p, src) {
-    this.calls.upload++; this.order.push('upload:' + p);
-    const id = 'f' + ++this.n;
-    this.files.set(id, { id, path: p, bytes: this._bytes(src), modifiedTime: this._stamp() });
-    return { id, md5: md5(this.files.get(id).bytes) };
-  }
-  async update(id, p, src) {
-    this.calls.update++; this.order.push('update:' + p);
-    const f = this.files.get(id);
-    f.bytes = this._bytes(src); f.modifiedTime = this._stamp();
-    return { id, md5: md5(f.bytes) };
-  }
-  async download(id) {
-    this.calls.download++; this.order.push('download:' + this.files.get(id).path);
-    return Buffer.from(this.files.get(id).bytes);
-  }
-  async remove(id) { this.calls.remove++; this.files.delete(id); }
-  // test helpers ("another device")
-  put(p, content) { const id = 'x' + ++this.n; this.files.set(id, { id, path: p, bytes: Buffer.from(content), modifiedTime: this._stamp() }); return id; }
-  byPath(p) { return [...this.files.values()].find((f) => f.path === p); }
-  transfers() { return this.calls.upload + this.calls.update + this.calls.download + this.calls.remove; }
-}
 
 function tmpdir(prefix = 'sn-sync-') { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 
@@ -92,6 +55,43 @@ function setup() {
 }
 
 // ------------------------------------------------------------ sync tests
+
+test('a failed directory stat does not make sync treat its readable pages as deleted', async (t) => {
+  const { root, remote, run } = setup();
+  smallLibrary(root);
+  await run();
+  const notebook = path.join(root, 'Sem 1', 'Analysis');
+  const stat = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', (file, ...args) => {
+    if (file === notebook) return Promise.reject(Object.assign(new Error('locked'), { code: 'EPERM' }));
+    return stat(file, ...args);
+  });
+  assert.strictEqual((await run()).deletedRemote, 0);
+  assert.ok(remote.byPath('Sem 1/Analysis/pages/aaaaaa.json'));
+});
+
+test('streamed download stages beside the state and preserves the local file on checksum failure', async () => {
+  const { root, statePath, remote, run } = setup();
+  const rel = 'Notes/pages/aaaaaa.json';
+  write(root, rel, 'local');
+  await run();
+  remote.byPath(rel).bytes = Buffer.from('new remote page');
+  let staged;
+  remote.downloadToFile = async (id, file) => {
+    staged = file;
+    fs.writeFileSync(file, 'damaged part');
+  };
+  const failed = await run();
+  assert.deepStrictEqual(failed.errors, [{ path: rel, message: 'download checksum mismatch' }]);
+  assert.strictEqual(path.dirname(staged), path.dirname(statePath));
+  assert.ok(!fs.existsSync(staged));
+  assert.strictEqual(read(root, rel), 'local');
+
+  remote.downloadToFile = async (id, file) => { fs.writeFileSync(file, await remote.download(id)); };
+  assert.strictEqual((await run()).downloaded, 1);
+  assert.strictEqual(read(root, rel), 'new remote page');
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(statePath)), [path.basename(statePath)]);
+});
 
 test('first run uploads a small library, second run transfers nothing', async () => {
   const { root, remote, run, statePath } = setup();
