@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SN Ink Test</title>
+<style>
+  :root { color-scheme: light; font: 14px system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f2ee; color: #222; }
+  body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+  header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; background: #fff; border-bottom: 1px solid #ddd; }
+  header button, header label { font: inherit; padding: 6px 10px; border: 1px solid #bbb; border-radius: 8px; background: #fff; }
+  header button.on { background: #2f5f9e; color: #fff; border-color: #2f5f9e; }
+  #stats { font: 12px ui-monospace, monospace; white-space: pre; padding: 4px 8px; background: #fffbe8; border-bottom: 1px solid #eee; min-height: 3.6em; }
+  main { position: relative; flex: 1; min-height: 0; }
+  #pdf { position: absolute; inset: 0; overflow: auto; display: none; background: #888; }
+  #pdf canvas { display: block; margin: 8px auto; background: #fff; }
+  #hover { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 1px solid #2f5f9e; pointer-events: none; display: none; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <button id="mode-ink" class="on">Ink</button>
+  <button id="mode-pdf">PDF</button>
+  <span id="ink-opts">
+    <button id="o-desync" class="on" title="desynchronized canvas">Low latency</button>
+    <button id="o-pred" class="on" title="getPredictedEvents">Prediction</button>
+    <button id="o-coal" class="on" title="getCoalescedEvents">All points</button>
+    <button id="o-finger" title="draw with a finger too">Finger draws</button>
+    <button id="clear">Clear</button>
+  </span>
+  <span id="pdf-opts" hidden>
+    <label>Open PDF<input id="file" type="file" accept="application/pdf"></label>
+    <button id="gen">Make 600-page test PDF</button>
+    <button id="prev">◀</button><button id="next">▶</button>
+  </span>
+  <button id="report">Copy report</button>
+</header>
+<div id="stats">Draw with the pen.</div>
+<main>
+  <div id="hover"></div>
+  <div id="pdf"></div>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>
