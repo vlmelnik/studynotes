@@ -1,5 +1,6 @@
 import { h, shortcutBinding, sameKey } from './ui.js';
 import { commands, binding, bindingError } from '../shared/shortcuts.js';
+import { t as tr } from './i18n.js';
 
 const reference = [
   ['Space + drag', 'Pan (any tool)'], ['Shift + wheel', 'Scroll fast'], ['Shift + drag (highlighter)', 'Straight line'],
@@ -37,12 +38,12 @@ export function shortcutTable(app, editable = false) {
     table.replaceChildren(...Object.entries(commands).map(([command, [def, label, special]]) => {
       const current = binding(app.settings.keys, command);
       const name = h('td', {}, label, special ? h('span', { class: 'shortcut-badge' }, 'StudyNotes') : null);
-      if (!editable) return h('tr', {}, name, h('td', {}, h('kbd', {}, current)));
-      const button = h('button', { type: 'button', class: 'btn small shortcut-key' }, current);
+      if (!editable) return h('tr', {}, name, h('td', {}, h('kbd', { class: 'no-i18n' }, current)));
+      const button = h('button', { type: 'button', class: 'btn small shortcut-key no-i18n' }, current);
       button.addEventListener('click', () => {
         app.shortcutCapture?.stop();
         status.textContent = '';
-        button.textContent = 'Press a key combination…';
+        button.textContent = tr('Press a key combination…'); // (the key button is not auto-translated: keys stay as they are)
         const stop = () => {
           window.removeEventListener('keydown', onKey, true);
           button.removeEventListener('blur', stop);
@@ -72,7 +73,7 @@ export function shortcutTable(app, editable = false) {
       });
       return h('tr', {}, name, h('td', {}, button),
         h('td', {}, h('button', { type: 'button', class: 'btn small', disabled: current === def, onclick: () => save(command, def) }, 'Reset to default')));
-    }), ...reference.map(([key, label]) => h('tr', {}, h('td', {}, label), h('td', {}, h('kbd', {}, key)), editable ? h('td') : null)));
+    }), ...reference.map(([key, label]) => h('tr', {}, h('td', {}, label), h('td', {}, h('kbd', { class: 'no-i18n' }, key)), editable ? h('td') : null)));
   };
   refresh();
   return panel;

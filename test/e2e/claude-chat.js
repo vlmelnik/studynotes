@@ -122,8 +122,8 @@ const { launch, root } = require('./harness/app');
 
   // ---- chat settings ----
   await win.getByRole('button', { name: 'Chat settings' }).click();
-  await win.getByLabel('Your instructions for Claude').fill('Always answer in German.');
-  await win.getByLabel('Your instructions for Claude').press('Tab');
+  await win.getByLabel('Your instructions for the chat').fill('Always answer in German.');
+  await win.getByLabel('Your instructions for the chat').press('Tab');
   await win.locator('.chat-settings').getByLabel('Notes text size').fill('17');
   await win.locator('.chat-settings').getByLabel('Notes text size').press('Tab');
   if (process.env.SHOT) await win.screenshot({ path: path.join(process.env.SHOT, 'chat-settings.png') });

@@ -41,7 +41,7 @@ class App {
       show(p);
       if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
     };
-    return h('div', { class: 'field' }, h('span', {}, 'StudyNotes Pro'),
+    return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
   }
 
