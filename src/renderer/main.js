@@ -20,6 +20,7 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
+import { setOpenLibNotebooks } from './lib-url.js';
 import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 
 class App {
@@ -81,6 +82,7 @@ class App {
 
   async init() {
     this.info = await window.api.info();
+    document.body.classList.toggle('read-only', Boolean(this.info.readOnly));
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     this.applyTheme();
     setLang(this.settings.lang || 'en');
@@ -96,6 +98,7 @@ class App {
     if (!this.toolState.hl.free) this.toolState.hl = { ...this.toolState.hl, straight: false, snap: false, free: true };
     if (this.toolState.tool === 'hand') this.toolState.tool = 'pen';
     this.saveSettings = debounce(() => {
+      if (this.info && this.info.readOnly) return;
       const { keys, ...settings } = this.settings; // shortcuts are saved immediately by their own controls
       return window.api.setSettings({ ...settings, toolState: this.toolState });
     }, 400);
@@ -116,6 +119,7 @@ class App {
     });
     if (this.settings.mcp && this.hasPro()) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
     this.opening = new Set(); // rels being loaded right now
+    this.preparing = new Set(); // rels being prepared in the background (page sizes/cover)
     this.active = null; // null = library
     this.loading = new Map();
 
@@ -153,8 +157,11 @@ class App {
     this.showStartupReport();
     // (tests: only where they ask for it)
     // one after the other: the agreement first, "What's new" once it is accepted
-    const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
-    agreed.then(() => maybeShowWhatsNew(this));
+    // (skip when opened read-only, since acceptance cannot be saved)
+    if (!this.info.readOnly) {
+      const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+      agreed.then(() => maybeShowWhatsNew(this));
+    }
     // PDF files opened with StudyNotes from Explorer.
     if (this.hasCap('externalPdf')) {
       window.api.onOpenFile((file) => this.openPdfFile(file));
@@ -274,6 +281,8 @@ class App {
   updateTabs() {
     this.libTab.classList.toggle('active', !this.active);
     for (const t of this.editors) t.tabEl.classList.toggle('active', t.editor === this.active);
+    // Pin blob URLs for open/opening notebooks on platforms with a custom URL resolver (no-op on desktop).
+    setOpenLibNotebooks(this.pinnedRels());
     // Drive sync leaves notebooks that are open alone until they are closed.
     if (this.hasCap('driveSync')) window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
   }
@@ -281,6 +290,11 @@ class App {
   // Notebooks Drive sync must not write into: open ones and ones being opened.
   openRels() {
     return [...this.editors.map((t) => t.editor.rel), ...this.opening];
+  }
+
+  // Notebooks whose local asset/PDF URLs must remain pinned (open, loading, or preparing).
+  pinnedRels() {
+    return [...this.editors.map((t) => t.editor.rel), ...this.opening, ...this.preparing];
   }
 
   makeTab(editor) {
@@ -315,10 +329,10 @@ class App {
     if (i < 0) return;
     const [t] = this.editors.splice(i, 1);
     t.tabEl.remove();
-    this.updateTabs(); // tell Drive sync this notebook is no longer open
     const wasActive = this.active === editor;
     editor.destroy();
     for (const pdf of editor.doc.pdfs.values()) pdf.destroy();
+    this.updateTabs(); // release pinned URLs & tell Drive sync after editor teardown
     if (wasActive) {
       this.active = null;
       const next = this.editors[Math.min(i, this.editors.length - 1)];
@@ -374,34 +388,59 @@ class App {
     const overlay = h('div', { class: 'loading-overlay' }, h('div', { class: 'spinner' }), h('div', { class: 'loading-text' }, 'Opening…'));
     document.body.append(overlay);
     const setText = (t) => { overlay.lastChild.textContent = t; };
-    let doc;
-    // Tell Drive sync first, so it doesn't write into this notebook while it loads.
+    let doc = null;
+    let editor = null;
+    let tabEl = null;
+    let prevActive = null;
+    // Pin asset/PDF URLs and tell Drive sync before loading so nothing evicts or writes into this notebook.
     this.opening.add(rel);
+    setOpenLibNotebooks(this.pinnedRels());
     if (this.hasCap('driveSync')) await window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
     try {
-      doc = await this.loadDoc(rel, setText);
+      try {
+        doc = await this.loadDoc(rel, setText);
+      } catch (err) {
+        console.error(err);
+        toast('Could not open notebook: ' + (err.message || err), { error: true, timeout: 6000 });
+        return null;
+      }
+      if (pageIndex !== null) doc.startPage = pageIndex;
+      editor = new Editor(this, doc);
+      if (this.fillNext === rel) { editor.fillMode = true; this.fillNext = null; }
+      tabEl = this.makeTab(editor);
+      prevActive = this.active;
+      this.editors.push({ editor, tabEl });
+      if (prevActive) { prevActive.recordView(); prevActive.el.remove(); } else this.library.el.remove();
+      this.active = editor;
+      this.main.replaceChildren(editor.el);
+      editor.mount();
+      if (hit) setTimeout(() => editor.goToHit(hit, query), 50);
+      return editor;
     } catch (err) {
+      if (editor) {
+        const i = this.editors.findIndex((x) => x.editor === editor);
+        if (i >= 0) this.editors.splice(i, 1);
+        try {
+          editor.destroy();
+        } catch (destroyErr) {
+          console.warn('Editor destroy failed during open rollback', destroyErr);
+        }
+      }
+      if (tabEl) tabEl.remove();
+      if (this.active === editor) {
+        this.active = prevActive;
+        if (prevActive) this.main.replaceChildren(prevActive.el);
+        else this.main.replaceChildren(this.library.el);
+      }
+      if (doc && doc.pdfs) {
+        for (const pdf of doc.pdfs.values()) pdf.destroy();
+      }
+      throw err;
+    } finally {
       this.opening.delete(rel);
       this.updateTabs();
       overlay.remove();
-      console.error(err);
-      toast('Could not open notebook: ' + (err.message || err), { error: true, timeout: 6000 });
-      return null;
     }
-    if (pageIndex !== null) doc.startPage = pageIndex;
-    this.opening.delete(rel);
-    const editor = new Editor(this, doc);
-    if (this.fillNext === rel) { editor.fillMode = true; this.fillNext = null; }
-    const tabEl = this.makeTab(editor);
-    this.editors.push({ editor, tabEl });
-    if (this.active) { this.active.recordView(); this.active.el.remove(); } else this.library.el.remove();
-    this.active = editor;
-    this.main.replaceChildren(editor.el);
-    editor.mount();
-    this.updateTabs();
-    overlay.remove();
-    if (hit) setTimeout(() => editor.goToHit(hit, query), 50);
-    return editor;
   }
 
   async loadDoc(rel, setText = () => {}) {
@@ -412,17 +451,28 @@ class App {
     const ocr = {};
     if (nb.hasPdf) {
       setText('Loading PDF…');
-      const pdf = await PdfDoc.open(rel, (nb.sources && nb.sources.main && nb.sources.main.file) || 'source.pdf');
-      pdfs.set('main', pdf);
-      if (nb.needsInit || !nb.pages.length) {
-        setText(`Preparing ${pdf.numPages} pages…`);
-        const sizes = await pdf.pageSizes((n, total) => setText(`Preparing pages ${n} / ${total}…`));
-        nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
-        nb.pdfPageCount = pdf.numPages;
-        delete nb.needsInit;
-        await window.api.writeNotebook(rel, nb);
+      const needsInit = nb.needsInit || !nb.pages.length;
+      let pdf;
+      try {
+        pdf = await PdfDoc.open(rel, (nb.sources && nb.sources.main && nb.sources.main.file) || 'source.pdf');
+        if (needsInit) {
+          setText(`Preparing ${pdf.numPages} pages…`);
+          const sizes = await pdf.pageSizes((n, total) => setText(`Preparing pages ${n} / ${total}…`));
+          if (this.info.readOnly && !sizes.length) throw new Error('The PDF has no pages.');
+          nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
+          nb.pdfPageCount = pdf.numPages;
+          delete nb.needsInit;
+          if (!this.info.readOnly) await window.api.writeNotebook(rel, nb);
+        }
+      } catch (err) {
+        if (pdf) pdf.destroy();
+        if (this.info.readOnly && needsInit) {
+          throw new Error('This PDF import is incomplete. To finish it, open the notebook in a writable session.', { cause: err });
+        }
+        throw err;
       }
-      if (!nb.coverVersion) {
+      pdfs.set('main', pdf);
+      if (!nb.coverVersion && !this.info.readOnly) {
         // Saved with the notebook by the editor's normal save (same object).
         this.makeCover(rel, pdf).then(() => {
           nb.coverVersion = 2;
@@ -437,24 +487,31 @@ class App {
       if (o && o.pages) ocr[src] = o;
     }
     if (!nb.pages.length) nb.pages.push({ id: uid(), kind: 'paper', paper: nb.paperDefault || 'lined', w: 595.28, h: 841.89 });
-    window.api.cleanupPages(rel).catch(() => {});
+    if (!this.info.readOnly) window.api.cleanupPages(rel).catch(() => {});
     return { rel, nb, pdfs, pages, textIndexes, ocr };
   }
 
   // Page list + cover for a freshly imported PDF without opening it.
   async prepareNotebook(rel) {
-    const nb = await window.api.readNotebook(rel);
-    if (!nb.hasPdf || !nb.needsInit) return;
-    const pdf = await PdfDoc.open(rel);
+    this.preparing.add(rel);
+    setOpenLibNotebooks(this.pinnedRels());
     try {
-      const sizes = await pdf.pageSizes();
-      nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
-      nb.pdfPageCount = pdf.numPages;
-      delete nb.needsInit;
-      await this.makeCover(rel, pdf).then(() => { nb.coverVersion = 2; }).catch(() => {});
-      await window.api.writeNotebook(rel, nb);
+      const nb = await window.api.readNotebook(rel);
+      if (!nb.hasPdf || !nb.needsInit) return;
+      const pdf = await PdfDoc.open(rel);
+      try {
+        const sizes = await pdf.pageSizes();
+        nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
+        nb.pdfPageCount = pdf.numPages;
+        delete nb.needsInit;
+        await this.makeCover(rel, pdf).then(() => { nb.coverVersion = 2; }).catch(() => {});
+        await window.api.writeNotebook(rel, nb);
+      } finally {
+        pdf.destroy();
+      }
     } finally {
-      pdf.destroy();
+      this.preparing.delete(rel);
+      setOpenLibNotebooks(this.pinnedRels());
     }
   }
 

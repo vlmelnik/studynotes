@@ -157,15 +157,13 @@ function randomUuid() {
 // ---------------------------------------------------------------- platform
 
 /**
- * @param {{ now?: () => number, uuid?: () => string }} [opts]  injectable clock and id source
+ * @param {{ now?: () => number, uuid?: () => string, files?: Map, dirs?: Map }} [opts]  injectable clock, id source, and optional backing stores
  * @returns {import('./types').Platform & { _files: Map, _dirs: Map }}
  */
-function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}) {
+function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid, files = new Map(), dirs = new Map() } = {}) {
   // Every folder is recorded explicitly (also the parents created by a write),
   // so a folder stays after its last file is removed, as on a real disk.
   // The root '' always exists.
-  const files = new Map(); // path -> { data: Uint8Array, mtimeMs }
-  const dirs = new Map();  // path -> { mtimeMs }
 
   const isDir = (n) => n === '' || dirs.has(n);
   const under = (n, k) => k === n || k.startsWith(n + '/');

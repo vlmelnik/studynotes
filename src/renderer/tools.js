@@ -182,6 +182,14 @@ export class Tools {
     if (target.isContentEditable) return; // editing text / a table cell
     if (this.tool === 'text' && target.closest('.textbox')) return;
 
+    if (this.editor.readOnly) {
+      if (this.tool === 'laser' && e.button === 0 && !this.spaceHeld && e.pointerType !== 'touch') {
+        e.preventDefault();
+        return this.laser.down(e);
+      }
+      if (e.button === 0 || e.button === 1 || e.pointerType === 'touch') return this.startPan(e);
+      return;
+    }
     const isPen = e.pointerType === 'pen';
     const drawTool = ['pen', 'hl', 'eraser', 'shape'].includes(this.tool);
     // Fill & sign: the next click places the signature / date / ✓ (any pointer, any tool)
@@ -291,7 +299,7 @@ export class Tools {
         s.scrollLeft = c.sl - (e.clientX - c.x);
         s.scrollTop = want;
         // Pulling past the end with the hand (or a finger) adds a page, like scrolling on.
-        if (want > s.scrollHeight - s.clientHeight + 4) this.viewer.pullPastEnd();
+        if (!this.editor.readOnly && want > s.scrollHeight - s.clientHeight + 4) this.viewer.pullPastEnd();
         else this.viewer.resetOverscroll();
         break;
       }
@@ -477,6 +485,7 @@ export class Tools {
   }
 
   onDoubleClick(e) {
+    if (this.editor.readOnly) return;
     // (with the lasso too: right after "Text area" the text is edited by a double-click)
     if (this.tool !== 'select' && this.tool !== 'lasso') return;
     const hit = this.viewer.hit(e.clientX, e.clientY);

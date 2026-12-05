@@ -29,6 +29,7 @@ const APP_ID = /^[a-z0-9]{6,40}$/;  // ids the app generates (hex / base36)
 function sanitizeName(name) {
   let n = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/[. ]+$/, ''); // Windows: no trailing dot/space
+  n = n.replace(/^[. ]+/, ''); // no leading dot (hidden/internal dirs like .trash, .fonts)
   if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n = '_' + n;
   if (!n) n = 'Untitled';
   return n.slice(0, 120);
@@ -244,40 +245,69 @@ class Library {
   // The reading position (zoom, page, scroll) lives in ".view.json" next to
   // notebook.json: it is local to this PC, not synced and not part of backups,
   // so just opening and closing a notebook changes nothing that gets uploaded.
-  async readNotebook(rel) {
-    const nb = migrateNotebook(await readJson(this.fs, paths.join(normalizeRel(rel), NOTEBOOK_FILE)));
-    const view = await readJson(this.fs, paths.join(normalizeRel(rel), VIEW_FILE), null).catch(() => null);
+  async _readNotebookWith(fs, dir) {
+    const nb = migrateNotebook(await readJson(fs, paths.join(dir, NOTEBOOK_FILE)));
+    const view = await readJson(fs, paths.join(dir, VIEW_FILE), null).catch(() => null);
     if (view) nb.view = view;
     return nb;
   }
 
-  async writeNotebook(rel, nb) {
-    const dir = normalizeRel(rel);
+  async readNotebook(rel) {
+    return this._readNotebookWith(this.fs, normalizeRel(rel));
+  }
+
+  async _writeNotebookWith(fs, dir, nb) {
     const { view, modified, ...content } = nb;
-    if (view) {
+    let nextView;
+    if (view && !this.platform.readOnly) {
       const v = JSON.stringify(view);
-      if (this._views.get(dir) !== v) { await this.fs.writeAtomic(paths.join(dir, VIEW_FILE), v); this._views.set(dir, v); }
+      if (this._views.get(dir) !== v) { await fs.writeAtomic(paths.join(dir, VIEW_FILE), v); nextView = v; }
     }
     // Rewrite notebook.json only when its content really changed. The cache
     // is trusted only while the file's mtime is unchanged (sync, rename… may
     // have written it meanwhile).
     const file = paths.join(dir, NOTEBOOK_FILE);
     const text = JSON.stringify(content);
-    const st = await this.fs.stat(file).catch(() => null);
+    const st = await fs.stat(file).catch(() => null);
     let cached = this._nbCache.get(dir);
     if (st && (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size)) {
       try {
-        const { view: _v, modified: m, ...old } = JSON.parse(await this.fs.readText(file));
+        const { view: _v, modified: m, ...old } = JSON.parse(await fs.readText(file));
         cached = { text: JSON.stringify(old), modified: m, mtimeMs: st.mtimeMs, size: st.size };
-        this._nbCache.set(dir, cached);
       } catch { cached = null; } // damaged: write
     }
-    if (st && cached && cached.text === text) { nb.modified = cached.modified; return nb.modified; }
+    if (st && cached && cached.text === text) {
+      nb.modified = cached.modified;
+      return { modified: nb.modified, cache: cached, view: nextView };
+    }
     nb.modified = this.platform.now();
-    await this.fs.writeAtomic(file, JSON.stringify({ ...content, modified: nb.modified }));
-    const st2 = await this.fs.stat(file).catch(() => null);
-    this._nbCache.set(dir, { text, modified: nb.modified, mtimeMs: st2 ? st2.mtimeMs : 0, size: st2 ? st2.size : -1 });
-    return nb.modified;
+    await fs.writeAtomic(file, JSON.stringify({ ...content, modified: nb.modified }));
+    const st2 = await fs.stat(file).catch(() => null);
+    const nextCache = { text, modified: nb.modified, mtimeMs: st2 ? st2.mtimeMs : 0, size: st2 ? st2.size : -1 };
+    return { modified: nb.modified, cache: nextCache, view: nextView };
+  }
+
+  async writeNotebook(rel, nb) {
+    const dir = normalizeRel(rel);
+    const res = await this._writeNotebookWith(this.fs, dir, nb);
+    if (res.view !== undefined) this._views.set(dir, res.view);
+    if (res.cache) this._nbCache.set(dir, res.cache);
+    return res.modified;
+  }
+
+  _runBatch(fn) {
+    return typeof this.fs.batch === 'function' ? this.fs.batch(fn) : fn(this.fs);
+  }
+
+  _invalidateCacheUnder(prefix) {
+    if (!prefix) return;
+    const slash = prefix + '/';
+    for (const k of [...this._nbCache.keys()]) {
+      if (k === prefix || k.startsWith(slash)) this._nbCache.delete(k);
+    }
+    for (const k of [...this._views.keys()]) {
+      if (k === prefix || k.startsWith(slash)) this._views.delete(k);
+    }
   }
 
   pagePath(rel, pageId) {
@@ -406,33 +436,42 @@ class Library {
     if (this.isRoot(rel)) throw new Error('Cannot rename the library root');
     const src = normalizeRel(rel);
     const parent = paths.dirname(src);
-    const isNb = await this.isNotebook(rel);
-    let target = src;
-    const wanted = sanitizeName(newName);
-    const current = paths.basename(src);
-    if (wanted !== current) {
-      if (wanted.toLowerCase() === current.toLowerCase()) {
-        // Only the case changes ("physik" -> "Physik"): Windows sees the same
-        // name, so go through a temporary name.
-        target = paths.join(parent, wanted);
-        const tmp = paths.join(parent, `${wanted}.${this.platform.randomHex(8)}.renaming`);
-        await this.fs.rename(src, tmp);
-        try {
-          await this.fs.rename(tmp, target);
-        } catch (err) {
-          await this.fs.rename(tmp, src);
-          throw err;
+    let nbRes = null;
+    const target = await this._runBatch(async (fs) => {
+      const isNb = await exists(fs, paths.join(src, NOTEBOOK_FILE));
+      let dst = src;
+      const wanted = sanitizeName(newName);
+      const current = paths.basename(src);
+      if (wanted !== current) {
+        if (wanted.toLowerCase() === current.toLowerCase()) {
+          // Only the case changes ("physik" -> "Physik"): Windows sees the same
+          // name, so go through a temporary name.
+          dst = paths.join(parent, wanted);
+          const tmp = paths.join(parent, `${wanted}.${this.platform.randomHex(8)}.renaming`);
+          await fs.rename(src, tmp);
+          try {
+            await fs.rename(tmp, dst);
+          } catch (err) {
+            await fs.rename(tmp, src);
+            throw err;
+          }
+        } else {
+          const dirName = await uniqueChild(fs, parent, newName);
+          dst = paths.join(parent, dirName);
+          await fs.rename(src, dst);
         }
-      } else {
-        const dirName = await uniqueChild(this.fs, parent, newName);
-        target = paths.join(parent, dirName);
-        await this.fs.rename(src, target);
       }
-    }
-    if (isNb) {
-      const nb = await this.readNotebook(target);
-      nb.title = String(newName).trim() || nb.title;
-      await this.writeNotebook(target, nb);
+      if (isNb) {
+        const nb = await this._readNotebookWith(fs, dst);
+        nb.title = String(newName).trim() || nb.title;
+        nbRes = await this._writeNotebookWith(fs, dst, nb);
+      }
+      return dst;
+    });
+    if (target !== src) this._invalidateCacheUnder(src);
+    if (nbRes) {
+      if (nbRes.view !== undefined) this._views.set(target, nbRes.view);
+      if (nbRes.cache) this._nbCache.set(target, nbRes.cache);
     }
     return target;
   }
@@ -442,17 +481,24 @@ class Library {
     const src = normalizeRel(rel);
     const dest = normalizeRel(destFolderRel);
     if (paths.isInside(src, dest)) throw new Error('Cannot move a folder into itself');
-    if (await this.isNotebook(destFolderRel) && destFolderRel) throw new Error('Destination is a notebook');
-    if (paths.dirname(src) === dest) return rel;
-    const dirName = await uniqueChild(this.fs, dest, paths.basename(src));
-    const target = paths.join(dest, dirName);
-    try {
-      await this.fs.rename(src, target);
-    } catch (err) {
-      if (err.code !== 'EXDEV') throw err;
-      await this.fs.copy(src, target);
-      await this.fs.remove(src);
+    if (paths.dirname(src) === dest) {
+      if (await this.isNotebook(destFolderRel) && destFolderRel) throw new Error('Destination is a notebook');
+      return rel;
     }
+    const target = await this._runBatch(async (fs) => {
+      if (destFolderRel && await exists(fs, paths.join(dest, NOTEBOOK_FILE))) throw new Error('Destination is a notebook');
+      const dirName = await uniqueChild(fs, dest, paths.basename(src));
+      const dst = paths.join(dest, dirName);
+      try {
+        await fs.rename(src, dst);
+      } catch (err) {
+        if (err.code !== 'EXDEV') throw err;
+        await fs.copy(src, dst);
+        await fs.remove(src);
+      }
+      return dst;
+    });
+    this._invalidateCacheUnder(src);
     return target;
   }
 

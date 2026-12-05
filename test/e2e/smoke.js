@@ -18,6 +18,55 @@ const { at } = require('./harness/page');
   await win.waitForFunction(() => document.querySelector('.library'), null, { timeout: 30000 });
   check('boot: the app starts and shows the library', true);
 
+  const disabledOpacity = await ed(() => {
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.disabled = true;
+    document.body.append(button);
+    const opacity = getComputedStyle(button).opacity;
+    button.remove();
+    return opacity;
+  });
+  check('desktop: a disabled standard button retains its original opacity', disabledOpacity === '1', disabledOpacity);
+
+  const rollbackSaves = await ed(async () => {
+    const app = window.__app;
+    const rel = await window.api.createNotebook('', { title: 'Rollback' });
+    const makeTab = app.makeTab;
+    const results = [];
+    try {
+      for (const queued of [false, true]) {
+        let failed;
+        let releaseSave;
+        app.makeTab = function (editor) {
+          failed = editor;
+          editor.mount = () => {
+            editor.doc.nb.title = 'Failed editor';
+            editor.markDirty();
+            if (queued) {
+              editor.saving = new Promise((resolve) => { releaseSave = resolve; });
+              editor.save();
+            }
+            throw new Error('injected mount failure');
+          };
+          return makeTab.call(this, editor);
+        };
+        let error;
+        try { await app.openNotebook(rel); } catch (err) { error = err.message; }
+        const nb = await window.api.readNotebook(rel);
+        await window.api.writeNotebook(rel, { ...nb, title: 'Newer metadata' });
+        if (releaseSave) releaseSave();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await failed.saving;
+        results.push({ queued, error, destroyed: failed.destroyed, title: (await window.api.readNotebook(rel)).title });
+      }
+    } finally { app.makeTab = makeTab; }
+    return results;
+  });
+  check('rollback: desktop saves queued by a failed editor cannot overwrite newer metadata',
+    rollbackSaves.every((r) => r.error === 'injected mount failure' && r.destroyed && r.title === 'Newer metadata'),
+    JSON.stringify(rollbackSaves));
+
   // ---------- notebook + one pen stroke ----------
   const rel = await ed(async () => {
     const r = await window.api.createNotebook('', { title: 'Smoke', paper: 'lined', pageCount: 2 });
@@ -48,7 +97,15 @@ const { at } = require('./harness/page');
   check('pen: one stroke is drawn', drawn.length === 1 && drawn[0].p.length >= 30 * 3, `${drawn.length} stroke(s), ${drawn[0] && drawn[0].p.length / 3} points`);
 
   // ---------- save, restart, reopen ----------
-  await ed(() => window.__app.active.flush());
+  const closeSaved = await ed(async () => {
+    const app = window.__app;
+    const editor = app.active;
+    editor.doc.nb.title = 'Saved on close';
+    editor.markDirty();
+    await app.closeEditor(editor);
+    return app.active === null && (await window.api.readNotebook(editor.rel)).title === 'Saved on close';
+  });
+  check('close: desktop flushes pending metadata edits before destroying the editor', closeSaved);
   await app.close();
   ({ app, win, ed } = await launch({ tmp }));
   await ed((r) => window.__app.openNotebook(r), rel);

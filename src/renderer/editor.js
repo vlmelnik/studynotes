@@ -34,6 +34,7 @@ import { commands, toolBindings, binding } from '../shared/shortcuts.js';
 
 const EMPTY = Object.freeze({ strokes: Object.freeze([]), texts: Object.freeze([]), items: Object.freeze([]) });
 const UNDO_LIMIT = 300;
+const READONLY_TOOLS = new Set(['hand', 'laser']);
 let warnedAutoOcr = false;
 
 function warnOcrData(auto) {
@@ -104,7 +105,7 @@ export class Editor {
     this.pdfLoading = new Map();
     this.images = new Map();
 
-    this.el = h('div', { class: `editor${this.isBoard ? ' is-board' : ''}` });
+    this.el = h('div', { class: `editor${this.isBoard ? ' is-board' : ''}${this.readOnly ? ' read-only' : ''}` });
     extensions.applyClasses(this.el);
     this.buildToolbar();
     this.body = h('div', { class: 'editor-body' });
@@ -163,14 +164,21 @@ export class Editor {
     }, 0);
     window.addEventListener('pointerdown', this._onPaintDown, true);
     window.addEventListener('pointerup', this._onPaintUp, true);
-    this.setTool(this.toolState.tool, true);
+    this.setTool(this.readOnly ? 'hand' : this.toolState.tool, true);
     if (this.settings.sidebarHidden || this.isBoard) this.el.classList.add('no-sidebar');
     this.installDrop();
   }
 
+  get readOnly() { return !!(this.app && this.app.info && this.app.info.readOnly); }
   get isBoard() { return this.doc.nb.kind === 'board'; }
   // A PDF file from the computer opened with StudyNotes (notes are written into it).
   get isExternal() { return this.rel.startsWith('.external/'); }
+
+  notifyReadOnly() {
+    const msg = (this.app && this.app.info && this.app.info.readOnlyMessage)
+      || 'Read-only mode: changes cannot be saved.';
+    toast(msg, { error: true, timeout: 4500, key: 'readonly' });
+  }
 
   // Called by App after the element is in the DOM.
   mount() {
@@ -304,6 +312,7 @@ export class Editor {
   }
 
   setPageData(pageId, data, { redraw = 'now', texts } = {}) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const prev = this.pageData(pageId);
     if (!data.items) data = { ...data, items: [] };
     this.doc.pages[pageId] = data;
@@ -335,12 +344,14 @@ export class Editor {
   }
 
   commit(pageId, before, after) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     this.pushUndo(pageId, before, after);
     this.setPageData(pageId, after);
   }
 
   // Changes on several pages as one undo step (e.g. objects moved to another page).
   commitGroup(changes) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     this.finishEditing();
     this.undoStack.push({ kind: 'group', items: changes.map(({ pageId, before, after }) => ({ pageId, before, after })) });
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
@@ -352,6 +363,7 @@ export class Editor {
   // An AI edit plan (src/shared/ai-plan.js applyPlan): new pages, bookmarks
   // and changes on several pages as one undo step.
   commitPlan({ pages, changes }) {
+    if (this.readOnly) { this.notifyReadOnly(); return false; }
     this.finishEditing();
     this.tools.clearSelection(true);
     const e = { kind: 'plan', before: this.pages, after: pages, items: changes.map(({ pageId, before, after }) => ({ pageId, before, after })) };
@@ -359,9 +371,11 @@ export class Editor {
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
     this.redoStack.length = 0;
     this.applyHistory(e, 'after');
+    return true;
   }
 
   addStroke(pageId, st) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     this.finishEditing();
     const before = this.pageData(pageId);
     const after = { ...before, strokes: before.strokes.concat([st]) };
@@ -380,6 +394,7 @@ export class Editor {
   }
 
   addStrokes(pageId, strokes) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const before = this.pageData(pageId);
     this.commit(pageId, before, { ...before, strokes: before.strokes.concat(strokes) });
   }
@@ -392,11 +407,13 @@ export class Editor {
   }
 
   onBoardResized() {
+    if (this.readOnly) return;
     this.nbDirty = true;
     this.saveSoon();
   }
 
   undo() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     if (this.destroyed || this.tools.cur) return; // not in the middle of a gesture
     this.finishEditing();
     this.tools.clearSelection();
@@ -407,6 +424,7 @@ export class Editor {
   }
 
   redo() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     if (this.destroyed || this.tools.cur) return;
     this.finishEditing();
     this.tools.clearSelection();
@@ -460,18 +478,19 @@ export class Editor {
   }
 
   save() {
-    if (this.savesFrozen) return this.saving;
+    if (this.destroyed || this.savesFrozen) return this.saving;
     this.saving = this.saving.then(() => this._save()).then(() => { this.lastSaveError = null; }, (err) => {
       console.error(err);
       this.lastSaveError = err;
       this.setSaveState('error');
       toast('Could not save: ' + err.message, { error: true });
-      if (!this.destroyed) this.saveSoon();
+      if (!this.destroyed && (!err || err.code !== 'EROFS')) this.saveSoon();
     });
     return this.saving;
   }
 
   async _save() {
+    if (this.destroyed) return;
     const ids = [...this.dirtyPages];
     this.dirtyPages.clear();
     const nbDirty = this.nbDirty;
@@ -480,9 +499,11 @@ export class Editor {
     this.setSaveState('saving');
     try {
       for (const id of ids) {
+        if (this.destroyed) return;
         // The whole object is written, so fields from newer versions survive.
         await window.api.writePage(this.rel, id, this.pageData(id));
       }
+      if (this.destroyed) return;
       this.recordView();
       await window.api.writeNotebook(this.rel, this.doc.nb);
     } catch (err) {
@@ -523,7 +544,8 @@ export class Editor {
     if (this.destroyed) return;
     this.finishEditing();
     this.saveSoon.cancel();
-    this.nbDirty = true; // persist view position
+    if (!this.readOnly) this.nbDirty = true; // persist view position
+    if (!this.dirtyPages.size && !this.nbDirty) return;
     // Repeat while something (scroll position, a late edit) re-marked the
     // notebook dirty during the save; fail only on a real write error.
     for (let i = 0; i < 5; i++) {
@@ -536,6 +558,7 @@ export class Editor {
 
   destroy() {
     this.destroyed = true;
+    this.saveSoon.cancel();
     this.indexingStopped = true;
     if (this._ocrRun) this._ocrRun.stop = true;
     this.tools.clearSelection(true);
@@ -557,17 +580,24 @@ export class Editor {
   // Blue bar with the tools in the middle (GoodNotes style). Tool options
   // live in a dark strip that floats under the bar (renderOptions).
   buildToolbar() {
+    const ro = this.readOnly;
+    const roMsg = (this.app && this.app.info && this.app.info.readOnlyMessage) || 'Read-only mode: changes cannot be saved.';
     const tb = (this.topbar = h('div', { class: 'topbar' }));
     const left = h('div', { class: 'tb-left' },
       this.isBoard ? null : iconButton('sidebar', 'Pages (Ctrl+Shift+B)', () => this.toggleSidebar(), 'bar-btn'),
       iconButton('search', 'Search (Ctrl+F)', () => this.searchPanel.toggle(), 'bar-btn'),
-      this.titleEl = h('button', { class: 'nb-title', title: 'Rename', onclick: () => this.rename() }, this.doc.nb.title),
-      this.saveEl = h('span', { class: 'save-dot', dataset: { state: 'saved' } }));
+      this.titleEl = h('button', { class: 'nb-title', disabled: ro, title: ro ? roMsg : 'Rename', onclick: () => this.rename() }, this.doc.nb.title),
+      this.saveEl = h('span', { class: 'save-dot', hidden: ro, dataset: { state: 'saved' } }),
+      ro ? h('span', { class: 'readonly-pill', title: roMsg }, 'Read-only') : null);
 
-    const toolBtn = (tool, ic, title) => h('button', {
-      class: 'tool-btn', dataset: { tool }, title, 'aria-label': title, html: icon(ic, 24),
-      onclick: () => this.setTool(tool),
-    });
+    const toolBtn = (tool, ic, title) => {
+      const disabled = ro && !READONLY_TOOLS.has(tool);
+      const t = disabled ? roMsg : title;
+      return h('button', {
+        class: 'tool-btn', dataset: { tool }, disabled, title: t, 'aria-label': t, html: icon(ic, 24),
+        onclick: () => this.setTool(tool),
+      });
+    };
     this.toolButtons = [
       toolBtn('select', 'select'),
       toolBtn('lasso', 'lasso'),
@@ -579,7 +609,7 @@ export class Editor {
       toolBtn('laser', 'laser'),
       toolBtn('hand', 'hand', 'Hand / pan (Space)'),
     ];
-    const imageBtn = h('button', { class: 'tool-btn', title: 'Insert picture', 'aria-label': 'Insert picture', html: icon('image', 24), onclick: () => this.insertPictureDialog() });
+    const imageBtn = h('button', { class: 'tool-btn', disabled: ro, title: ro ? roMsg : 'Insert picture', 'aria-label': ro ? roMsg : 'Insert picture', html: icon('image', 24), onclick: () => this.insertPictureDialog() });
     this.aiPanel = new AiPanel(this);
     this.liveInk = new LiveInk(this);
     this.undoBtn = iconButton('undo', 'Undo (Ctrl+Z)', () => this.undo(), 'bar-btn');
@@ -590,20 +620,29 @@ export class Editor {
 
     // Buttons on the right that move into "More" when the window is narrow
     // (fitToolbar): lowest rank first. menu: the same action as a menu entry.
-    const opt = (el, rank, label, ic, run) => { if (el) this.foldable.push({ el, rank, label, icon: ic, run }); return el; };
+    const opt = (el, rank, label, ic, run, editOnly = false) => {
+      if (el) {
+        if (ro && editOnly) {
+          el.disabled = true;
+          for (const b of el.querySelectorAll ? el.querySelectorAll('button') : []) b.disabled = true;
+        }
+        this.foldable.push({ el, rank, label, icon: ic, run, editOnly });
+      }
+      return el;
+    };
     this.foldable = [];
     this.moreBtn = iconButton('more', 'More', (e) => this.moreMenu(e.currentTarget), 'bar-btn');
     const right = h('div', { class: 'tb-right' },
       this.undoBtn, this.redoBtn, h('span', { class: 'tb-sep' }),
-      opt(iconButton('insert', 'Insert picture, table, PDF pages…', (e) => this.insertMenu(e.currentTarget), 'bar-btn'), 5, 'Insert…', 'insert', () => this.insertMenu(this.moreBtn)),
+      opt(iconButton('insert', 'Insert picture, table, PDF pages…', (e) => this.insertMenu(e.currentTarget), 'bar-btn'), 5, 'Insert…', 'insert', () => this.insertMenu(this.moreBtn), true),
       this.isBoard ? null : opt(h('div', { class: 'split-btn' },
         iconButton('addPage', 'Add a page after this one (same style)', () => this.addPageSameStyle(), 'bar-btn'),
-        h('button', { class: 'bar-btn split-arrow', title: 'Choose page style / position', html: icon('chevronDown', 14), onclick: (e) => this.addPageMenu(e.currentTarget) })), 4, 'Add a page…', 'addPage', () => this.addPageMenu(this.moreBtn)),
-      this.isBoard ? null : opt(this.micBtn, 1.5, 'Dictate', 'mic', () => this.micBtn.click()),
-      opt(this.stickerBtn, 1.4, 'Stickers', 'sticker', () => stickerPanel(this, this.moreBtn || this.stickerBtn)),
+        h('button', { class: 'bar-btn split-arrow', title: 'Choose page style / position', html: icon('chevronDown', 14), onclick: (e) => this.addPageMenu(e.currentTarget) })), 4, 'Add a page…', 'addPage', () => this.addPageMenu(this.moreBtn), true),
+      this.isBoard ? null : opt(this.micBtn, 1.5, 'Dictate', 'mic', () => this.micBtn.click(), true),
+      opt(this.stickerBtn, 1.4, 'Stickers', 'sticker', () => stickerPanel(this, this.moreBtn || this.stickerBtn), true),
       this.isBoard ? null : opt(this.aiBtn = iconButton('ai', 'AI assistant', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
-      this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex)),
-      this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex)),
+      this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex), true),
+      this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex), true),
       this.app.hasCap('send') ? opt(iconButton('send', 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, 'Send…', 'send', () => this.sendMenu(this.moreBtn)) : null,
       opt(iconButton('export', 'Export PDF', (e) => this.exportMenu(e.currentTarget), 'bar-btn'), 6, 'Export…', 'export', () => this.exportMenu(this.moreBtn)),
       this.moreBtn);
@@ -618,6 +657,7 @@ export class Editor {
 
   updateShortcutLabels() {
     const set = (button, command) => {
+      if (button.disabled) return;
       const title = `${commands[command][1]} (${binding(this.settings.keys, command)})`;
       button.title = title;
       button.setAttribute('aria-label', title);
@@ -644,12 +684,21 @@ export class Editor {
 
   updateUndoButtons() {
     if (!this.undoBtn) return;
+    if (this.readOnly) {
+      this.undoBtn.disabled = true;
+      this.redoBtn.disabled = true;
+      return;
+    }
     this.undoBtn.disabled = !this.undoStack.length;
     this.redoBtn.disabled = !this.redoStack.length;
   }
 
   setTool(tool, initial = false) {
     if (tool === 'picker') tool = 'pen'; // (1.7 beta had it as a tool)
+    if (this.readOnly && !READONLY_TOOLS.has(tool)) {
+      if (initial) tool = 'hand';
+      else { this.notifyReadOnly(); return; }
+    }
     this.stopPicking();
     if (!initial && tool !== 'lasso' && tool !== 'select') this.tools.clearSelection();
     if (tool !== 'text') this.finishEditing(true);
@@ -833,6 +882,7 @@ export class Editor {
 
   // Scans / photos / PDF text → editable text boxes (text recognition add-on).
   makePageEditable(index, area = null) {
+    if (this.readOnly) { this.notifyReadOnly(); return undefined; }
     if (!this.app.needPro('ocr')) return undefined;
     this.tools.clearSelection();
     return makeTextEditable(this, index, area);
@@ -1085,8 +1135,10 @@ export class Editor {
     if (this._mounted) this.showZoomPill();
     if (this.tools && this.tools.sel) this.tools.clearSelection();
     if (this.textBar) this.textBar.schedulePosition();
-    this.nbDirty = true;
-    this.saveSoon();
+    if (!this.readOnly) {
+      this.nbDirty = true;
+      this.saveSoon();
+    }
   }
 
   onPageChange(i) {
@@ -1097,8 +1149,10 @@ export class Editor {
       this._badgeT = setTimeout(() => this.pageBadge.classList.remove('show'), 1400);
       this.sidebar.setActive(i);
     }
-    this.nbDirty = true;
-    this.saveSoon();
+    if (!this.readOnly) {
+      this.nbDirty = true;
+      this.saveSoon();
+    }
   }
 
   onSelectionChange() { if (this.textBar) this.textBar.update(); }
@@ -1112,6 +1166,7 @@ export class Editor {
   }
 
   async rename() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const name = await promptDialog('Rename notebook', this.doc.nb.title, { okLabel: 'Rename' });
     if (!name || name === this.doc.nb.title) return;
     await this.renameTo(name);
@@ -1119,6 +1174,7 @@ export class Editor {
 
   // Also used by the library when the notebook is open in a tab.
   async renameTo(name) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     if (this.isExternal) { toast('This is a PDF file on your computer – rename it in Explorer.', { timeout: 4000 }); return; }
     try {
       await this.flush();
@@ -1150,12 +1206,14 @@ export class Editor {
   }
 
   addPageSameStyle(before = false) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const i = this.viewer.currentIndex;
     this.insertPage(i, this.styleOf(this.pages[i]), before ? 'before' : 'after');
   }
 
   // Last page reached and "+" clicked (or kept scrolling): new page at the end.
   appendPage() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const last = this.pages.length - 1;
     this.insertPage(last, this.styleOf(this.pages[last]), 'after');
   }
@@ -1295,9 +1353,10 @@ export class Editor {
 
   moreMenu(anchor) {
     const s = this.settings;
+    const ro = this.readOnly;
     const folded = (this.foldable || []).filter((f) => f.el.hidden);
     showMenu([
-      ...folded.map((f) => ({ label: f.label, icon: f.icon, onClick: () => setTimeout(f.run) })),
+      ...folded.map((f) => ({ label: f.label, icon: f.icon, disabled: ro && f.editOnly, onClick: () => setTimeout(f.run) })),
       ...(folded.length ? ['sep'] : []),
       { label: this.isBoard ? 'Reset zoom' : 'Fit width', icon: 'fit', onClick: () => this.viewer.fitWidth() },
       { label: 'Actual size (100%)', icon: 'zoomIn', onClick: () => this.viewer.zoomTo(1) },
@@ -1307,10 +1366,10 @@ export class Editor {
         const p = this.pages[i];
         return [
           { header: `This page (${i + 1})` },
-          { label: p.bm ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', onClick: () => this.toggleBookmark(i) },
-          { label: 'Rotate page right 90°', icon: 'rotateR', onClick: () => this.rotatePage(i, 1) },
-          { label: 'Rotate page left 90°', icon: 'rotateL', onClick: () => this.rotatePage(i, -1) },
-          { label: 'Duplicate page', icon: 'duplicate', onClick: () => this.duplicatePage(i) },
+          { label: p.bm ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', disabled: ro, onClick: () => this.toggleBookmark(i) },
+          { label: 'Rotate page right 90°', icon: 'rotateR', disabled: ro, onClick: () => this.rotatePage(i, 1) },
+          { label: 'Rotate page left 90°', icon: 'rotateL', disabled: ro, onClick: () => this.rotatePage(i, -1) },
+          { label: 'Duplicate page', icon: 'duplicate', disabled: ro, onClick: () => this.duplicatePage(i) },
           'sep',
           { label: 'Go to page…', icon: 'page', onClick: () => this.gotoPrompt() },
         ];
@@ -1336,6 +1395,7 @@ export class Editor {
   }
 
   async clearPage() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const page = this.pages[this.viewer.currentIndex];
     const before = this.pageData(page.id);
     if (!before.strokes.length && !before.texts.length && !before.items.length) return;
@@ -1367,6 +1427,7 @@ export class Editor {
 
   // style: paper name, or { paper, pc, w, h }
   insertPage(index, style, where = 'after') {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const ref = this.pages[index] || this.pages[this.pages.length - 1];
     const s = typeof style === 'string' ? { paper: style } : style;
     const np = { id: uid(), kind: 'paper', paper: s.paper, w: s.w || (ref ? ref.w : 595.28), h: s.h || (ref ? ref.h : 841.89) };
@@ -1381,6 +1442,7 @@ export class Editor {
 
   // Turn a page by 90° (dir = 1 clockwise, -1 anticlockwise) with everything on it.
   rotatePage(index, dir = 1) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const p = this.pages[index];
     if (!p || p.kind === 'board') return;
     const W = p.w, H = p.h;
@@ -1431,6 +1493,7 @@ export class Editor {
   }
 
   toggleBookmark(index) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const p = this.pages[index];
     if (!p) return;
     const np = { ...p };
@@ -1441,6 +1504,7 @@ export class Editor {
   }
 
   duplicatePage(index) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const p = this.pages[index];
     const np = { ...p, id: uid() };
     delete np.bm; // the copy is not bookmarked
@@ -1461,6 +1525,7 @@ export class Editor {
   }
 
   async deletePage(index) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     if (this.pages.length <= 1) { toast('A notebook needs at least one page'); return; }
     const before = this.pages;
     const after = before.filter((_, i) => i !== index);
@@ -1474,6 +1539,7 @@ export class Editor {
   }
 
   movePage(from, to) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     if (from === to || to < 0 || to >= this.pages.length) return;
     const before = this.pages;
     const after = before.slice();
@@ -1483,24 +1549,25 @@ export class Editor {
   }
 
   pageMenu(index, x, y) {
+    const ro = this.readOnly;
     showMenu([
       { header: `Page ${index + 1}` },
-      ...PAPERS.slice(0, 6).map(([k, label]) => ({ label: `Insert ${label.toLowerCase()} page after`, icon: 'addPage', onClick: () => this.insertPage(index, k) })),
-      { label: 'Insert pages from a PDF after…', icon: 'importPdf', onClick: () => this.insertPdfDialog(index) },
+      ...PAPERS.slice(0, 6).map(([k, label]) => ({ label: `Insert ${label.toLowerCase()} page after`, icon: 'addPage', disabled: ro, onClick: () => this.insertPage(index, k) })),
+      { label: 'Insert pages from a PDF after…', icon: 'importPdf', disabled: ro, onClick: () => this.insertPdfDialog(index) },
       'sep',
-      { label: 'Duplicate page', icon: 'duplicate', onClick: () => this.duplicatePage(index) },
-      { label: this.pages[index].bm ? 'Remove bookmark' : 'Bookmark page', icon: 'bookmark', onClick: () => this.toggleBookmark(index) },
-      { label: 'Rotate right 90°', icon: 'rotateR', onClick: () => this.rotatePage(index, 1) },
-      { label: 'Rotate left 90°', icon: 'rotateL', onClick: () => this.rotatePage(index, -1) },
-      { label: 'Add page before', icon: 'addPage', onClick: () => this.insertPage(index, this.styleOf(this.pages[index]), 'before') },
-      { label: 'Move up', icon: 'chevronLeft', disabled: index === 0, onClick: () => this.movePage(index, index - 1) },
-      { label: 'Move down', icon: 'chevronRight', disabled: index === this.pages.length - 1, onClick: () => this.movePage(index, index + 1) },
-      { label: 'Make text editable (recognise)', icon: 'scanText', onClick: () => this.makePageEditable(index) },
+      { label: 'Duplicate page', icon: 'duplicate', disabled: ro, onClick: () => this.duplicatePage(index) },
+      { label: this.pages[index].bm ? 'Remove bookmark' : 'Bookmark page', icon: 'bookmark', disabled: ro, onClick: () => this.toggleBookmark(index) },
+      { label: 'Rotate right 90°', icon: 'rotateR', disabled: ro, onClick: () => this.rotatePage(index, 1) },
+      { label: 'Rotate left 90°', icon: 'rotateL', disabled: ro, onClick: () => this.rotatePage(index, -1) },
+      { label: 'Add page before', icon: 'addPage', disabled: ro, onClick: () => this.insertPage(index, this.styleOf(this.pages[index]), 'before') },
+      { label: 'Move up', icon: 'chevronLeft', disabled: ro || index === 0, onClick: () => this.movePage(index, index - 1) },
+      { label: 'Move down', icon: 'chevronRight', disabled: ro || index === this.pages.length - 1, onClick: () => this.movePage(index, index + 1) },
+      { label: 'Make text editable (recognise)', icon: 'scanText', disabled: ro, onClick: () => this.makePageEditable(index) },
       { label: 'Export this page…', icon: 'export', onClick: () => this.exportPages([this.pages[index].id]) },
       ...(this.app.hasCap('send') ? [{ label: 'Send this page by e-mail', icon: 'mail', onClick: () => this.send('mail', [this.pages[index].id], `page ${index + 1}`) }] : []),
       ...extensions.menuItems('page-more', Object.freeze({ notebook: this.rel, pageIndex: index })),
       'sep',
-      { label: 'Delete page', icon: 'trash', danger: true, onClick: () => this.deletePage(index) },
+      { label: 'Delete page', icon: 'trash', danger: true, disabled: ro, onClick: () => this.deletePage(index) },
     ], x, y);
   }
 
@@ -1534,6 +1601,7 @@ export class Editor {
       return true;
     }
     if (ctrl && k === 's') {
+      if (this.readOnly) { this.notifyReadOnly(); return true; }
       this.flush().then(async () => {
         if (this.isExternal && this.app.hasCap('externalPdf')) await window.api.extWrite(this.rel).then(() => toast('Saved into the PDF file', { timeout: 1200 }), () => {});
         else { toast('Saved', { timeout: 900 }); this.app.syncAll({ quiet: true }); }
@@ -1541,15 +1609,15 @@ export class Editor {
       return true;
     }
     if (ctrl && k === 'c') { if (!this.tools.textSel.copy()) this.tools.copyAndDeselect(); return true; }
-    if (ctrl && k === 'x') { this.tools.cut(); return true; }
-    if (ctrl && e.shiftKey && k === 'd') return this.tools.duplicate(), true;
-    if (ctrl && k === 'g') { if (this.tools.sel) this.tools.group(!e.shiftKey); return true; }
-    if (ctrl && k === 'a') return this.selectAll(), true;
+    if (ctrl && k === 'x') { if (this.readOnly) { this.notifyReadOnly(); return true; } this.tools.cut(); return true; }
+    if (ctrl && e.shiftKey && k === 'd') { if (this.readOnly) { this.notifyReadOnly(); return true; } return this.tools.duplicate(), true; }
+    if (ctrl && k === 'g') { if (this.readOnly) { this.notifyReadOnly(); return true; } if (this.tools.sel) this.tools.group(!e.shiftKey); return true; }
+    if (ctrl && k === 'a') { if (this.readOnly) { this.notifyReadOnly(); return true; } return this.selectAll(), true; }
     if (ctrl && (k === '=' || k === '+')) return this.viewer.zoomTo(this.viewer.zoomTarget() * 1.25), true;
     if (ctrl && k === '-') return this.viewer.zoomTo(this.viewer.zoomTarget() / 1.25), true;
     if (ctrl && k === '0') return this.viewer.fitWidth(), true;
     if (ctrl) return false; // Ctrl+V is handled by the paste event
-    if ((k === 'delete' || k === 'backspace') && sel) return this.tools.deleteSelection(), true;
+    if ((k === 'delete' || k === 'backspace') && sel) { if (this.readOnly) { this.notifyReadOnly(); return true; } return this.tools.deleteSelection(), true; }
     if (k === 'escape' && this.picking) return this.stopPicking(), true;
     if (k === 'escape') { this.tools.clearSelection(); this.searchPanel.close(); this.textBar.update(); return true; }
     if (!ctrl && !e.altKey && k === 'i') return this.startPicking(), true; // eyedropper (next click)
