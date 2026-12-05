@@ -14,19 +14,32 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = publicKey.export({ type: 'spki', format: 'pem' });
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
-  const env = { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub };
+  const env = { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub, STUDYNOTES_SPEECH_FAKE: '1' };
   let tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));
   fs.mkdirSync(path.join(tmp, 'u'));
   fs.writeFileSync(path.join(tmp, 'u', 'config.json'), JSON.stringify({
-    settings: { extensions: { enabled: { 'rich-paste': false } } },
+    settings: { extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
   }));
-  let { app, win, ed } = await launch({ tmp, env });
+  let { app, win, ed } = await launch({
+    tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a stable version without a key: no Pro', (await ed(() => window.__app.info.pro)).pro === false);
     // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
+    const [bar] = await Promise.all([
+      app.waitForEvent('window'),
+      ed(() => { window.api.studyStart({ rel: window.__app.active.rel }); }),
+    ]);
+    const barMic = bar.getByRole('button', { name: 'Spoken note' });
+    bar.on('pageerror', (err) => errors.push('study bar: ' + err.message));
+    await barMic.click({ timeout: 5000 });
+    const lockedMessage = bar.getByText('Dictation – part of StudyNotes Pro', { exact: true });
+    check('without Pro the study-bar mic explains the lock', await lockedMessage.waitFor({ timeout: 3000 }).then(() => true, () => false));
+    const transcribe = () => ed(() => window.api.speechTranscribe(new Float32Array(1600)).catch((err) => err.message));
+    check('without Pro the transcription IPC rejects audio', /part of StudyNotes Pro/.test(await transcribe()));
     const aiText = () => ed(() => { const e = window.__app.active; e.aiPanel.close(); e.aiPanel.open(); return document.querySelector('.ai-empty, .chat-input') ? (document.querySelector('.ai-empty') || {}).textContent || 'chat' : ''; });
     await win.locator('.ai-btn').click();
     const settings = win.getByRole('dialog', { name: 'Settings' });
@@ -104,6 +117,42 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     await settings.getByRole('button', { name: 'Done', exact: true }).click();
     check('with Pro the AI panel offers its set-up, not the Pro note', !/part of StudyNotes Pro/.test(await aiText()), await aiText());
     await ed(() => window.__app.active.aiPanel.close());
+    check('with Pro the transcription IPC accepts audio', /^fake transcript/.test(await transcribe()));
+    await barMic.click();
+    const recording = bar.getByRole('button', { name: 'Spoken note', pressed: true });
+    const started = await recording.waitFor({ timeout: 5000 }).then(() => true, () => false);
+    check('activating Pro unlocks the mic in the already-open study bar', started);
+    await ed(() => window.__app.showSettings('about'));
+    await field.fill('');
+    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+    await win.getByText('Without a key: the free features.', { exact: true }).waitFor();
+    check('removing Pro stops the study-bar recording', started && await recording.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false));
+    check('removing Pro relocks the transcription IPC', /part of StudyNotes Pro/.test(await transcribe()));
+    await bar.getByRole('button', { name: 'Stop without filing' }).click();
+    await settings.locator('.settings-tab[data-key=addons]').click();
+    await settings.locator('.addon', { hasText: 'Speech to text' }).click();
+    const deleteModel = settings.getByRole('button', { name: 'Delete the model', exact: true });
+    const otherModel = settings.locator('.sp-other-row', { has: win.getByText('Small', { exact: true }) });
+    const removeModel = otherModel.getByRole('button', { name: 'Remove', exact: true });
+    const [canDelete, canRemove] = await Promise.all([deleteModel, removeModel].map((control) =>
+      control.waitFor({ timeout: 3000 }).then(() => true, () => false)));
+    check('the locked add-on keeps both model deletion controls', canDelete && canRemove);
+    if (canDelete && canRemove) {
+      await deleteModel.click();
+      await deleteModel.waitFor({ state: 'hidden' });
+      await removeModel.click();
+      await otherModel.waitFor({ state: 'hidden' });
+      check('both models are removed without offering a download', await ed(async () => {
+        const [base, small] = await Promise.all(['base', 'small'].map((model) => window.api.speechStatus(model)));
+        return base.size === 0 && small.size === 0;
+      }) && !await settings.getByRole('button', { name: 'Download the model' }).isVisible());
+    }
+    check('without Pro the model download IPC is locked', /part of StudyNotes Pro/.test(
+      await ed(() => window.api.speechDownload('base').catch((err) => err.message))));
+    await settings.locator('.settings-tab[data-key=about]').click();
+    await field.fill(key);
+    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+    await win.getByText('StudyNotes Pro is on – Beta tester', { exact: true }).waitFor();
     await app.close();
     // after a restart the key is still there
     ({ app, win, ed } = await launch({ tmp, env }));
@@ -117,6 +166,7 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     await win.waitForFunction(() => document.querySelector('.library'));
     const p = await ed(() => window.__app.info.pro);
     check('a test build (1.9.0-beta.6) opens everything without a key', p.pro === true && p.reason === 'test build', JSON.stringify(p));
+    check('a test build can transcribe without a key', /^fake transcript/.test(await transcribe()));
   } finally {
     await app.close().catch(() => {});
     fs.rmSync(tmp, { recursive: true, force: true });

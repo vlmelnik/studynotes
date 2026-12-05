@@ -881,11 +881,12 @@ class App {
     // with the full text and its settings.
     let list = null;
     const root = h('div', { class: 'addons' });
-    const card = ({ id, name, about, on, setOn, state, settings, icon: ic = 'star', pro = false }) => {
+    const card = ({ id, name, about, on, setOn, state, settings, lockedSettings = false, icon: ic = 'star', pro = false }) => {
       const feature = proFeature(id);
       name = feature?.name || name;
       about = about || feature?.what || '';
       const locked = !this.hasPro() && (!!feature || pro);
+      const showSettings = settings && (!locked || lockedSettings);
       const short = (about.match(/^[^.!?]*[.!?]/) || [about])[0];
       let cur = on;
       const set = (v) => {
@@ -904,14 +905,14 @@ class App {
             h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state ? state.cloneNode(true) : null),
             control()),
           h('p', { class: 'addon-about' }, about),
-          settings && !locked ? h('div', { class: 'addon-settings' }, ...settings) : null));
+          showSettings ? h('div', { class: 'addon-settings' }, ...settings) : null));
       };
       const tile = h('div', { class: 'addon', tabindex: 0, onclick: (e) => { if (!e.target.closest('.switch')) detail(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(); } },
         h('div', { class: 'addon-head' }, h('span', { class: 'addon-ic', html: icon(ic, 20) }),
           h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state || null),
           control()),
         h('small', { class: 'hint wrap' }, short),
-        settings && !locked ? h('button', { class: 'btn ghost small addon-more', onclick: (e) => { e.stopPropagation(); detail(); } }, 'Settings') : null);
+        showSettings ? h('button', { class: 'btn ghost small addon-more', onclick: (e) => { e.stopPropagation(); detail(); } }, 'Settings') : null);
       return tile;
     };
 
@@ -922,7 +923,7 @@ class App {
     const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
     const spModel = dropdown('Speech model', [], '', (v) => { sp.model = v; this.saveSettings(); spRefresh(); });
     const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.language = v; this.saveSettings(); });
-    const spBtn = h('button', { class: 'btn small' }, 'Download the model');
+    const spBtn = h('button', { class: 'btn small', hidden: true }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
     const spOthers = h('div', { class: 'sp-others', hidden: true });
     let spInfo = null;
@@ -942,7 +943,7 @@ class App {
       spLine.textContent = ok
         ? `${formatModelSize(st.size)} in the StudyNotes data folder.`
         : (meta ? `About ${formatApproxSize(meta.sizeMB)} download from Hugging Face; after that everything stays on this computer.` : 'Downloaded once from Hugging Face, then everything stays on this computer.');
-      spBtn.hidden = ok; spDel.hidden = !ok && !hasFiles;
+      spBtn.hidden = ok || !this.hasPro(); spDel.hidden = !ok && !hasFiles;
       if (spInfo) {
         const keys = Object.keys(spInfo.models).filter((k) => k !== modelKey);
         const statuses = await Promise.all(keys.map(async (k) => [k, await window.api.speechStatus(k).catch(() => null)]));
@@ -966,6 +967,7 @@ class App {
       }
     };
     spBtn.onclick = async () => {
+      if (!this.needPro('dictation')) return;
       const key = sp.model;
       spBtn.disabled = true;
       try {
@@ -991,6 +993,7 @@ class App {
     list = h('div', { class: 'addon-grid' },
       card({
         id: 'dictation', icon: 'mic',
+        lockedSettings: true,
         about: 'Recordings attached in the AI chat (lectures, voice notes; mp3, m4a, wav, ogg) become text on this computer with Whisper, and Claude works with the transcript. The model is downloaded once; nothing is sent anywhere.',
         state: spState, on: !!sp.enabled, setOn: (v) => { sp.enabled = v; this.saveSettings(); },
         settings: [

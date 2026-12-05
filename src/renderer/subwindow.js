@@ -53,12 +53,12 @@ function studyBar() {
   const mic = h('button', { class: 'icon-btn sb-btn sb-mic', title: 'Spoken note', 'aria-label': 'Spoken note', 'aria-pressed': 'false', html: icon('mic', 17) });
   mic.addEventListener('click', async () => {
     if (dictation.on) { await dictation.stop(); return; }
-    const sp = (st && st.speech) || {};
-    if (!(info.pro && info.pro.pro)) { say('Dictation – part of StudyNotes Pro'); return; }
-    if (!sp.enabled) { say('Set up dictation once with the mic in StudyNotes'); return; }
-    spoken = [];
     try {
-      await dictation.start({ settings: { speech: sp }, pro: !!(info.pro && info.pro.pro), onText: (t) => { spoken.push(t); say(spoken.join(' ').slice(-80)); },
+      const { settings, pro } = await window.api.info();
+      if (!pro?.pro) { say('Dictation – part of StudyNotes Pro'); return; }
+      if (!settings?.speech?.enabled) { say('Set up dictation once with the mic in StudyNotes'); return; }
+      spoken = [];
+      await dictation.start({ settings, pro: pro.pro, onText: (t) => { spoken.push(t); say(spoken.join(' ').slice(-80)); },
         onState: (x) => {
           if ('on' in x) { mic.classList.toggle('on', x.on); mic.setAttribute('aria-pressed', String(x.on)); if (!x.on && spoken.length) { window.api.studyNote(spoken.join(' ')); spoken = []; } }
           if ('level' in x) mic.style.setProperty('--level', String(Math.min(1, x.level * 12)));

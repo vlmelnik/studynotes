@@ -296,7 +296,7 @@ export class SearchPanel {
     this.status = h('div', { class: 'search-status' });
     this.results = h('div', { class: 'search-results' });
     // OCR for scanned PDFs: offered when the PDF has no text of its own
-    this.ocrBtn = h('button', { class: 'opt-chip ocr-btn', title: 'Recognise the text of scanned pages (German, English, Russian – on this computer) so you can search, select and highlight it; the pages stay as they are', onclick: () => this.editor.runOcr('main') }, 'Recognize text (OCR)');
+    this.ocrBtn = h('button', { class: 'opt-chip ocr-btn', title: 'Recognise the text of scanned pages (German, English, Russian – on this computer) so you can search, select and highlight it; the pages stay as they are', onclick: () => this.editor.runOcr(this.ocrSource || 'main') }, 'Recognize text (OCR)');
     this.ocrBtn.style.display = 'none';
     this.ocrState = null;
     this.el = h('div', { class: 'search-panel' },
@@ -339,21 +339,27 @@ export class SearchPanel {
     this.updateStatus(this.lastCount);
   }
 
+  get ocrSource() {
+    const page = this.editor.pages[this.editor.viewer.currentIndex];
+    return page?.kind === 'pdf' ? page.src || 'main' : null;
+  }
+
   updateStatus(count) {
     this.lastCount = count;
     const parts = [];
     if (count !== undefined) parts.push(count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`);
     for (const [n, total] of this.indexing.values()) parts.push(`indexing PDF ${n}/${total}…`);
-    const idx = this.editor.doc.textIndexes || {};
-    const main = idx.main;
-    if (main && main.complete && !Object.values(main.pages).some((s) => s && s.trim())) {
+    const src = this.ocrSource;
+    const idx = this.editor.doc.textIndexes?.[src];
+    const scanned = idx?.complete && !Object.values(idx.pages).some((s) => s && s.trim());
+    if (scanned) {
       parts.push('this PDF has no text layer (scanned) – only typed notes are searchable');
     }
-    const scanned = !!(main && main.complete && !Object.values(main.pages).some((s) => s && s.trim()));
-    const partly = !!(this.editor.doc.ocr && this.editor.doc.ocr.main && Object.keys(this.editor.doc.ocr.main.pages).length);
+    const ocr = this.editor.doc.ocr?.[src];
+    const partly = ocr && Object.keys(ocr.pages).length;
     if (this.ocrState) parts.push(`recognising text ${this.ocrState[0]}/${this.ocrState[1]}…`);
     const showOcr = this.editor.app.info?.platform !== 'web' &&
-      (scanned || partly || this.ocrState || (main && main.complete && Object.values(main.pages).some((s) => !s || !String(s).trim())));
+      (scanned || partly || this.ocrState || (idx?.complete && Object.values(idx.pages).some((s) => !s || !String(s).trim())));
     this.ocrBtn.style.display = showOcr ? '' : 'none';
     this.ocrBtn.textContent = this.ocrState ? 'Stop' : 'Recognize text (OCR)';
     this.status.textContent = parts.join(' · ');

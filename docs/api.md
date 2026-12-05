@@ -152,6 +152,7 @@ back into the PDF file itself.
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
 | `setProKey` | `key` | `{ pro, reason, name?, expires? }` | Saves a StudyNotes Pro key and returns what it unlocks (checked offline). | desktop-only |
+| `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after a key is saved or removed. | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
 | `removeFont` | `file` | file names | Deletes one of the user's fonts. | desktop-only |
@@ -183,9 +184,9 @@ Each method registers a listener and returns nothing. They are plain
 | `chatSend` | `id`, `{ prompt, sessionId, model, bin, attachments? }` | `true` | One chat turn with Claude Code; events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
 | `speechInfo` | – | `{ models, details, languages }` | Speech-to-text models (`base`, `small`, `medium`, `large-v3-turbo`, `distil-small-en`), their metadata (`name`, `label`, `sizeMB`, `multilingual`) and languages. | desktop-only |
 | `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
-| `speechDownload` | `model`, `progressId` | status | Downloads a model once (progress through `onSpeechProgress`). | desktop-only |
+| `speechDownload` | `model`, `progressId` | status | Downloads a model once with Pro (progress through `onSpeechProgress`). | desktop-only |
 | `speechRemove` | `model` | – | Deletes a downloaded model. | desktop-only |
-| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ model, language }`, `progressId` | text | Transcribes on this computer (Whisper). | needed |
+| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ model, language }`, `progressId` | text | Transcribes on this computer with Pro (Whisper). | needed |
 | `onSpeechProgress` | `(id, fraction, file)` | – | Download progress. | desktop-only |
 | `stickerPack` | link or name | `{ name, title, stickers: [{ file, emoji, kind, w, h }] }` | A Telegram sticker pack through the StudyNotes worker; kept in userData/stickers. | needed |
 | `stickerPicture` | file id | `{ bytes, mime }` | One sticker picture (kept after the first download). | needed |

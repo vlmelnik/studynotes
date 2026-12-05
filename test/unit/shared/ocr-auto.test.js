@@ -28,6 +28,8 @@ test('automatic OCR warns once about damaged models across scanned PDFs', async 
   });
   const { Editor } = module.exports;
   const scan = () => ({
+    pendingOcr: new Set(),
+    drainAutoOcr: Editor.prototype.drainAutoOcr,
     app: { hasPro: () => false },
     doc: { textIndexes: { main: { pages: { 1: '' } } } },
     pages: [{ kind: 'pdf', pdfPage: 1 }],

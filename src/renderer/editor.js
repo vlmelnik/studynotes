@@ -86,6 +86,7 @@ const yMid = (st) => { const r = yRange(st); return (r[0] + r[1]) / 2; };
 
 export class Editor {
   constructor(app, doc) {
+    this.pendingOcr = new Set();
     this.app = app;
     this.doc = doc; // { rel, nb, pdfs: Map, pages: {id: data}, textIndexes: {src: index} }
     this.settings = app.settings;
@@ -568,6 +569,7 @@ export class Editor {
     this.destroyed = true;
     this.saveSoon.cancel();
     this.indexingStopped = true;
+    this.pendingOcr.clear();
     if (this._ocrRun) this._ocrRun.stop = true;
     this.tools.clearSelection(true);
     this.tools.laser.destroy();
@@ -1161,6 +1163,7 @@ export class Editor {
       clearTimeout(this._badgeT);
       this._badgeT = setTimeout(() => this.pageBadge.classList.remove('show'), 1400);
       this.sidebar.setActive(i);
+      if (this.el.classList.contains('searching')) this.searchPanel.updateStatus(this.searchPanel.lastCount);
     }
     if (!this.readOnly) {
       this.nbDirty = true;
@@ -1698,17 +1701,37 @@ export class Editor {
   // the highlighter work on the scan afterwards. Calling it again stops it.
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
-  async autoOcr(src = 'main') {
-    if (this.isBoard || this._ocrRun || this.destroyed || this.app.info?.platform === 'web') return;
-    const idx = this.doc.textIndexes && this.doc.textIndexes[src];
-    const ocr = this.doc.ocr && this.doc.ocr[src];
-    if (!idx) return;
-    const used = [...new Set(this.pages.filter((p) => p.kind === 'pdf' && (p.src || 'main') === src).map((p) => p.pdfPage))];
-    if (!used.some((n) => idx.pages[n] !== undefined && !String(idx.pages[n]).trim() && !(ocr && ocr.pages && ocr.pages[n]))) return;
-    const st = await window.api.ocrStatus().catch(() => null);
-    if (!st) return;
-    if (!st.installed) { warnOcrData(true); return; }
-    this.runOcr(src, { auto: true });
+  autoOcr(src = 'main') {
+    if (this.isBoard || this.destroyed || this.app.info?.platform === 'web') return;
+    this.pendingOcr.add(src);
+    return this.drainAutoOcr();
+  }
+
+  async drainAutoOcr() {
+    if (this.drainingOcr) return;
+    this.drainingOcr = true;
+    try {
+      for (const src of this.pendingOcr) {
+        if (this._ocrRun || this.destroyed) break;
+        this.pendingOcr.delete(src);
+        const idx = this.doc.textIndexes?.[src];
+        const ocr = this.doc.ocr?.[src];
+        const needsOcr = idx && this.pages.some((p) => p.kind === 'pdf' && (p.src || 'main') === src &&
+          idx.pages[p.pdfPage] !== undefined && !String(idx.pages[p.pdfPage]).trim() && !ocr?.pages?.[p.pdfPage]);
+        if (!needsOcr) continue;
+        const st = await window.api.ocrStatus().catch(() => null);
+        if (!st) continue;
+        if (!st.installed) { warnOcrData(true); continue; }
+        if (this._ocrRun) {
+          // A manual run may have started while checking the OCR data.
+          if (!this.destroyed) this.pendingOcr.add(src);
+          break;
+        }
+        await this.runOcr(src, { auto: true });
+      }
+    } finally {
+      this.drainingOcr = false;
+    }
   }
 
   async runOcr(src = 'main', { auto = false } = {}) {
@@ -1717,6 +1740,7 @@ export class Editor {
     const pdf = this.doc.pdfs.get(src);
     if (!pdf) { if (!auto) toast('The PDF is still loading – try again in a moment'); return; }
     if (!auto && !(await ensureOcr())) return; // (built in; missing only in a damaged install)
+    if (this._ocrRun || this.destroyed) return;
     const run = { stop: false };
     this._ocrRun = run;
     this.doc.ocr = this.doc.ocr || {};
@@ -1765,7 +1789,6 @@ export class Editor {
         if (found && found % 5 === 0) await save();
       }
     } finally {
-      this._ocrRun = null;
       if (!this.destroyed) {
         if (found) await save();
         if (!run.stop && !failed) idx.complete = used.every((n) => idx.pages[n] !== undefined);
@@ -1774,6 +1797,8 @@ export class Editor {
         if (found && !auto) toast(`Text recognised on ${found} page${found === 1 ? '' : 's'}${run.stop ? ' (stopped)' : ''}`, { timeout: 4000 });
         else if (!failed && !auto) toast(run.stop ? 'Text recognition stopped' : 'Nothing to recognise – every page already has text', { timeout: 3000 });
       }
+      this._ocrRun = null;
+      this.drainAutoOcr();
     }
   }
 
