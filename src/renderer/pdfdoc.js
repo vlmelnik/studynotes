@@ -6,7 +6,9 @@ import { libUrl } from './lib-url.js';
 import { extensions } from './extensions.js';
 import { imageRects } from '../shared/pdf-images.js';
 
-const appAsset = (p) => new URL(p, document.baseURI).href;
+const appAsset = (p) => (typeof URL === 'function' && typeof document !== 'undefined' && document.baseURI
+  ? new URL(p, document.baseURI).href
+  : `sn://app/${p}`);
 pdfjs.GlobalWorkerOptions.workerSrc = appAsset('pdf.worker.min.mjs');
 export const Util = pdfjs.Util;
 export const TextLayer = pdfjs.TextLayer;

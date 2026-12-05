@@ -11,6 +11,7 @@ import { TextBar, sizeControl, TEXT_SIZES } from './textbar.js';
 import { loadFormFields, signatureDialog, fillBar } from './fill-sign.js';
 import { PdfDoc, isCancel, Util } from './pdfdoc.js';
 import { recognizePage, ensureOcr, layoutFromOcr } from './ocr.js';
+import { OCR_DATA_ERROR, OCR_TIMEOUT_ERROR } from '../shared/ocr-errors.js';
 import { forgetLayouts } from './pdf-text.js';
 import { normalize, fold } from '../main/search.js';
 import { round2, BOX_SHAPES, LINE_SHAPES, mapCuts, strokeHit } from '../shared/geometry.js';
@@ -34,6 +35,13 @@ import { commands, toolBindings, binding } from '../shared/shortcuts.js';
 const EMPTY = Object.freeze({ strokes: Object.freeze([]), texts: Object.freeze([]), items: Object.freeze([]) });
 const UNDO_LIMIT = 300;
 const READONLY_TOOLS = new Set(['hand', 'laser']);
+let warnedAutoOcr = false;
+
+function warnOcrData(auto) {
+  if (auto && warnedAutoOcr) return;
+  if (auto) warnedAutoOcr = true;
+  toast(OCR_DATA_ERROR, { error: true, timeout: 7000 });
+}
 
 export const PALETTE = [
   '#1c1c1e', '#5b5b60', '#9a9a9f', '#ffffff', '#8b5a2b', '#d62828', '#e07a10', '#f2c200',
@@ -1677,7 +1685,8 @@ export class Editor {
     const used = [...new Set(this.pages.filter((p) => p.kind === 'pdf' && (p.src || 'main') === src).map((p) => p.pdfPage))];
     if (!used.some((n) => idx.pages[n] !== undefined && !String(idx.pages[n]).trim() && !(ocr && ocr.pages && ocr.pages[n]))) return;
     const st = await window.api.ocrStatus().catch(() => null);
-    if (!st || !st.installed) return; // (no recognition here: the Recognize button offers it)
+    if (!st) return;
+    if (!st.installed) { warnOcrData(true); return; }
     this.runOcr(src, { auto: true });
   }
 
@@ -1719,6 +1728,17 @@ export class Editor {
           forgetLayouts(this.pages.filter((p) => p.kind === 'pdf' && (p.src || 'main') === src && p.pdfPage === n));
         } catch (err) {
           if (isCancel(err)) break;
+          const message = errorText(err);
+          if (message === OCR_DATA_ERROR) {
+            failed++;
+            warnOcrData(auto);
+            break;
+          }
+          if (message === OCR_TIMEOUT_ERROR) {
+            failed++;
+            if (!auto) toast(message, { error: true, timeout: 7000 });
+            break;
+          }
           console.error('OCR failed on page', n, err);
           if (++failed >= 3 && !found) { if (!auto) toast('Text recognition is not available: ' + (err.message || err), { error: true, timeout: 7000 }); break; }
         }

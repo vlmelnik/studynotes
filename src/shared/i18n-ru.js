@@ -1,4 +1,6 @@
 'use strict';
+
+const { OCR_DATA_ERROR, OCR_TIMEOUT_ERROR } = require('./ocr-errors');
 // Russian interface texts. Keys are the English texts exactly as shown.
 // `patterns` translate texts with numbers or names in them.
 
@@ -299,12 +301,11 @@ const words = {
   'Export handwriting as text (the PDF can be searched and copied)': 'Экспортировать рукописный текст как текст (в PDF можно искать и копировать)',
   'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.': 'В Windows не установлено распознавание рукописного ввода. Добавьте: Параметры Windows → Время и язык → Язык → (язык) → Параметры → Рукописный ввод.',
   'Handwriting recognition uses the recognizer built into Windows': 'Распознавание рукописного текста использует встроенную функцию Windows',
-  'The text recognition data is missing – please reinstall StudyNotes': 'Нет данных для распознавания текста – переустановите StudyNotes',
-  'Language data missing – please reinstall StudyNotes': 'Нет языковых данных – переустановите StudyNotes',
+  [OCR_DATA_ERROR]: 'Данные для распознавания текста отсутствуют или повреждены – переустановите StudyNotes',
   'Text recognition is already running on this page': 'Распознавание текста на этой странице уже идёт',
   'The area is too large to read – select a smaller part of the page': 'Область слишком большая для распознавания – выделите часть страницы поменьше',
   'The area is too large to clean – select a smaller part of the page': 'Область слишком большая для очистки – выделите часть страницы поменьше',
-  'Text recognition did not answer – please try again': 'Распознавание текста не ответило – попробуйте ещё раз',
+  [OCR_TIMEOUT_ERROR]: 'Распознавание текста не ответило – попробуйте ещё раз',
   'Handwriting recognition took too long': 'Распознавание рукописного текста заняло слишком много времени',
   'Handwriting recognition failed': 'Не удалось распознать рукописный текст',
   'Scribbling also erases text': 'Зачёркивание стирает и текст',

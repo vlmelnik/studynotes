@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const { REPO, LATEST, channelFor, newer, pickInstaller, fetchInstaller } = require('../shared/app-releases');
-const UPDATE_WORKER_URL = null;
+// The StudyNotes server (tools/stats-worker): the daily check goes through it only after the agreement (src/main/main.js) and falls back to GitHub
+const UPDATE_WORKER_URL = 'https://studynotes-stats.studynotes-vlmelnik.workers.dev';
 
 function validWorkerInstaller(inst, channel) {
   if (typeof inst?.version !== 'string' || inst.version !== inst.version.trim() ||

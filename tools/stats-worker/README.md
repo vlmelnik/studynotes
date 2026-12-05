@@ -1,6 +1,6 @@
 # StudyNotes update and statistics Worker
 
-The app's `UPDATE_WORKER_URL` is `null`, so shipped builds use GitHub directly. This Worker is a deployment skeleton.
+The app's `UPDATE_WORKER_URL` points to the deployed Worker. Windows builds use it for the daily update check after the user accepted the agreement, and fall back to GitHub when it does not answer.
 
 ## Endpoints
 
