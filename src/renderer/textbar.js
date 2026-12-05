@@ -76,9 +76,9 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
   ctl.addEventListener('pointerenter', keepOpen);
   // Rebuilding the bar can put a new field under a stationary pointer.
   ctl.addEventListener('pointermove', (e) => {
-    if (hovered) return;
+    if (hovered || e.altKey) return;
     hovered = true;
-    if (!e.buttons && !e.altKey && !isMenuOpen()) open();
+    if (!e.buttons && !isMenuOpen()) open();
   });
   ctl.addEventListener('pointerleave', () => { hovered = false; leave(); });
   input.addEventListener('contextmenu', (e) => {
@@ -117,6 +117,7 @@ export class TextBar {
     // Keep the text selection when clicking buttons (inputs still get focus).
     this.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input, select')) e.preventDefault(); });
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.boxButton = h('button', { title: 'Text box style', 'aria-label': 'Text box style' });
     this.target = null; // { pageId, ids, editing }
     this.raf = 0;
   }
@@ -146,8 +147,11 @@ export class TextBar {
 
   update() {
     const t = this.currentTarget();
+    const previous = this.target;
     this.target = t;
     if (!t) { this.hide(); return; }
+    if (this.customBoxMenu && (previous?.pageId !== t.pageId || previous.editing !== t.editing ||
+      previous.ids.length !== t.ids.length || previous.ids.some((id, i) => id !== t.ids[i]))) closeMenuIn(this.el);
     const texts = this.editor.pageData(t.pageId).texts.filter((x) => t.ids.includes(x.id));
     if (!texts.length) { this.hide(); return; }
     this.render(texts, t);
@@ -199,7 +203,11 @@ export class TextBar {
       onclick: (e) => this.fontMenu(e.currentTarget, v.ff, (ff) => apply({ ff })),
     }, (FONTS[v.ff] || FONTS[DEFAULT_FONT]).label);
 
-    closeMenuIn(this.el);
+    // The Custom box menu applies several changes in a row from the same anchor.
+    closeMenuIn(this.el, this.customBoxMenu?.menu);
+    this.boxButton.className = 'tb-btn tb-box' + (v.box ? ' active' : '');
+    this.boxButton.onclick = () => this.boxMenu(this.boxButton, v.box, (box) => apply({ box }));
+    this.boxButton.replaceChildren(swatch(v.box));
     this.el.replaceChildren(
       colorBtn,
       size,
@@ -221,7 +229,7 @@ export class TextBar {
         ed.toast('Now select the text that should get this style');
       }, !!ed.formatPainter),
       btn('matchDoc', v.fx ? 'Matched to the document (soft like the scan) – click for sharp text' : 'Match the document: make the text as soft as the scan around it', () => apply({ fx: !v.fx }), v.fx),
-      h('button', { class: 'tb-btn tb-box' + (v.box ? ' active' : ''), title: 'Text box style', 'aria-label': 'Text box style', onclick: (e) => this.boxMenu(e.currentTarget, v.box, (box) => apply({ box })) }, swatch(v.box)),
+      this.boxButton,
       sep(),
       // several boxes selected (e.g. recognised lines): make them one
       ...(this.target && this.target.ids.length > 1 ? [btn('combine', 'Combine into one text box', () => this.boxAction('combine'), false, 'combine')] : []),
@@ -230,6 +238,7 @@ export class TextBar {
       btn('trash', 'Delete', () => this.boxAction('delete'), false, 'danger'),
       btn('more', 'More', (e) => this.moreMenu(e.currentTarget)),
     );
+    this.customBoxMenu?.refresh(v.box);
   }
 
   // Under the box; above it when there is no room below.
@@ -283,7 +292,13 @@ export class TextBar {
     const same = (a, b) => (!a && !b) || (a && b && (a.bg || null) === (b.bg || null) && (a.bc || null) === (b.bc || null) && (a.br || 0) === (b.br || 0));
     const body = h('div', { class: 'box-body' });
     const tabs = h('div', { class: 'box-tabs' });
+    const customMenu = { menu: m, refresh(box) {
+      if (same(current, box)) return;
+      current = box;
+      show('custom');
+    } };
     const show = (which) => {
+      this.customBoxMenu = which === 'custom' ? customMenu : null;
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === which));
       body.replaceChildren(which === 'presets' ? presets() : custom());
     };
@@ -300,13 +315,14 @@ export class TextBar {
         h('label', { class: 'box-dot custom', title: 'Any colour' }, h('input', { type: 'color', value: cur[key] || '#ffffff', onchange: (e) => { cur[key] = e.target.value; done(); } })));
       const corners = h('div', { class: 'box-row' }, h('span', { class: 'box-label' }, 'Corners'),
         ...[['Square', 0], ['Round', 6], ['Extra round', 14]].map(([l, r]) => h('button', { class: 'box-chip' + (cur.br === r ? ' on' : ''), onclick: () => { cur.br = r; done(); } }, l)));
-      const done = () => { pick(cur.bg || cur.bc ? { ...cur } : null); current = cur.bg || cur.bc ? { ...cur } : null; show('custom'); };
+      const done = () => pick(cur.bg || cur.bc ? { ...cur } : null);
       return h('div', {}, row('Fill', 'bg'), row('Border', 'bc'), corners);
     };
     tabs.append(
       h('button', { dataset: { tab: 'presets' }, onclick: () => show('presets') }, 'Presets'),
       h('button', { dataset: { tab: 'custom' }, onclick: () => show('custom') }, 'Custom'));
     m.append(h('div', { class: 'box-title' }, 'Text box style'), tabs, body);
+    m.addEventListener('menuclose', () => { this.customBoxMenu = null; });
     show('presets');
   }
 

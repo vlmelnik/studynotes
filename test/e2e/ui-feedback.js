@@ -99,8 +99,16 @@ const { at } = require('./harness/page');
     await win.mouse.move(...point);
     check('the size list closes when the pointer leaves', await sizeMenu.waitFor({ state: 'detached', timeout: 1500 }).then(() => true, () => false));
     await win.keyboard.press('Escape');
-    await win.mouse.down();
+    await win.keyboard.down('Alt');
+    await size.hover();
+    check('entering the size field with Alt held keeps its list closed', await sizeMenu.count() === 0);
+    await win.keyboard.up('Alt');
     const r = await size.boundingBox();
+    await win.mouse.move(r.x + 5, r.y + r.height / 2);
+    check('the size list opens after releasing Alt and moving within the field', await sizeMenu.count() === 1);
+    await win.keyboard.press('Escape');
+    await win.mouse.move(...point);
+    await win.mouse.down();
     await win.mouse.move(r.x + 5, r.y + r.height / 2);
     check('a held drawing pointer does not open the size menu', await sizeMenu.count() === 0);
     await win.mouse.up();
@@ -121,6 +129,19 @@ const { at } = require('./harness/page');
     await win.waitForFunction(() => window.__app.toolState.pen.size === 5.5);
     check('the wheel increments the size field', await size.inputValue() === '5.5');
 
+    await ed(() => window.__app.active.aiPanel.open());
+    await win.locator('.ai-panel').waitFor();
+    await win.mouse.move(...point);
+    await size.hover();
+    await sizeMenu.getByRole('menuitem').first().hover();
+    await win.setViewportSize({ width: 900, height: 640 });
+    const overflowSize = win.locator('.tool-options .bar-more-pop:not(.open) .tool-size');
+    await overflowSize.waitFor({ state: 'attached' });
+    check('resizing closes the size list when its field moves into collapsed More', await sizeMenu.count() === 0);
+    await win.keyboard.press('Escape');
+    await win.setViewportSize({ width: 1500, height: 940 });
+    await ed(() => window.__app.active.aiPanel.close());
+
     await win.mouse.move(...point);
     await size.hover();
     await sizeMenu.waitFor();
@@ -140,6 +161,10 @@ const { at } = require('./harness/page');
     const fillMenu = win.locator('.menu .color-grid');
     await size.hover();
     check('hovering shape size preserves the Fill menu', await fillMenu.count() === 1 && await sizeMenu.count() === 0);
+    await fillMenu.locator('button[title="#fff6c8"]').click();
+    check('choosing a shape fill applies it and dismisses the Fill menu', await fillMenu.count() === 0 &&
+      await ed(() => window.__app.toolState.shape.fill) === '#fff6c8');
+    await win.locator('.tool-options .fill-chip').click();
     await size.click({ button: 'right' });
     check('the size field context menu can replace the Fill menu', await fillMenu.count() === 0 && await sizeMenu.count() === 1);
     await win.keyboard.press('Escape');
@@ -162,6 +187,31 @@ const { at } = require('./harness/page');
     await win.locator('.text-bar .tb-font').waitFor();
     await shot('text-controls');
 
+    const textBar = win.locator('.text-bar');
+    const boxMenu = win.locator('.box-menu');
+    const checkCustomBox = async (mode, fill) => {
+      await textBar.locator('.tb-box').click();
+      await boxMenu.getByRole('button', { name: 'Custom', exact: true }).click();
+      await boxMenu.locator(`.box-row:nth-child(1) button[title="${fill}"]`).click();
+      const staysOpen = await boxMenu.locator(`.box-row:nth-child(1) button.on[title="${fill}"]`).count() === 1;
+      if (staysOpen) {
+        await boxMenu.locator('.box-row:nth-child(2) button[title="#3c4150"]').click();
+        await boxMenu.getByRole('button', { name: 'Extra round', exact: true }).click();
+      }
+      const style = await ed(() => {
+        const e = window.__app.active;
+        const { bg, bc, br } = e.pageData(e.textBar.target.pageId).texts[0];
+        return [bg, bc, br];
+      });
+      check(`Custom stays open for fill, border and corner changes while ${mode}`, staysOpen &&
+        await boxMenu.locator('.box-chip.on', { hasText: 'Extra round' }).count() === 1 &&
+        style[0] === fill && style[1] === '#3c4150' && style[2] === 14);
+      // Dismiss without blurring the edited text or invoking a toolbar action.
+      await textBar.dispatchEvent('pointerdown');
+      await win.mouse.move(...point);
+    };
+    await checkCustomBox('selected', '#fff6c8');
+
     const textSize = win.locator('.text-bar .tb-size');
     for (const [trigger, content] of [
       ['.tb-font', '.font-menu'], ['.tb-color', '.menu .color-grid'],
@@ -178,12 +228,32 @@ const { at } = require('./harness/page');
         e.tools.select(0, id, new Set(), new Set(e.pageData(id).texts.map((t) => t.id)));
       });
     }
+    await textBar.locator('.tb-color').click();
+    await fillMenu.locator('button[title="#d62828"]').click();
+    check('choosing a text colour applies it and dismisses the colour menu', await fillMenu.count() === 0 &&
+      await ed(() => window.__app.toolState.pen.color) === '#d62828');
+    await textBar.locator('.tb-font').click();
+    const fontMenu = win.locator('.font-menu');
+    await fontMenu.getByRole('searchbox').fill('caveat');
+    check('typing in font search keeps the menu open and filters choices',
+      await fontMenu.getByRole('menuitem', { name: 'Caveat (handwriting)', exact: true }).isVisible() &&
+      await fontMenu.locator('.menu-item[hidden]', { hasText: 'Calibri style' }).count() === 1);
+    await fontMenu.getByRole('searchbox').press('Enter');
+    check('choosing the filtered font applies it and dismisses the font menu', await fontMenu.count() === 0 &&
+      await ed(() => window.__app.toolState.text.ff) === 'caveat');
+    await textBar.getByRole('button', { name: 'More', exact: true }).click();
+    const pasteFormatting = await ed(() => window.__app.settings.pasteFormatting);
+    await win.getByRole('menuitem', { name: 'Paste formatting as plain text' }).click();
+    check('choosing a text More option applies it and dismisses the menu', await win.locator('.menu').count() === 0 &&
+      await ed(() => window.__app.settings.pasteFormatting) === !pasteFormatting);
+
     await ed(() => {
       const e = window.__app.active;
       const { pageId, ids } = e.textBar.target;
       e.setTool('text');
       e.editText(pageId, ids[0]);
     });
+    await checkCustomBox('editing', '#ffd9cf');
     await textSize.hover();
     check('hovering the text size keeps focus in the text box', await sizeMenu.count() === 1 &&
       await ed(() => document.activeElement.matches('.textbox[contenteditable=true]')));

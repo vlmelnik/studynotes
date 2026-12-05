@@ -55,8 +55,8 @@ let openMenuAnchor = null;
 
 export function isMenuOpen() { return !!openMenu?.isConnected; }
 
-export function closeMenuIn(container) {
-  if (openMenuAnchor && container.contains(openMenuAnchor)) closeMenu();
+export function closeMenuIn(container, except) {
+  if (openMenu !== except && openMenuAnchor && container.contains(openMenuAnchor)) closeMenu();
 }
 
 export function closeMenu() {
@@ -456,8 +456,10 @@ export function describeKey(k) {
  * (the parts keep their handlers). Called again after a resize it starts over.
  */
 export function fitBar(bar, max) {
+  const anchor = bar.contains(openMenuAnchor) ? openMenuAnchor : null;
   const old = bar.querySelector(':scope > .bar-more');
   if (old) { for (const c of [...old._pop.children]) bar.insertBefore(c, old); old._pop.remove(); old.remove(); }
+  if (anchor && !anchor.isConnected) closeMenu();
   if (!max || bar.scrollWidth <= max + 1) return;
   const pop = h('div', { class: 'bar-more-pop' });
   const more = h('button', { class: 'icon-btn sm bar-more', title: 'More', 'aria-label': 'More tools', 'aria-expanded': 'false', html: icon('more', 18) });
@@ -472,4 +474,5 @@ export function fitBar(bar, max) {
   while (kids().length && /(^|\s)(sep|opt-sep|mini-sep)(\s|$)/.test(kids().pop().className)) pop.prepend(kids().pop());
   while (pop.firstChild && /(^|\s)(sep|opt-sep|mini-sep)(\s|$)/.test(pop.firstChild.className)) pop.firstChild.remove();
   bar.append(pop);
+  if (anchor && !anchor.checkVisibility({ visibilityProperty: true })) closeMenu();
 }
