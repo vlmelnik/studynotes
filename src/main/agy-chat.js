@@ -15,8 +15,9 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const { spawn, execFileSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const { INSTRUCTIONS, TOOLS } = require('../shared/mcp-tools');
+const { ChatRunner, findBin, killTree } = require('./chat-runner');
 
 const MCP_NAME = 'studynotes';
 const OUR_TOOL = /^mcp_studynotes_/;
@@ -24,14 +25,9 @@ const OUR_TOOL = /^mcp_studynotes_/;
 const OURS = new Set(TOOLS.map((t) => 'mcp_studynotes_' + t.name));
 
 function findAgy(configured) {
-  const tries = [];
-  if (configured) tries.push(configured);
-  if (process.env.STUDYNOTES_AGY_BIN) tries.push(process.env.STUDYNOTES_AGY_BIN);
-  const names = process.platform === 'win32' ? ['agy.exe', 'agy.cmd'] : ['agy'];
-  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) for (const n of names) tries.push(path.join(dir, n));
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) tries.push(path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe'));
-  tries.push(path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy'));
-  return tries.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
+  const local = path.join(os.homedir(), '.local', 'bin', 'agy');
+  const installed = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
+  return findBin('agy', configured, process.platform === 'win32' ? [installed, local + '.exe'] : [local]);
 }
 
 /** `agy models` output → the Gemini models [{ id, name }] (other providers' models left out). */
@@ -60,23 +56,13 @@ function permission(params) {
   return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
 }
 
-// .cmd files (npm installs) need the Windows shell; the arguments here never come from the user
-function launch(bin, args, opts) {
-  if (process.platform === 'win32' && /\.cmd$/i.test(bin)) return spawn('cmd.exe', ['/d', '/s', '/c', `"${bin}" ${args.join(' ')}`], { ...opts, windowsVerbatimArguments: true });
-  return spawn(bin, args, opts);
-}
-
-// agy and the MCP bridge it started: the whole tree goes
-function killTree(p) {
-  if (!p || p.exitCode != null) return;
-  if (process.platform === 'win32') { try { spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } } else { try { p.kill(); } catch { /* gone */ } }
-}
-
-class AgyChat {
+class AgyChat extends ChatRunner {
   /** dir: a folder of its own; bridge: () => the MCP server entry { command, args, env }; launcher: tests */
   constructor({ dir, bridge, launcher }) {
-    this.dir = dir; this.bridge = bridge; this.runs = new Map(); this.fake = !!launcher;
-    this.launch = launcher || ((args, opts) => launch(opts.bin, args, opts));
+    super();
+    this.dir = dir;
+    this.bridge = bridge;
+    this.launcher = launcher;
   }
 
   info(configured) {
@@ -91,23 +77,13 @@ class AgyChat {
   }
 
   async send(id, { prompt, sessionId, model, bin: configured, attachments }, emit) {
-    const bin = this.fake ? configured : findAgy(configured);
+    const bin = this.launcher ? configured : findAgy(configured);
     if (!bin) { emit({ kind: 'done', error: 'Antigravity was not found. Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account, or set its path in Settings → AI assistant.' }); return; }
     await fsp.mkdir(this.dir, { recursive: true });
-    const p = this.launch(['acp'], { bin, cwd: this.dir, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    this.runs.set(id, p);
-    let buf = '', err = '', text = '', finished = false, session = null, n = 0;
+    let text = '', n = 0;
     const waiting = new Map();
     const flush = () => { if (text.trim()) emit({ kind: 'text', text: text.trim() }); text = ''; };
-    const finish = (e) => {
-      if (finished) return;
-      finished = true; flush(); this.runs.delete(id);
-      for (const [, w] of waiting) w.reject(new Error('stopped'));
-      try { p.stdin.end(); } catch { /* gone */ }
-      killTree(p);
-      emit({ kind: 'done', sessionId: session, ...e });
-    };
-    const write = (m) => { try { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); } catch { /* gone */ } };
+    const write = (m) => { try { turn.process.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); } catch { /* gone */ } };
     // set-up calls have a time limit (a stalled sign-in must not hang the chat); the turn itself has none – Stop ends it
     const call = (method, params, ms = 60000) => new Promise((resolve, reject) => {
       const i = ++n;
@@ -116,14 +92,15 @@ class AgyChat {
       write({ id: i, method, params });
     });
     let live = false; // (a loaded session replays its history first: not shown again)
-    p.on('error', (e) => finish({ error: 'Antigravity could not be started: ' + e.message }));
-    p.stderr.on('data', (c) => { err = (err + c).slice(-2000); });
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', (c) => {
-      buf += c;
-      for (let i; (i = buf.indexOf('\n')) >= 0;) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        let m; try { m = JSON.parse(line); } catch { continue; }
+    const turn = this.run({
+      id, name: 'Antigravity', bin, args: ['acp'], cwd: this.dir, emit, launcher: this.launcher,
+      onFinish(p) {
+        flush();
+        for (const w of waiting.values()) w.reject(new Error('stopped'));
+        try { p.stdin.end(); } catch { /* gone */ }
+        killTree(p);
+      },
+      onEvent(m) {
         if (m.id != null && !m.method && waiting.has(m.id)) {
           const w = waiting.get(m.id); waiting.delete(m.id);
           if (m.error) w.reject(new Error(m.error.message || 'Antigravity failed')); else w.resolve(m.result || {});
@@ -135,24 +112,23 @@ class AgyChat {
           if (!OUR_TOOL.test(String(tc.name || tc.title || ''))) { flush(); emit({ kind: 'text', text: `⚠ Gemini wanted to use "${tc.title || tc.name || 'a tool'}" – here it may only use the StudyNotes tools. Ask again, or rephrase.` }); }
         } else if (m.method === 'session/update' && live) {
           const ev = acpUpdate(m.params && m.params.update);
-          if (!ev) continue;
+          if (!ev) return;
           if (ev.kind === 'chunk') text += ev.text;
           else if (ev.kind !== 'tool' || OUR_TOOL.test(String(m.params.update.name || ''))) { flush(); emit(ev); }
         } else if (m.id != null && m.method) write({ id: m.id, error: { code: -32601, message: 'not supported' } }); // (no files or terminal for the agent)
-      }
+      },
     });
-    p.on('close', (code) => finish(code ? { error: (err.trim().split('\n').slice(-3).join('\n')) || `Antigravity stopped (exit code ${code}).` } : {}));
-    p.stdin.on('error', () => {});
     try {
       await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
       const mcpServers = acpMcp(this.bridge());
       if (sessionId && /^[\w-]+$/.test(sessionId)) {
-        try { await call('session/load', { sessionId, cwd: this.dir, mcpServers }); session = sessionId; } catch (e) { if (finished) throw e; /* gone: a new one */ }
+        try { await call('session/load', { sessionId, cwd: this.dir, mcpServers }); turn.sessionId = sessionId; } catch (e) { if (turn.finished) throw e; /* gone: a new one */ }
       }
-      if (!session) {
-        session = (await call('session/new', { cwd: this.dir, mcpServers })).sessionId;
-        emit({ kind: 'session', sessionId: session });
+      if (!turn.sessionId) {
+        turn.sessionId = (await call('session/new', { cwd: this.dir, mcpServers })).sessionId;
+        emit({ kind: 'session', sessionId: turn.sessionId });
       }
+      const session = turn.sessionId;
       if (model && /^[\w.-]+$/.test(model)) await call('session/set_model', { sessionId: session, modelId: model }).catch(() => {});
       // (the instructions go with the first message of a conversation)
       const intro = sessionId === session ? '' : `You are working inside StudyNotes, the user's note-taking app. ${INSTRUCTIONS}\nUse only the StudyNotes tools (MCP server "studynotes"); other tools are refused.\n\n`;
@@ -162,15 +138,8 @@ class AgyChat {
       }
       live = true;
       const r = await call('session/prompt', { sessionId: session, prompt: blocks }, 0);
-      finish(r.stopReason === 'refusal' ? { error: 'Gemini refused to answer.' } : {});
-    } catch (e) { finish(e.message === 'stopped' ? {} : { error: e.message }); }
-  }
-
-  stop(id) {
-    const p = this.runs.get(id);
-    if (!p) return;
-    this.runs.delete(id);
-    killTree(p);
+      turn.finish(r.stopReason === 'refusal' ? { error: 'Gemini refused to answer.' } : {});
+    } catch (e) { turn.finish(e.message === 'stopped' ? {} : { error: e.message }); }
   }
 }
 
