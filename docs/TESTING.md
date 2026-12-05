@@ -70,10 +70,34 @@ A green suite is not proof for code paths it does not reach.
 
 ## What CI runs
 
-On every push and pull request:
+### Pull requests and pushes (`.github/workflows/ci.yml`)
+
+On every push and pull request (except `upload/**` branches):
 
 - `linux`: `npm ci`, `npm test`, `npm run build`, smoke e2e under `xvfb-run`.
 - `windows`: `npm ci`, `npm test`.
+- `guest-service`: unit tests and dry-run build for the guest-contribution connector (`guest-contrib/**` PRs use the offline `guest-sandbox` job instead).
 
-CI does not run the full `npm run test:e2e`, so run it locally for larger UI
-changes.
+### Nightly and on-demand full e2e (`.github/workflows/e2e-full.yml`)
+
+The full `npm run test:e2e` suite runs on `ubuntu-latest` under
+`xvfb-run -a -s "-screen 0 1600x1000x24"` with `poppler-utils` installed. Each
+suite runs in isolation without stopping at the first failure, writes a
+suite-by-suite pass/fail table to the workflow's job summary, and uploads
+`test/out` (per-suite logs, `e2e-results.json`, and screenshots) as an artifact
+when any suite fails.
+
+When it runs:
+
+- **Nightly:** automatically at 03:00 UTC via `schedule`.
+- **On a pull request:** add the `full-e2e` label to the PR. Adding the label
+  triggers a run immediately, and later pushes to a labeled PR re-run it.
+- **Manually (`workflow_dispatch`):** start **Full E2E** from the GitHub Actions
+  tab, or from the CLI:
+
+  ```sh
+  gh workflow run e2e-full.yml --ref main
+  ```
+
+  An optional `suites` input accepts a comma-separated list of suite names
+  (for example `smoke,v19`) to run a subset; leave it empty to run every suite.
