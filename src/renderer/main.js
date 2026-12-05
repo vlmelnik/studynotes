@@ -7,6 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
+import { maybeShowAgreement, showAgreement } from './agreement.js';
 import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
@@ -141,6 +142,8 @@ class App {
     window.addEventListener('drop', (e) => e.preventDefault());
     window.__app = this; // used by automated tests
     this.showStartupReport();
+    // (tests: only where they ask for it)
+    if (!this.info.test || this.info.agreementTest) maybeShowAgreement(this);
     maybeShowWhatsNew(this);
     // PDF files opened with StudyNotes from Explorer.
     window.api.onOpenFile((file) => this.openPdfFile(file));
@@ -559,6 +562,7 @@ class App {
       ['addons', 'Add-ons', 'star', () => [this.addonSettings(false)]],
       ['about', 'About', 'more', () => [
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
+          h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),
         h('small', { class: 'hint' }, `StudyNotes ${this.info.version}. Graphics tablet: pressure works when the driver uses "Windows Ink" (newer Wacom drivers: Wacom Tablet Properties → Mapping → Use Windows Ink; older Bamboo drivers do it automatically).`),
       ]],
