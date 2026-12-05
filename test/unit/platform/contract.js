@@ -115,6 +115,27 @@ module.exports = function contract(name, makePlatform) {
     await assert.rejects(fs.mkdirp('x/file/sub'));
   });
 
+  t('mkdir reserves a single directory without replacing it', async (P, fs) => {
+    await assert.rejects(fs.mkdir('missing/child'), { code: 'ENOENT' });
+    await fs.mkdir('new');
+    await assert.rejects(fs.mkdir('new'), { code: 'EEXIST' });
+    await fs.writeAtomic('file', 'keep');
+    await assert.rejects(fs.mkdir('file'), { code: 'EEXIST' });
+    assert.strictEqual(await fs.readText('file'), 'keep');
+    await assert.rejects(fs.mkdir(''), /library root/);
+  });
+
+  t('removeFile leaves directories and their contents alone', async (P, fs) => {
+    await fs.writeAtomic('dir/keep.txt', 'keep');
+    await fs.writeAtomic('dir/delete.txt', 'delete');
+    await fs.removeFile('dir/delete.txt');
+    await fs.removeFile('dir/delete.txt');
+    await assert.rejects(fs.removeFile('dir'));
+    assert.strictEqual(await fs.readText('dir/keep.txt'), 'keep');
+    assert.strictEqual(await fs.stat('dir/delete.txt'), null);
+    await assert.rejects(fs.removeFile(''), /library root/);
+  });
+
   t('rename: file over an existing file, folder to a new place, parents created', async (P, fs) => {
     await fs.writeAtomic('r/new.json', 'NEW');
     await fs.writeAtomic('r/old.json', 'OLD content');
@@ -198,9 +219,11 @@ module.exports = function contract(name, makePlatform) {
       ['list', (p) => fs.list(p)],
       ['stat', (p) => fs.stat(p)],
       ['mkdirp', (p) => fs.mkdirp(p)],
+      ['mkdir', (p) => fs.mkdir(p)],
       ['rename from', (p) => fs.rename(p, 'in/r')],
       ['rename to', (p) => fs.rename(ok, p)],
       ['remove', (p) => fs.remove(p)],
+      ['removeFile', (p) => fs.removeFile(p)],
       ['copy from', (p) => fs.copy(p, 'in/c')],
       ['copy to', (p) => fs.copy(ok, p)],
     ];
@@ -229,6 +252,19 @@ module.exports = function contract(name, makePlatform) {
     const long = 'a'.repeat(1000);
     assert.strictEqual(await P.hash.md5(long), 'cabe45dcc9ae5b66ba86600cca6b8ba8');
     assert.strictEqual(await P.hash.sha256(long), '41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3');
+  });
+
+  t('sha1 of known vectors', async (P) => {
+    assert.strictEqual(await P.hash.sha1(''), 'da39a3ee5e6b4b0d3255bfef95601890afd80709');
+    assert.strictEqual(await P.hash.sha1(enc('abc')), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+    assert.strictEqual(await P.hash.sha1('a'.repeat(1000)), '291e9a6c66994949b57ba5e650361e98fc36b1ba');
+  });
+
+  t('randomHex returns two lowercase hex digits per byte', async (P) => {
+    assert.match(P.randomHex(3), /^[0-9a-f]{6}$/);
+    const ids = Array.from({ length: 200 }, () => P.randomHex(8));
+    for (const id of ids) assert.match(id, /^[0-9a-f]{16}$/);
+    assert.strictEqual(new Set(ids).size, ids.length);
   });
 
   t('uuid: version 4 format, unique', async (P) => {

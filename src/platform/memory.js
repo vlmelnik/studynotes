@@ -9,6 +9,7 @@
 // MD5 checksums, which the sync code compares against).
 
 const paths = require('../shared/paths');
+const { sha1Hex } = require('../shared/hash');
 
 function fsError(code, message) {
   const err = new Error(`${code}: ${message}`);
@@ -131,18 +132,21 @@ function sha256Hex(input) {
 
 // ---------------------------------------------------------------- ids
 
-function randomBytes16() {
+function randomBytes(n) {
   const c = globalThis.crypto;
-  const b = new Uint8Array(16);
-  if (c && typeof c.getRandomValues === 'function') c.getRandomValues(b);
-  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); // last resort, not for secrets
+  const b = new Uint8Array(n);
+  if (c && typeof c.getRandomValues === 'function') {
+    for (let i = 0; i < b.length; i += 65536) c.getRandomValues(b.subarray(i, i + 65536));
+  } else {
+    for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256); // last resort, not for secrets
+  }
   return b;
 }
 
 function randomUuid() {
   const c = globalThis.crypto;
   if (c && typeof c.randomUUID === 'function') return c.randomUUID();
-  const b = randomBytes16();
+  const b = randomBytes(16);
   b[6] = (b[6] & 0x0f) | 0x40; // version 4
   b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
   let s = '';
@@ -240,6 +244,15 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}
       ensureDir(paths.normalize(p));
     },
 
+    async mkdir(p) {
+      const n = target(p, 'mkdir');
+      if (isDir(n) || files.has(n)) throw fsError('EEXIST', `already exists: '${p}'`);
+      const parent = paths.dirname(n);
+      if (files.has(parent)) throw fsError('ENOTDIR', `not a folder: '${parent}'`);
+      if (!isDir(parent)) throw fsError('ENOENT', `no such folder: '${parent}'`);
+      dirs.set(n, { mtimeMs: now() });
+    },
+
     async rename(from, to) {
       const a = target(from, 'rename');
       const b = target(to, 'rename');
@@ -260,6 +273,12 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}
     async remove(p) {
       const n = target(p, 'remove');
       for (const [k, , d] of subtree(n)) (d ? dirs : files).delete(k);
+    },
+
+    async removeFile(p) {
+      const n = target(p, 'removeFile');
+      if (isDir(n)) throw fsError('EISDIR', `is a folder: '${p}'`);
+      files.delete(n);
     },
 
     async copy(from, to) {
@@ -294,8 +313,9 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid } = {}
 
   return {
     fs,
-    hash: { md5: async (bytes) => md5Hex(bytes), sha256 },
+    hash: { md5: async (bytes) => md5Hex(bytes), sha1: async (bytes) => sha1Hex(bytes), sha256 },
     uuid,
+    randomHex: (n) => bufHex(randomBytes(n)),
     now,
     // For tests only: the raw store.
     _files: files,

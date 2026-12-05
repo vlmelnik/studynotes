@@ -9,7 +9,7 @@
 // root) and goes through src/shared/paths.js `normalize`. A path that escapes
 // the root ('../x', '/abs', 'a/../../x', 'a\\b', NUL) makes the call reject;
 // nothing is touched on disk. Methods that change something (writeAtomic,
-// rename, remove, copy target) also refuse the root itself.
+// mkdir, rename, remove, removeFile, copy target) also refuse the root itself.
 //
 // Errors: a missing file rejects with an Error whose `code` is 'ENOENT'
 // (readFile, readText, rename and copy sources). Other failures carry the
@@ -50,12 +50,16 @@
  *   null when nothing exists at p.
  * @property {(p: string) => Promise<void>} mkdirp
  *   Creates the folder and its parents; an existing folder is fine.
+ * @property {(p: string) => Promise<void>} mkdir
+ *   Creates one folder under an existing parent. An existing entry gives EEXIST.
  * @property {(from: string, to: string) => Promise<void>} rename
  *   Moves a file or folder. A file replaces an existing file at `to`; a
  *   folder may only move to a path that does not exist yet. Creates the
  *   parent folders of `to`.
  * @property {(p: string) => Promise<void>} remove
  *   Deletes a file, or a folder with everything in it. Missing: no error.
+ * @property {(p: string) => Promise<void>} removeFile
+ *   Deletes a file. Missing: no error. Rejects directories.
  * @property {(from: string, to: string) => Promise<void>} copy
  *   Copies a file (replacing an existing file at `to`, never leaving a
  *   half-written copy) or a folder with its contents (merged into `to`).
@@ -65,6 +69,7 @@
 /**
  * @typedef {Object} PlatformHash
  * @property {(bytes: Uint8Array|string) => Promise<string>} md5     lowercase hex; strings as UTF-8
+ * @property {(bytes: Uint8Array|string) => Promise<string>} sha1    lowercase hex; strings as UTF-8
  * @property {(bytes: Uint8Array|string) => Promise<string>} sha256  lowercase hex; strings as UTF-8
  */
 
@@ -73,6 +78,7 @@
  * @property {PlatformFs} fs
  * @property {PlatformHash} hash
  * @property {() => string} uuid  random RFC 4122 version 4 id, lowercase
+ * @property {(n: number) => string} randomHex  n random bytes as lowercase hex
  * @property {() => number} now   current time in ms since 1970
  */
 

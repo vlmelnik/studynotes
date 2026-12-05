@@ -7,9 +7,8 @@ const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
 
-// Same numbers as atomicWrite in src/main/library.js: Windows sync clients and
-// antivirus scanners lock files for a moment, so a rename that fails with one
-// of these codes is retried 8 times, waiting 50, 100, ... 400 ms.
+// Windows sync clients and antivirus scanners briefly lock files. A rename
+// gets eight attempts, with lock failures waiting 50, 100, ... 400 ms.
 const LOCK_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 const LOCK_ATTEMPTS = 8;
 const LOCK_DELAY_MS = 50;
@@ -56,6 +55,34 @@ function hashHex(algo, bytes) {
   return crypto.createHash(algo).update(bytes).digest('hex'); // strings: UTF-8
 }
 
+const randomHex = (n) => crypto.randomBytes(n).toString('hex');
+
+// Fill a temp file next to the target, then rename it over the target.
+async function replaceVia(target, fill) {
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}.${randomHex(8)}.tmp`;
+  try {
+    await fill(tmp);
+    await renameRetry(tmp, target);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+async function atomicWrite(file, data) {
+  await replaceVia(file, async (tmp) => {
+    // Flush before the rename so a power cut cannot leave a partial file.
+    const fh = await fsp.open(tmp, 'w');
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  });
+}
+
 /**
  * @param {string} rootDir  absolute or cwd-relative library folder (need not exist yet)
  * @returns {import('./types').Platform}
@@ -63,6 +90,7 @@ function hashHex(algo, bytes) {
 function createNodePlatform(rootDir) {
   if (typeof rootDir !== 'string' || !rootDir) throw new Error('createNodePlatform: rootDir is required');
   const root = path.resolve(rootDir);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
 
   // Library-relative path -> absolute path. normalize() already refuses
   // escapes; the prefix check is a second line of defence.
@@ -70,7 +98,7 @@ function createNodePlatform(rootDir) {
     const n = paths.normalize(p);
     if (!n) return root;
     const a = path.join(root, ...n.split('/'));
-    if (!a.startsWith(root + path.sep)) throw new Error('Path outside library: ' + p);
+    if (!a.startsWith(prefix)) throw new Error('Path outside library: ' + p);
     return a;
   }
 
@@ -88,21 +116,6 @@ function createNodePlatform(rootDir) {
     }
   }
 
-  const tmpName = (a) => `${a}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
-
-  // Fill a temp file next to `a` with `fill(tmp)`, then rename it over `a`.
-  async function replaceVia(a, fill) {
-    await fsp.mkdir(path.dirname(a), { recursive: true });
-    const tmp = tmpName(a);
-    try {
-      await fill(tmp);
-      await renameRetry(tmp, a);
-    } catch (err) {
-      await fsp.rm(tmp, { force: true }).catch(() => {});
-      throw err;
-    }
-  }
-
   const fs = {
     async readFile(p) {
       return plainBytes(await fsp.readFile(abs(p)));
@@ -116,17 +129,7 @@ function createNodePlatform(rootDir) {
     async writeAtomic(p, data) {
       const a = absTarget(p, 'writeAtomic');
       checkData(data);
-      await replaceVia(a, async (tmp) => {
-        // Flush before the rename: after a power cut the file is then the old
-        // or the new version, never empty or half written.
-        const fh = await fsp.open(tmp, 'w');
-        try {
-          await fh.writeFile(data);
-          await fh.sync();
-        } finally {
-          await fh.close();
-        }
-      });
+      await atomicWrite(a, data);
     },
 
     async list(dir) {
@@ -161,6 +164,10 @@ function createNodePlatform(rootDir) {
       await fsp.mkdir(abs(p), { recursive: true });
     },
 
+    async mkdir(p) {
+      await fsp.mkdir(absTarget(p, 'mkdir'));
+    },
+
     async rename(from, to) {
       const a = absTarget(from, 'rename');
       const b = absTarget(to, 'rename');
@@ -180,6 +187,10 @@ function createNodePlatform(rootDir) {
 
     async remove(p) {
       await fsp.rm(absTarget(p, 'remove'), { recursive: true, force: true });
+    },
+
+    async removeFile(p) {
+      await fsp.rm(absTarget(p, 'removeFile'), { force: true });
     },
 
     async copy(from, to) {
@@ -203,11 +214,13 @@ function createNodePlatform(rootDir) {
     fs,
     hash: {
       md5: async (bytes) => hashHex('md5', bytes),
+      sha1: async (bytes) => hashHex('sha1', bytes),
       sha256: async (bytes) => hashHex('sha256', bytes),
     },
     uuid: () => crypto.randomUUID(),
+    randomHex,
     now: () => Date.now(),
   };
 }
 
-module.exports = { createNodePlatform };
+module.exports = { createNodePlatform, atomicWrite, randomHex };

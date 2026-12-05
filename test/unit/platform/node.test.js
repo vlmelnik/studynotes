@@ -52,6 +52,22 @@ test('node: a failed write leaves the old file and no temp file', async () => {
   } finally { await cleanup(); }
 });
 
+test('node: atomic write retries transient Windows rename errors', async (t) => {
+  const { platform, cleanup } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('note.json', 'old');
+  const rename = fs.promises.rename;
+  const errors = ['EPERM', 'EBUSY', 'EACCES'];
+  const retry = t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (errors.length) throw Object.assign(new Error('temporary lock'), { code: errors.shift() });
+    await rename(from, to);
+  });
+  await platform.fs.writeAtomic('note.json', 'new');
+  assert.strictEqual(retry.mock.callCount(), 4);
+  assert.strictEqual(await platform.fs.readText('note.json'), 'new');
+  assert.deepStrictEqual((await platform.fs.list('')).map((e) => e.name), ['note.json']);
+});
+
 test('node: symlinks are not listed (like the existing sync and library code)', { skip: process.platform === 'win32' && 'symlinks need rights on Windows' }, async () => {
   const { platform, cleanup, root } = await makePlatform();
   try {

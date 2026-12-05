@@ -50,8 +50,10 @@ test('memory: works without Node globals or WebCrypto (as in a plain WebView)', 
     return module.exports;
   };
   const paths = load('shared/paths.js', (m) => { throw new Error('paths.js may not require ' + m); });
+  const hash = load('shared/hash.js', (m) => { throw new Error('hash.js may not require ' + m); });
   const mem = load('platform/memory.js', (m) => {
     if (m === '../shared/paths') return paths;
+    if (m === '../shared/hash') return hash;
     throw new Error('memory.js may not require ' + m);
   });
   assert.strictEqual(vm.runInContext('typeof crypto + typeof Buffer + typeof process', ctx), 'undefinedundefinedundefined');
@@ -60,5 +62,7 @@ test('memory: works without Node globals or WebCrypto (as in a plain WebView)', 
   assert.strictEqual(await P.fs.readText('Übung/x.json'), '{"ok":true}');
   assert.strictEqual(await P.hash.sha256('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.strictEqual(await P.hash.md5('abc'), '900150983cd24fb0d6963f7d28e17f72');
+  assert.strictEqual(await P.hash.sha1('abc'), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+  assert.match(P.randomHex(8), /^[0-9a-f]{16}$/);
   assert.match(P.uuid(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
