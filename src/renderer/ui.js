@@ -155,10 +155,13 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu();
 window.addEventListener('blur', closeMenu);
 
 // ---------- modal dialogs ----------
-let openModals = 0;
-export function modal({ title, body, actions, onClose, width }) {
+let openModals = 0, modalIds = 0;
+// keys: Esc closes, Enter presses the main button, a click beside it closes (off: only its buttons close it)
+// focus: 'primary' puts the focus on the main button (otherwise the first field, or the dialog)
+export function modal({ title, body, actions, onClose, width, keys = true, focus }) {
   const backdrop = h('div', { class: 'modal-backdrop' });
-  const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', style: width ? { width: width + 'px' } : null });
+  const titleId = `modal-title-${++modalIds}`;
+  const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabindex: '-1', style: width ? { width: width + 'px' } : null });
   const footer = h('div', { class: 'modal-actions' });
   // the floating reader steps behind StudyNotes while a dialog is open (main window only)
   const yieldReader = (on) => { if (!document.body.classList.contains('sub') && window.api && window.api.readerYield) { openModals += on ? 1 : -1; window.api.readerYield(openModals > 0).catch(() => {}); } };
@@ -179,6 +182,17 @@ export function modal({ title, body, actions, onClose, width }) {
     } }, a.label));
   }
   const onKey = (e) => {
+    // only the dialog in front (a second one may be open behind it)
+    const all = document.querySelectorAll('.modal-backdrop');
+    if (all[all.length - 1] !== backdrop) return;
+    if (e.key === 'Tab') { // the focus stays inside the dialog
+      const f = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
+      if (!f.length) { e.preventDefault(); return; }
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+      return;
+    }
+    if (!keys) return;
     if (e.key === 'Escape') { e.stopPropagation(); close(null); }
     if (e.key === 'Enter' && !(e.target && e.target.tagName === 'TEXTAREA')) {
       const primary = footer.querySelector('.btn-primary');
@@ -186,12 +200,15 @@ export function modal({ title, body, actions, onClose, width }) {
     }
   };
   document.addEventListener('keydown', onKey, true);
-  box.append(h('div', { class: 'modal-title' }, title), h('div', { class: 'modal-body' }, body), footer);
+  box.append(h('div', { class: 'modal-title', id: titleId }, title), h('div', { class: 'modal-body' }, body), footer);
   backdrop.append(box);
-  backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) close(null); });
+  backdrop.addEventListener('pointerdown', (e) => { if (keys && e.target === backdrop) close(null); });
   document.body.append(backdrop);
-  const first = box.querySelector('input, select, textarea');
-  if (first) setTimeout(() => { first.focus(); if (first.select) first.select(); }, 0);
+  const first = focus === 'primary' ? footer.querySelector('.btn-primary') : box.querySelector('input, select, textarea');
+  setTimeout(() => {
+    if (!backdrop.isConnected) return;
+    if (first) { first.focus(); if (first.select) first.select(); } else if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
+  }, 0);
   return { close, box };
 }
 
@@ -268,7 +285,7 @@ export function encodeRel(rel) {
 // keep coming (e.g. saving while someone writes without pausing).
 export function debounce(fn, ms, maxWait = 0) {
   let t, first = 0;
-  const run = (...a) => { clearTimeout(t); first = 0; fn(...a); };
+  const run = (...a) => { clearTimeout(t); first = 0; return fn(...a); };
   const d = (...a) => {
     clearTimeout(t);
     const now = Date.now();

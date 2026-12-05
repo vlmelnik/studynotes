@@ -41,6 +41,8 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('without Pro "Make text editable" says it is Pro', /Text recognition – part of StudyNotes Pro/.test(await gate('editable')));
     check('without Pro "Remove background" says it is Pro', /Remove background – part of StudyNotes Pro/.test(await gate('bg')));
     check('without Pro "Handwriting becomes text" stays off', /Handwriting becomes text – part/.test(await gate('ink')) && !(await ed(() => window.__app.active.liveInk.on)));
+    check('without Pro the Claude app tools refuse', /part of StudyNotes Pro/.test(await ed(async () => { const a = window.__app; const was = a.settings.mcp; a.settings.mcp = true; try { await a.mcp.run('list_notebooks', {}); return 'ran'; } catch (err) { return err.message; } finally { a.settings.mcp = was; } })));
+    check('without Pro a saved "Text area" lasso selects as usual', await ed(() => { const e = window.__app.active; e.toolState.lasso = { mode: 'text' }; e.setTool('lasso'); const chip = [...document.querySelectorAll('.opt-chip')].find((c) => /Text area/.test(c.textContent)); return !!chip && !chip.classList.contains('active') && !!chip.querySelector('.pro-tag'); }));
     check('a live-ink setting from a test build does nothing without Pro', await ed(() => { const e = window.__app.active; e.settings.liveInk = true; const on = e.liveInk.on; e.settings.liveInk = false; return on === false; }));
     await ed(() => window.__app.showSettings('addons'));
     await win.locator('.addons .pro-note').waitFor();

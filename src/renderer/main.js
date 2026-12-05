@@ -52,6 +52,8 @@ class App {
       this.settings.proKey = input.value.replace(/\s+/g, '');
       this.info.pro = p;
       show(p);
+      // Pro removed: the Claude app connection closes now, not at the next start
+      if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
       if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
     };
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
@@ -143,8 +145,9 @@ class App {
     window.__app = this; // used by automated tests
     this.showStartupReport();
     // (tests: only where they ask for it)
-    if (!this.info.test || this.info.agreementTest) maybeShowAgreement(this);
-    maybeShowWhatsNew(this);
+    // one after the other: the agreement first, "What's new" once it is accepted
+    const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+    agreed.then(() => maybeShowWhatsNew(this));
     // PDF files opened with StudyNotes from Explorer.
     window.api.onOpenFile((file) => this.openPdfFile(file));
     window.api.onExtError(({ message }) => toast('Could not save into the PDF: ' + message, { error: true, timeout: 6000 }));

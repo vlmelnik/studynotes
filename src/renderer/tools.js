@@ -798,7 +798,8 @@ export class Tools {
       kind: 'lasso', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id,
       rect: this.viewer.pageClientRect(hit.index), pts: [[hit.x, hit.y]], svg, poly,
       // lasso option "Text area": a rectangle around printed text to make it editable
-      textArea: (this.state.lasso && this.state.lasso.mode) === 'text',
+      // (Text area is text recognition: without Pro – e.g. a mode saved by a test build – the lasso selects as usual)
+      textArea: (this.state.lasso && this.state.lasso.mode) === 'text' && this.editor.app.hasPro(),
     };
     if (this.cur.textArea) svg.classList.add('text-area');
     this.capture(e);

@@ -18,10 +18,11 @@ const { launch } = require('./harness/app');
     await win.keyboard.press('Escape');
     await win.waitForTimeout(200);
     check('Esc does not get past it', await dialog.isVisible());
+    check('the focus is on its button and it has a name', await ed(() => document.activeElement.textContent === 'Accept and continue' && !!document.getElementById(document.querySelector('.modal').getAttribute('aria-labelledby'))));
     await dialog.getByRole('button', { name: 'Accept and continue' }).click();
-    await win.waitForTimeout(600); // (settings are saved after a short pause)
-    check('accepting closes it and is saved', !(await dialog.isVisible()) && (await ed(() => window.__app.settings.agreement)) === 1);
-    await app.close();
+    await dialog.waitFor({ state: 'detached' });
+    check('accepting closes it', (await ed(() => window.__app.settings.agreement)) === 1);
+    await app.close(); // (right away: the acceptance is on disk before the dialog closes)
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
     await win.waitForTimeout(500);

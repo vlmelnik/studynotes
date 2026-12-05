@@ -761,11 +761,11 @@ export class Editor {
         h('button', { class: `opt-chip${ts.laser.mode !== 'dot' ? ' active' : ''}`, onclick: () => { ts.laser.mode = 'trail'; save(); } }, 'Trail'));
         break;
       case 'lasso': {
-        const mode = (ts.lasso && ts.lasso.mode) || 'free';
-        const setMode = (m) => { ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
+        const mode = ts.lasso && ts.lasso.mode === 'text' && this.app.hasPro() ? 'text' : 'free';
+        const setMode = (m) => { if (m === 'text' && !this.app.needPro('ocr')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
         bar.append(group(
           h('button', { class: `opt-chip${mode === 'free' ? ' active' : ''}`, title: 'Select handwriting, text boxes and pictures', onclick: () => setMode('free') }, 'Lasso'),
-          h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area')));
+          h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area', this.app.proTag())));
         break;
       }
       default: break; // select, hand: no options → strip hidden
