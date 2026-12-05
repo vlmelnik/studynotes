@@ -50,10 +50,12 @@ export class LiveInk {
 
   hover() { if (this.group && Date.now() - this.hoverAt > 100) { this.hoverAt = Date.now(); this.wait(HOVER); } }
 
-  get on() { return !!this.editor.settings.liveInk; }
+  // (a setting left on from a test build does nothing without Pro)
+  get on() { return !!this.editor.settings.liveInk && this.editor.app.hasPro(); }
 
   toggle() {
     const s = this.editor.settings;
+    if (!s.liveInk && !this.editor.app.needPro('liveInk')) return;
     s.liveInk = !s.liveInk;
     this.editor.app.saveSettings();
     toast(s.liveInk ? 'Handwriting becomes text: on – write anywhere, the words move into the line' : 'Handwriting becomes text: off', { timeout: 2500 });

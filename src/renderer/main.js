@@ -7,6 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
+import { maybeShowAgreement, showAgreement } from './agreement.js';
 import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
@@ -17,14 +18,26 @@ import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
+import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 
 class App {
   /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
+  /** A Pro feature (src/shared/pro-features.js) is about to start: true with Pro, otherwise a short note with a way to the key. */
+  needPro(id) {
+    if (this.hasPro()) return true;
+    const f = proFeature(id);
+    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Enter a Pro key'), onClick: () => this.showSettings('general') } });
+    return false;
+  }
+
+  /** A small "Pro" mark for a button or tile while Pro is off (nothing with Pro). */
+  proTag() { return this.hasPro() ? null : h('span', { class: 'pro-tag no-i18n', title: tr('Part of StudyNotes Pro') }, 'Pro'); }
+
   // Settings → General: the StudyNotes Pro key and what it unlocks
   proField() {
-    const st = h('small', { class: 'hint wrap' });
+    const st = h('small', { class: 'hint wrap pro-status' });
     const show = (p) => {
       p = p || {};
       st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
@@ -39,10 +52,26 @@ class App {
       this.settings.proKey = input.value.replace(/\s+/g, '');
       this.info.pro = p;
       show(p);
+      // Pro removed: the Claude app connection closes now, not at the next start
+      if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
       if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
     };
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
+      this.proAbout(),
       h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
+  }
+
+  // the Pro box on the add-on pages while Pro is off
+  proNote() {
+    return h('div', { class: 'pro-note' }, h('b', { class: 'no-i18n' }, 'StudyNotes Pro'), this.proAbout(),
+      h('button', { class: 'btn small', onclick: () => this.showSettings('general') }, 'Enter a Pro key'));
+  }
+
+  // what Pro is and what it unlocks (Settings → General, the add-on pages)
+  proAbout() {
+    return h('div', { class: 'pro-about' },
+      h('small', { class: 'hint wrap' }, 'A one-time Pro key supports the development of StudyNotes and unlocks these features for good:'),
+      h('ul', { class: 'pro-list' }, ...PRO_FEATURES.map((f) => h('li', {}, h('b', {}, f.name), h('small', {}, f.what)))));
   }
 
   async init() {
@@ -115,7 +144,10 @@ class App {
     window.addEventListener('drop', (e) => e.preventDefault());
     window.__app = this; // used by automated tests
     this.showStartupReport();
-    maybeShowWhatsNew(this);
+    // (tests: only where they ask for it)
+    // one after the other: the agreement first, "What's new" once it is accepted
+    const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+    agreed.then(() => maybeShowWhatsNew(this));
     // PDF files opened with StudyNotes from Explorer.
     window.api.onOpenFile((file) => this.openPdfFile(file));
     window.api.onExtError(({ message }) => toast('Could not save into the PDF: ' + message, { error: true, timeout: 6000 }));
@@ -533,6 +565,7 @@ class App {
       ['addons', 'Add-ons', 'star', () => [this.addonSettings(false)]],
       ['about', 'About', 'more', () => [
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
+          h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),
         h('small', { class: 'hint' }, `StudyNotes ${this.info.version}. Graphics tablet: pressure works when the driver uses "Windows Ink" (newer Wacom drivers: Wacom Tablet Properties → Mapping → Use Windows Ink; older Bamboo drivers do it automatically).`),
       ]],
@@ -747,7 +780,7 @@ class App {
     // with the full text and its settings.
     let list = null;
     const root = h('div', { class: 'addons' });
-    const card = ({ name, about, on, setOn, state, settings, icon: ic = 'star' }) => {
+    const card = ({ name, about, on, setOn, state, settings, icon: ic = 'star', pro = false }) => {
       const short = (about.match(/^[^.!?]*[.!?]/) || [about])[0];
       let cur = on;
       const set = (v) => { cur = v; setOn(v); };
@@ -755,14 +788,15 @@ class App {
         const back = h('button', { class: 'btn ghost small addon-back', onclick: () => root.replaceChildren(list) }, '← All add-ons');
         root.replaceChildren(h('div', { class: 'addon-detail' }, back,
           h('div', { class: 'addon-dhead' }, h('span', { class: 'addon-ic big', html: icon(ic, 28) }),
-            h('div', { class: 'addon-title' }, h('b', {}, name), state ? state.cloneNode(true) : null),
+            h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state ? state.cloneNode(true) : null),
             setOn ? sw(cur, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
           h('p', { class: 'addon-about' }, about),
+          pro && !this.hasPro() ? this.proNote() : null,
           settings ? h('div', { class: 'addon-settings' }, ...settings) : null));
       };
       const tile = h('div', { class: 'addon', tabindex: 0, dataset: { builtin: setOn ? '0' : '1' }, onclick: (e) => { if (!e.target.closest('.switch')) detail(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(); } },
         h('div', { class: 'addon-head' }, h('span', { class: 'addon-ic', html: icon(ic, 20) }),
-          h('div', { class: 'addon-title' }, h('b', {}, name), state || null),
+          h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state || null),
           setOn ? sw(on, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
         h('small', { class: 'hint wrap' }, short),
         settings ? h('button', { class: 'btn ghost small addon-more', onclick: (e) => { e.stopPropagation(); detail(); } }, 'Settings') : null);
@@ -874,7 +908,7 @@ class App {
 
     list = h('div', { class: 'addon-grid' },
       card({
-        name: 'Speech to text', icon: 'mic',
+        name: 'Speech to text', icon: 'mic', pro: true,
         about: 'Recordings attached in the AI chat (lectures, voice notes; mp3, m4a, wav, ogg) become text on this computer with Whisper, and Claude works with the transcript. The model is downloaded once; nothing is sent anywhere.',
         state: spState, on: !!sp.enabled, setOn: (v) => { sp.enabled = v; this.saveSettings(); },
         settings: [
@@ -885,13 +919,13 @@ class App {
         ],
       }),
       card({
-        name: 'Searchable scans', icon: 'search',
+        name: 'Searchable scans', icon: 'search', pro: true,
         about: 'Scanned PDFs become searchable by themselves when they are opened: search, select, copy and highlight their text like in any PDF – the pages stay as they are. Offline.',
         state: ocrState,
         settings: [h('small', { class: 'hint' }, 'By hand: Search → "Recognize text (OCR)".')],
       }),
       card({
-        name: 'Editable scans', icon: 'scanText',
+        name: 'Editable scans', icon: 'scanText', pro: true,
         about: 'Turns text in scans, photos and PDFs into text boxes you can edit, in a matching font, size, colour, tilt and look (lasso → Text area, or the page button in the toolbar). Handwriting becomes typed text.',
         on: !!s.editableScans, setOn: (v) => { s.editableScans = v; this.saveSettings(); },
         settings: [
@@ -906,11 +940,12 @@ class App {
       }),
       // extensions (src/extensions, docs/EXTENSIONS.md): off until switched on
       ...extensions.list().filter((x) => !x.hidden).map((x) => card({
-        name: x.name, about: x.description, icon: x.icon || 'star',
+        name: x.name, about: x.description, icon: x.icon || 'star', pro: x.pro,
         state: x.error ? h('small', { class: 'addon-state' }, 'Could not start: ' + x.error) : h('small', { class: 'addon-state' }, (x.core ? 'Built in' : 'Extension') + (x.version ? ' · ' + x.version : '')),
         on: x.enabled, setOn: x.core ? undefined : (v) => extensions.setEnabled(x.id, v),
       })));
     for (const t of [...list.children]) if ((t.dataset.builtin === '1') !== builtIn) t.remove();
+    if (!builtIn && !this.hasPro()) list.prepend(this.proNote());
     root.append(list);
     return root;
   }

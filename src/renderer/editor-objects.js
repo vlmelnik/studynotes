@@ -1016,6 +1016,7 @@ export const objectsMixin = {
   // "Remove background": the picture is replaced by a new transparent PNG
   // (the original file stays, so undo brings it back).
   async removePictureBackground(pageId, id) {
+    if (!this.app.needPro('bgRemove')) return;
     const it = this.pageData(pageId).items.find((q) => q.id === id);
     if (!it || this.bgBusy) return;
     this.bgBusy = true;

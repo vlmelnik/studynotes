@@ -761,11 +761,11 @@ export class Editor {
         h('button', { class: `opt-chip${ts.laser.mode !== 'dot' ? ' active' : ''}`, onclick: () => { ts.laser.mode = 'trail'; save(); } }, 'Trail'));
         break;
       case 'lasso': {
-        const mode = (ts.lasso && ts.lasso.mode) || 'free';
-        const setMode = (m) => { ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
+        const mode = ts.lasso && ts.lasso.mode === 'text' && this.app.hasPro() ? 'text' : 'free';
+        const setMode = (m) => { if (m === 'text' && !this.app.needPro('ocr')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
         bar.append(group(
           h('button', { class: `opt-chip${mode === 'free' ? ' active' : ''}`, title: 'Select handwriting, text boxes and pictures', onclick: () => setMode('free') }, 'Lasso'),
-          h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area')));
+          h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area', this.app.proTag())));
         break;
       }
       default: break; // select, hand: no options → strip hidden
@@ -823,6 +823,7 @@ export class Editor {
 
   // Scans / photos / PDF text → editable text boxes (text recognition add-on).
   makePageEditable(index, area = null) {
+    if (!this.app.needPro('ocr')) return undefined;
     this.tools.clearSelection();
     return makeTextEditable(this, index, area);
   }
@@ -1597,7 +1598,7 @@ export class Editor {
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
   async autoOcr(src = 'main') {
-    if (this.isBoard || this._ocrRun || this.destroyed) return;
+    if (this.isBoard || this._ocrRun || this.destroyed || !this.app.hasPro()) return;
     const idx = this.doc.textIndexes && this.doc.textIndexes[src];
     const ocr = this.doc.ocr && this.doc.ocr[src];
     if (!idx) return;
@@ -1609,6 +1610,7 @@ export class Editor {
   }
 
   async runOcr(src = 'main', { auto = false } = {}) {
+    if (!this.app.hasPro()) { if (!auto) this.app.needPro('ocr'); return; }
     if (this._ocrRun) { if (!auto) this._ocrRun.stop = true; return; }
     if (this.isBoard) return;
     const pdf = this.doc.pdfs.get(src);

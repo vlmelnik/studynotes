@@ -77,6 +77,7 @@ export class McpTools {
   // ---------- tools ----------
   async run(name, a) {
     if (!this.enabled) throw new Error('Claude access is switched off in StudyNotes (Settings → Add-ons).');
+    if (!this.app.hasPro()) throw new Error('Claude access is part of StudyNotes Pro (Settings → General).');
     switch (name) {
       case 'list_notebooks': {
         const list = await this.allNotebooks(a.folder || '');

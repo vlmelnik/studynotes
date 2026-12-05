@@ -17,8 +17,10 @@ const NOISE = /^[\s.,!?…-]*$|^\(.*\)$|^\[.*\]$|untertitel|subtitles by|thank(s
 class Dictation {
   constructor() { this.on = false; }
 
-  async start({ settings, onText, onState }) {
+  // pro: StudyNotes Pro is on (src/shared/pro-features.js) – checked here so no way in skips it
+  async start({ settings, pro, onText, onState }) {
     if (this.on) return;
+    if (!pro) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     this.cfg = speechSettings(settings);
     this.onText = onText;
     this.onState = onState || (() => {});
@@ -79,13 +81,14 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the caret where it is
   btn.addEventListener('click', async () => {
     if (dictation.on) { await dictation.stop(); return; }
+    if (!app.needPro('dictation')) return;
     const ok = await setup(app, btn);
     if (!ok) return;
     const t = target();
     if (!t) return;
     try {
       await dictation.start({
-        settings: app.settings,
+        settings: app.settings, pro: app.hasPro(),
         onText: (text) => t.insert(text),
         onState: (st) => {
           if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); }

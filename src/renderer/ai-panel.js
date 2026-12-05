@@ -142,7 +142,7 @@ export class AiPanel {
       body.append(h('div', { class: 'ai-empty' },
         h('span', { class: 'ai-empty-ic', html: icon('ai', 34) }),
         h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
-        h('p', {}, 'Enter your Pro key in Settings → General. Everything else in StudyNotes stays free.'),
+        h('p', {}, 'Enter your Pro key in Settings → General.'),
         h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('general'); } }, 'Enter a Pro key')));
       return;
     }

@@ -216,6 +216,7 @@ handle('app:info', () => ({
   version: app.getVersion(),
   platform: process.platform,
   test: TEST_MODE,
+  agreementTest: TEST_MODE && !!process.env.STUDYNOTES_AGREEMENT,
   pro: proState(),
 }));
 // Window frame / title bar follow the app theme.
@@ -941,7 +942,9 @@ async function checkForUpdate() {
   if (TEST_MODE) { if (process.env.STUDYNOTES_UPDATE_FAKE) update = { version: process.env.STUDYNOTES_UPDATE_FAKE, name: 'fake.exe', url: '', size: 0 }; }
   else {
     if (Date.now() - (config.lastUpdateCheck || 0) < 24 * 3600 * 1000) return;
-    try { update = await appUpdate.checkUpdate({ current: app.getVersion(), fetch: net.fetch }); } catch { return; } // offline: next hour
+    // the StudyNotes server (counts the check) only after the agreement; GitHub directly before
+    const agreed = ((config.settings || {}).agreement || 0) >= 1;
+    try { update = await appUpdate.checkUpdate({ current: app.getVersion(), fetch: net.fetch, ...(agreed ? {} : { workerUrl: null }) }); } catch { return; } // offline: next hour
     config.lastUpdateCheck = Date.now();
     saveConfig().catch(() => {});
   }

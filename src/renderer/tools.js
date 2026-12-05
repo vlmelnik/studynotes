@@ -798,7 +798,8 @@ export class Tools {
       kind: 'lasso', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id,
       rect: this.viewer.pageClientRect(hit.index), pts: [[hit.x, hit.y]], svg, poly,
       // lasso option "Text area": a rectangle around printed text to make it editable
-      textArea: (this.state.lasso && this.state.lasso.mode) === 'text',
+      // (Text area is text recognition: without Pro – e.g. a mode saved by a test build – the lasso selects as usual)
+      textArea: (this.state.lasso && this.state.lasso.mode) === 'text' && this.editor.app.hasPro(),
     };
     if (this.cur.textArea) svg.classList.add('text-area');
     this.capture(e);
@@ -977,7 +978,7 @@ export class Tools {
       op.addEventListener('change', () => this.restyleItem(it.id, { o: op.value >= 100 ? undefined : op.value / 100 }));
       parts.push(h('span', { class: 'sep' }),
         h('label', { class: 'opacity-box', title: 'Transparency' }, h('span', { class: 'opacity-ic', html: icon('opacity', 16) }), op, pct),
-        h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background'));
+        h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background', this.editor.app.proTag()));
     }
     if (!tables.length) {
       parts.push(h('span', { class: 'sep' }),
