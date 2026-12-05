@@ -1,13 +1,14 @@
 // The user's own fonts on screen: registered in FONTS (shared with the export)
 // and loaded with @font-face from the library's .fonts folder (sn://lib/.fonts/…).
 import { addUserFonts, userFontId } from '../shared/fonts.js';
+import { libUrl } from './lib-url.js';
 
 let style = null;
 
 export function showUserFonts(files) {
   addUserFonts(files);
   if (!style) { style = document.createElement('style'); style.id = 'user-fonts'; document.head.append(style); }
-  style.textContent = (files || []).map((f) => `@font-face{font-family:"SN User ${userFontId(f)}";src:url("sn://lib/.fonts/${encodeURIComponent(f)}");font-display:block;}`).join('\n');
+  style.textContent = (files || []).map((f) => `@font-face{font-family:"SN User ${userFontId(f)}";src:url("${libUrl('.fonts', f)}");font-display:block;}`).join('\n');
 }
 
 export async function loadUserFonts() {

@@ -51,9 +51,10 @@ export class LiveInk {
   hover() { if (this.group && Date.now() - this.hoverAt > 100) { this.hoverAt = Date.now(); this.wait(HOVER); } }
 
   // (a setting left on from a test build does nothing without Pro)
-  get on() { return !!this.editor.settings.liveInk && this.editor.app.hasPro(); }
+  get on() { return this.editor.app.hasCap('inkToText') && !!this.editor.settings.liveInk && this.editor.app.hasPro(); }
 
   toggle() {
+    if (!this.editor.app.hasCap('inkToText')) return;
     const s = this.editor.settings;
     if (!s.liveInk && !this.editor.app.needPro('liveInk')) return;
     s.liveInk = !s.liveInk;
@@ -96,7 +97,8 @@ export class LiveInk {
     // Google reads the strokes themselves (fast); the words written just before go along as context
     const prev = data.texts.find((t) => t.id === this.targets.get(g.pageId));
     // (Google unless Windows was chosen: the Windows recognizer reads live writing badly)
-    const res = ed.settings.inkEngine !== 'windows'
+    const useWin = ed.settings.inkEngine === 'windows' && ed.app.hasCap('windowsInk');
+    const res = !useWin
       ? await window.api.inkGoogle(pts, { lang: 'auto', pre: prev ? prev.text : '', hint: ed.app.settings.lang || '' })
       : await window.api.inkRecognizeLive(pts, ed.settings.inkRecognizer || '');
     const words = String(res.text || '').replace(/\s*\n\s*/g, ' ').trim();

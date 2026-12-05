@@ -167,8 +167,10 @@ export class Editor {
   // Called by App after the element is in the DOM.
   mount() {
     this.viewer.mount(this.viewerHost);
-    loadFormFields(this);
-    if (this.fillMode) this.viewerHost.append(fillBar(this));
+    if (this.app.hasCap('fillSign')) {
+      loadFormFields(this);
+      if (this.fillMode) this.viewerHost.append(fillBar(this));
+    }
     const vs = this.doc.nb.view || {};
     if (this.isBoard) {
       this.viewer.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, vs.zoom || 1));
@@ -594,7 +596,7 @@ export class Editor {
       this.isBoard ? null : opt(this.aiBtn = iconButton('ai', 'AI assistant', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
       this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex)),
       this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex)),
-      opt(iconButton('send', 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, 'Send…', 'send', () => this.sendMenu(this.moreBtn)),
+      this.app.hasCap('send') ? opt(iconButton('send', 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, 'Send…', 'send', () => this.sendMenu(this.moreBtn)) : null,
       opt(iconButton('export', 'Export PDF', (e) => this.exportMenu(e.currentTarget), 'bar-btn'), 6, 'Export…', 'export', () => this.exportMenu(this.moreBtn)),
       this.moreBtn);
     tb.append(left, center, right);
@@ -867,6 +869,7 @@ export class Editor {
 
   // Handwriting of the selection → text (copy, or replace by a text box).
   async handwritingToText(mode) {
+    if (!this.app.hasCap('inkToText')) return;
     const sel = this.tools.sel;
     if (!sel) return;
     const d = this.pageData(sel.pageId);
@@ -875,7 +878,8 @@ export class Editor {
     const busy = toast('Reading the handwriting…', { timeout: 60000 });
     let res;
     try {
-      res = this.settings.inkEngine !== 'windows' ? await this.readInkWithGoogle(strokes)
+      const useWin = this.settings.inkEngine === 'windows' && this.app.hasCap('windowsInk');
+      res = !useWin ? await this.readInkWithGoogle(strokes)
         : await window.api.inkRecognize(strokes.map((st) => st.p.filter((_, i) => i % 3 !== 2)), this.settings.inkRecognizer || '');
     } catch (err) {
       busy.remove();
@@ -930,6 +934,7 @@ export class Editor {
       const text = out.filter(Boolean).join('\n').trim();
       if (text) return { text };
     } catch (err) { console.warn('Google strokes', err); }
+    if (!this.app.hasCap('googleOcr')) return { text: '' };
     let b = null;
     for (const st of strokes) for (let i = 0; i + 1 < st.p.length; i += 3) {
       const x = st.p[i], y = st.p[i + 1];
@@ -1179,7 +1184,7 @@ export class Editor {
     showMenu([
       { label: 'Picture…', icon: 'image', onClick: () => this.insertPictureDialog() },
       { label: 'Table…', icon: 'table', onClick: () => this.insertTableDialog() },
-      { label: 'Signature…', icon: 'signature', onClick: () => signatureDialog(this) },
+      ...(this.app.hasCap('fillSign') ? [{ label: 'Signature…', icon: 'signature', onClick: () => signatureDialog(this) }] : []),
       { label: 'Telegram stickers…', icon: 'sticker', onClick: () => stickerPanel(this, this.stickerBtn.isConnected && this.stickerBtn.offsetParent ? this.stickerBtn : anchor) },
       { label: 'PDF window…', icon: 'pageLandscape', shortcut: binding(this.settings.keys, 'pdf'), onClick: () => openPdfWindow(this) },
       { label: 'Pages from a PDF…', icon: 'importPdf', onClick: () => this.insertPdfDialog() },
@@ -1214,6 +1219,7 @@ export class Editor {
   }
 
   async send(via, ids, label) {
+    if (!this.app.hasCap('send')) return;
     await this.flush();
     const t = toast('Preparing PDF…', { timeout: 60000 });
     try {
@@ -1246,7 +1252,7 @@ export class Editor {
   // anything else is exported.
   async saveIntoPdf() {
     await this.flush();
-    if (!this.isExternal) return this.exportPages(this.pages.map((p) => p.id));
+    if (!this.isExternal || !this.app.hasCap('externalPdf')) return this.exportPages(this.pages.map((p) => p.id));
     try { await window.api.extWrite(this.rel); toast('Saved into the PDF file', { timeout: 1500 }); } catch { /* error toast comes from the app */ }
   }
 
@@ -1300,7 +1306,7 @@ export class Editor {
       })()),
       { label: s.mouseDraws ? 'Mouse draws: on' : 'Mouse draws: off', icon: 'pen', checked: s.mouseDraws, onClick: () => { s.mouseDraws = !s.mouseDraws; this.app.saveSettings(); toast(s.mouseDraws ? 'Mouse can draw' : 'Mouse scrolls, only the pen draws'); } },
       { label: s.pasteFormatting ? 'Paste keeps formatting: on' : 'Paste keeps formatting: off', icon: 'text', checked: s.pasteFormatting, onClick: () => { s.pasteFormatting = !s.pasteFormatting; this.app.saveSettings(); toast(s.pasteFormatting ? 'Pasted text keeps bold / italic / lists' : 'Text is pasted as plain text'); } },
-      ...(this.isBoard ? [] : [{ label: s.liveInk ? 'Handwriting becomes text: on' : 'Handwriting becomes text: off', icon: 'pen', checked: !!s.liveInk, onClick: () => this.liveInk.toggle(), shortcut: binding(s.keys, 'liveInk') }]),
+      ...(this.isBoard || !this.app.hasCap('inkToText') ? [] : [{ label: s.liveInk ? 'Handwriting becomes text: on' : 'Handwriting becomes text: off', icon: 'pen', checked: !!s.liveInk, onClick: () => this.liveInk.toggle(), shortcut: binding(s.keys, 'liveInk') }]),
       { label: document.documentElement.dataset.theme === 'dark' ? 'Dark mode: on' : 'Dark mode: off', icon: 'moon', checked: document.documentElement.dataset.theme === 'dark', onClick: () => this.app.toggleDark() },
       ...extensions.menuItems('view', Object.freeze({ notebook: this.rel, pageIndex: this.viewer.currentIndex }), this),
       'sep',
@@ -1480,7 +1486,7 @@ export class Editor {
       { label: 'Move down', icon: 'chevronRight', disabled: index === this.pages.length - 1, onClick: () => this.movePage(index, index + 1) },
       { label: 'Make text editable (recognise)', icon: 'scanText', onClick: () => this.makePageEditable(index) },
       { label: 'Export this page…', icon: 'export', onClick: () => this.exportPages([this.pages[index].id]) },
-      { label: 'Send this page by e-mail', icon: 'mail', onClick: () => this.send('mail', [this.pages[index].id], `page ${index + 1}`) },
+      ...(this.app.hasCap('send') ? [{ label: 'Send this page by e-mail', icon: 'mail', onClick: () => this.send('mail', [this.pages[index].id], `page ${index + 1}`) }] : []),
       ...extensions.menuItems('page-more', Object.freeze({ notebook: this.rel, pageIndex: index })),
       'sep',
       { label: 'Delete page', icon: 'trash', danger: true, onClick: () => this.deletePage(index) },
@@ -1504,7 +1510,7 @@ export class Editor {
       if (command === 'pdf') return openPdfWindow(this), true;
       if (command === 'study') return startStudy(this), true;
       if (command === 'ai') return this.aiPanel.toggle(), true;
-      if (command === 'liveInk') return this.liveInk.toggle(), true;
+      if (command === 'liveInk') { if (this.app.hasCap('inkToText')) this.liveInk.toggle(); return true; }
     }
     if (ctrl && !e.shiftKey && k === 'z') return this.undo(), true;
     if (ctrl && (k === 'y' || (e.shiftKey && k === 'z'))) return this.redo(), true;
@@ -1518,7 +1524,7 @@ export class Editor {
     }
     if (ctrl && k === 's') {
       this.flush().then(async () => {
-        if (this.isExternal) await window.api.extWrite(this.rel).then(() => toast('Saved into the PDF file', { timeout: 1200 }), () => {});
+        if (this.isExternal && this.app.hasCap('externalPdf')) await window.api.extWrite(this.rel).then(() => toast('Saved into the PDF file', { timeout: 1200 }), () => {});
         else { toast('Saved', { timeout: 900 }); this.app.syncAll({ quiet: true }); }
       });
       return true;

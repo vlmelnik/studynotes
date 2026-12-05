@@ -277,9 +277,7 @@ export function formatDate(ms) {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
 
-export function encodeRel(rel) {
-  return rel.split('/').map(encodeURIComponent).join('/');
-}
+export { encodeRel } from '../shared/lib-url.js';
 
 // maxWait: run at the latest this long after the first call, even if calls
 // keep coming (e.g. saving while someone writes without pausing).

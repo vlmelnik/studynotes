@@ -183,7 +183,7 @@ export class McpTools {
           if (f && f.mime.startsWith('image/')) {
             let bytes = f.bytes, mime = f.mime;
             // a figure on a plain page: cut it out (keeps the original if that fails)
-            if (b.remove_background && /png|jpe?g/.test(mime)) { try { bytes = new Uint8Array(await window.api.removeBackground(f.bytes)); mime = 'image/png'; } catch (err) { console.warn('remove_background', err); } }
+            if (b.remove_background && this.app.hasCap('bgRemove') && /png|jpe?g/.test(mime)) { try { bytes = new Uint8Array(await window.api.removeBackground(f.bytes)); mime = 'image/png'; } catch (err) { console.warn('remove_background', err); } }
             const it = await ed.insertImageBytes(bytes, mime, { index: Math.min(index, ed.pages.length - 1), x: 0, y: 0 });
             images[b.ref] = { src: it.src, w: it.w, h: it.h };
           }

@@ -893,7 +893,7 @@ async function editableRun(editor, index, page, area) {
     // handwriting or an unsure reading: Google reads it better (online, optional)
     const unsure = fonts.some((f) => f.hand) || lines.reduce((a, l) => a + l.conf, 0) / lines.length < 85;
     const msg = `${boxes.length} ${boxes.length === 1 ? 'text is' : 'texts are'} editable now – double-click to change the text`;
-    if (!unsure || (window.__app && window.__app.settings && window.__app.settings.googleOcrOffer === false)) { crops.forEach((c) => { c.width = c.height = 0; }); toast(msg, { timeout: 4000 }); return; }
+    if (!unsure || !editor.app.hasCap('googleOcr') || (window.__app && window.__app.settings && window.__app.settings.googleOcrOffer === false)) { crops.forEach((c) => { c.width = c.height = 0; }); toast(msg, { timeout: 4000 }); return; }
     // a hint for Google from the letters read (none when unsure)
     const all = lines.map((l) => l.text).join(' ');
     const nCyr = (all.match(/[\u0400-\u04ff]/g) || []).length, nLat = (all.match(/[a-zA-ZäöüÄÖÜß]/g) || []).length;

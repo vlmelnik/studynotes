@@ -198,6 +198,14 @@ function handle(name, fn) {
 
 // ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
 const licence = require('./licence');
+const { desktopCapabilities, allOffCapabilities } = require('../shared/capabilities');
+function capabilities() {
+  if (TEST_MODE && process.env.STUDYNOTES_NO_CAPABILITIES) return allOffCapabilities();
+  const caps = desktopCapabilities(process.platform);
+  // Tests outside Windows can opt into the fake Windows ink recognizer.
+  if (TEST_MODE && process.env.STUDYNOTES_FAKE_INK) caps.windowsInk = true;
+  return caps;
+}
 function proState() {
   // (tests lock it with STUDYNOTES_PRO_LOCKED to check the locked app)
   if (!app.isPackaged && !process.env.STUDYNOTES_PRO_LOCKED) return { pro: true, reason: 'development' };
@@ -215,6 +223,7 @@ handle('app:info', () => ({
   settings: config.settings,
   version: app.getVersion(),
   platform: process.platform,
+  capabilities: capabilities(),
   test: TEST_MODE,
   agreementTest: TEST_MODE && !!process.env.STUDYNOTES_AGREEMENT,
   pro: proState(),
