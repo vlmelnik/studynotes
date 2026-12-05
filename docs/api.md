@@ -1,9 +1,9 @@
 # `window.api`
 
-The renderer talks to the Electron main process only through `window.api`.
-It is defined in `src/main/preload.js`. Each method forwards to an
-`ipcMain.handle` handler registered in `src/main/main.js`. Every method returns a
-Promise unless noted.
+The renderer calls `window.api` on desktop and web. The Electron implementation
+is defined in `src/main/preload.js` and forwards requests to handlers in
+`src/main/main.js`. The in-page web implementation is defined in
+`src/renderer/api-local.js`. Every method returns a Promise unless noted.
 
 `test/unit/main/api-doc.test.js` checks that this file lists exactly the
 methods that `preload.js` exposes. When you add, rename or remove a method
@@ -12,7 +12,8 @@ in `preload.js`, change the tables here as well.
 Paths named `rel` are library-relative paths with `/` separators, for
 example `Physics/Mechanics`. An empty string is the library root.
 
-The last column is the plan for the Android 2.0 port:
+The last column describes the planned scope of Android 2.0, including methods
+already implemented in the web build.
 
 - `needed`: the editor cannot open, edit, save, export or sync a notebook without it.
 - `later`: useful, but not required for 2.0.
@@ -53,7 +54,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `move` | `rel`, `destFolderRel` | new `rel` | Moves a folder or notebook into another folder. | needed |
 | `duplicate` | `rel` | `rel` of the copy | Copies a notebook next to the original. | needed |
 | `trash` | `rel` | nothing | Moves a folder or notebook to the Recycle Bin (deletes it if that fails); refuses the library root. | needed |
-| `search` | `query` | list of `{ path, title, hits, titleMatch }` | Searches titles, PDF text and typed text of all notebooks. | needed |
+| `search` | `query` | list of `{ path, title, hits, titleMatch }` | Searches titles, indexed PDF and OCR text, and typed notes across the library on desktop and web. | needed |
 
 ## Pages & assets
 
@@ -76,7 +77,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `exportPdf` | `rel`, `pageIds` (or `null` for all), `inline` (optional: extension pictures by key, docs/EXTENSIONS.md) | saved file path, or `null` if cancelled | Asks where to save, builds the PDF and shows it in the file manager. | needed |
+| `exportPdf` | `rel`, `pageIds` (or `null` for all), `inline` (optional extension pictures by key, docs/EXTENSIONS.md), `editorPages` (optional current page list on web) | saved file path on desktop, `null` if cancelled, or download filename on web | Builds the PDF and opens the file manager after saving on desktop. On web, starts a browser download and accepts up to 50 MiB of source PDFs. | needed |
 | `exportTo` | `rel`, `pageIds`, `outFile`, `inline` (optional) | `outFile` | Builds the PDF at a given path without a dialog; registered only in test mode. | desktop-only |
 | `send` | `rel`, `pageIds`, `via` (`'mail'` or other = Telegram), `label` | `{ file, method, ... }` | Exports a PDF to a temp folder and opens the mail client or Telegram with it. | desktop-only |
 
@@ -100,7 +101,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `ocrGoogle` | `images`, `lang` | recognition result | Reads text from images with Google Drive's text recognition (one call at a time). | later |
 | `readOcr` | `rel`, `src` | stored recognition data or `null` | Reads the saved text recognition result of one source. | later |
 | `writeOcr` | `rel`, `data`, `src` | nothing | Stores the text recognition result of one source. | later |
-| `ocrSpell` | `lines` | corrected lines | Checks and corrects recognized lines in a separate process that ends after 2 idle minutes. | later |
+| `ocrSpell` | `lines` | `{ lines }` with corrected text and words | Corrects recognized lines with bundled dictionaries in a desktop subprocess or a web worker. | later |
 | `inkRecognize` | `strokes`, `recognizer` | `{ words, text }` | Recognizes handwriting with the Windows recognizer through PowerShell. | desktop-only |
 | `inkRecognizeLive` | `strokes`, `recognizer` | `{ words, text }` | Like `inkRecognize` through one PowerShell that stays open (live handwriting to text). | desktop-only |
 | `inkGoogle` | strokes `[[x, y, …]]`, `{ lang, pre }` | `{ text }` | Live handwriting read by Google from the strokes (online, fast). | desktop-only |

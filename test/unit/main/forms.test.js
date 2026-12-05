@@ -34,3 +34,33 @@ test('Fill & sign: form fields are read with page positions and filled (also Cyr
   await store.remove(id);
   assert.strictEqual((await store.list()).length, 0);
 });
+
+test('notebook export preserves saved form values on selected PDF pages', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const { exportNotebook } = require('../../../src/main/export');
+  const source = await PDFDocument.create();
+  source.addPage();
+  const page = source.addPage();
+  source.getForm().createTextField('name').addToPage(page, { x: 50, y: 700, width: 200, height: 24 });
+  const sourceBytes = await source.save();
+  const bytes = await exportNotebook({
+    notebook: {
+      pages: [{ id: 'a', kind: 'pdf', pdfPage: 1 }, { id: 'b', kind: 'pdf', pdfPage: 2 }],
+      form: { name: 'Form value' },
+    },
+    pages: {},
+    pageIds: ['b'],
+    readSource: async () => sourceBytes,
+    readFont: (file) => fs.promises.readFile(path.join(__dirname, '..', '..', '..', 'assets', 'fonts', file)),
+  });
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = pdfjs.getDocument({ data: bytes, useWorkerFetch: false, isEvalSupported: false });
+  try {
+    const pdf = await task.promise;
+    assert.strictEqual(pdf.numPages, 1);
+    const contents = await (await pdf.getPage(1)).getTextContent();
+    assert.ok(contents.items.some((item) => item.str === 'Form value'));
+  } finally {
+    await task.destroy();
+  }
+});

@@ -5,6 +5,7 @@
 // or clear "not supported" errors matching how the renderer calls each method.
 
 import libraryMod from '../core/library.js';
+import searchMod from '../core/search.js';
 import memoryMod from '../platform/memory.js';
 import paths from '../shared/paths.js';
 import capabilitiesMod from '../shared/capabilities.js';
@@ -14,8 +15,11 @@ import fontsMod from '../shared/fonts.js';
 import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
+import { createWebSpeller } from './web-spell.js';
+import { readWebAsset } from './web-assets.js';
 
 const { Library } = libraryMod;
+const { searchLibrary } = searchMod;
 const { createMemoryPlatform } = memoryMod;
 const { allOffCapabilities } = capabilitiesMod;
 const { bindingError } = shortcutsMod;
@@ -30,6 +34,9 @@ const TRASH_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const MAX_CHATS = 300;
 const DEFAULT_MAX_BLOB_ENTRIES = 200;
 const DEFAULT_MAX_BLOB_BYTES = 128 * 1024 * 1024;
+// A 100 MB image-heavy PDF increased browser buffer memory by about 300 MB.
+// Cap source PDFs at half that input size until export can use less memory.
+const MAX_EXPORT_SOURCE_MIB = 50;
 
 const MIME_BY_EXT = {
   png: 'image/png',
@@ -367,6 +374,7 @@ export async function createLocalApi({
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
   const library = new Library(platform);
+  const speller = createWebSpeller();
   if (!platform.readOnly) await library.ensureRoot();
 
   const blobs = new BlobUrlStore(platform.fs, {
@@ -629,7 +637,7 @@ export async function createLocalApi({
         await fs.removeEmptyDir(TRASH_DIR).catch(() => {});
       });
     },
-    search: () => notSupported('search'),
+    search: (query) => searchLibrary(library, query),
 
     // ---------- Pages & assets ----------
     readPages: async (rel) => {
@@ -680,7 +688,59 @@ export async function createLocalApi({
     removeBackground: () => notSupported('removeBackground'),
 
     // ---------- Export ----------
-    exportPdf: () => notSupported('exportPdf'),
+    exportPdf: async (rel, pageIds, inline, editorPages) => {
+      const { default: { exportNotebook } } = await import('../core/export.js');
+      const notebook = await library.readNotebook(rel);
+      // Read-only editors can recover PDF pages that are absent from notebook.json.
+      if (editorPages) notebook.pages = editorPages;
+      const ids = await library.listPageFiles(rel);
+      const pages = await library.readPages(rel, ids);
+      const sourcePath = (src) => {
+        const source = notebook.sources && notebook.sources[src];
+        const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
+        const relativeFile = file && paths.normalize(file);
+        return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
+      };
+      const bytes = await exportNotebook({
+        notebook, pages, pageIds, inline,
+        checkSources: async (sources) => {
+          let total = 0;
+          for (const src of sources) {
+            const file = sourcePath(src);
+            if (!file) continue;
+            total += (await platform.fs.stat(file)).size;
+            if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
+              throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
+            }
+          }
+        },
+        readSource: async (src) => {
+          const file = sourcePath(src);
+          return file ? platform.fs.readFile(file) : null;
+        },
+        readAsset: (name) => library.readAsset(rel, name),
+        readFont: (file) => {
+          if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
+            return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
+          }
+          if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
+          return readWebAsset(`fonts/${file}`);
+        },
+      });
+      const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+      const url = blobUrlApi.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => blobUrlApi.revokeObjectURL(url), 0);
+      }
+      return name;
+    },
     exportTo: () => notSupported('exportTo'),
     send: () => notSupported('send'),
 
@@ -706,7 +766,7 @@ export async function createLocalApi({
     ocrGoogle: () => notSupported('ocrGoogle'),
     readOcr: (rel, src) => library.readOcr(rel, src),
     writeOcr: (rel, data, src) => library.writeOcr(rel, data, src),
-    ocrSpell: () => notSupported('ocrSpell'),
+    ocrSpell: speller.check,
     inkRecognize: () => notSupported('inkRecognize'),
     inkRecognizeLive: () => notSupported('inkRecognizeLive'),
     inkGoogle: () => notSupported('inkGoogle'),
@@ -887,6 +947,7 @@ export async function createLocalApi({
   };
 
   const dispose = () => {
+    speller.dispose();
     setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);
