@@ -10,15 +10,20 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
+const { fork } = require('child_process');
+const { once } = require('events');
+const { arrayBuffer } = require('stream/consumers');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 const { check, errors, finish } = require('./harness/report');
 const { at } = require('./harness/page');
+const { exitsWithRunner } = require('./harness/orphan-check');
 
 async function readDownloadedPdf(download) {
   if (!download) return { pageCount: 0, text: '' };
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const task = pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(await download.path())), isEvalSupported: false });
+  const data = new Uint8Array(await arrayBuffer(await download.createReadStream()));
+  const task = pdfjs.getDocument({ data, isEvalSupported: false });
   try {
     const pdf = await task.promise;
     const content = await (await pdf.getPage(1)).getTextContent();
@@ -89,7 +94,7 @@ function startStaticServer(rootDir) {
 
 // Launch Playwright Chromium, falling back to system Chrome / Edge if no
 // bundled Playwright browser is installed.
-async function launchChromium() {
+async function serveChromium() {
   const custom = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.CHROME_BIN;
   const base = { headless: true, ignoreDefaultArgs: ['--disable-back-forward-cache'] };
   const attempts = custom
@@ -98,12 +103,31 @@ async function launchChromium() {
   let lastErr;
   for (const opts of attempts) {
     try {
-      return await chromium.launch(opts);
+      return await chromium.launchServer(opts);
     } catch (err) {
       lastErr = err;
     }
   }
   throw lastErr;
+}
+
+async function launchChromium() {
+  const driver = fork(__filename, ['--chromium-driver'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const exited = once(driver, 'exit');
+  const close = async () => {
+    if (driver.connected) driver.disconnect();
+    await exited;
+  };
+  try {
+    const [endpoint] = await Promise.race([
+      once(driver, 'message', { signal: AbortSignal.timeout(60000) }),
+      exited.then(() => { throw new Error('Chromium driver exited during launch'); }),
+    ]);
+    return { browser: await chromium.connect(endpoint), close };
+  } catch (err) {
+    await close();
+    throw err;
+  }
 }
 
 // Build a minimal valid solid-color RGBA PNG (width x height) without external deps.
@@ -149,7 +173,21 @@ function makePng(width, height, [r, g, b, a]) {
   ]);
 }
 
-(async () => {
+if (process.argv[2] === '--chromium-driver') {
+  // The IPC channel closes even when the runner is hard-killed. Exiting
+  // here runs Playwright's process-tree cleanup for any launched Chromium.
+  process.on('disconnect', () => process.exit(0));
+  serveChromium().then((server) => process.send(server.wsEndpoint()));
+} else if (process.argv[2]) {
+  launchChromium().then(async ({ browser }) => {
+    const cdp = await browser.newBrowserCDPSession();
+    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+    process.send({
+      root: processInfo.find((p) => p.type === 'browser').id,
+      children: processInfo.filter((p) => p.type !== 'browser').map((p) => p.id),
+    });
+  });
+} else (async () => {
   if (!fs.existsSync(path.join(DIST_WEB, 'index.html'))) {
     console.error('dist-web/index.html not found – run `npm run build:web` first');
     process.exit(1);
@@ -160,9 +198,11 @@ function makePng(width, height, [r, g, b, a]) {
   fs.writeFileSync(samplePng, makePng(32, 24, [42, 120, 210, 255]));
 
   const { server, url } = await startStaticServer(DIST_WEB);
-  let browser = null;
+  let session;
   try {
-    browser = await launchChromium();
+    check('cleanup: Chromium exits when the test runner is killed', await exitsWithRunner(__filename, tmp));
+    session = await launchChromium();
+    const { browser } = session;
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const page = await context.newPage();
     const consoleErrors = [];
@@ -589,7 +629,8 @@ function makePng(width, height, [r, g, b, a]) {
       messages: [...document.querySelectorAll('.toast.error')].map((el) => el.textContent),
     }), unreadable);
     check('no-locks: an unreadable interrupted import explains how to finish it',
-      !unreadablePdf.opened && unreadablePdf.messages.some((m) => /finish.*writable session/i.test(m)),
+      !unreadablePdf.opened && unreadablePdf.messages.some((m) => /finish.*writable session/i.test(m)) &&
+      !unreadablePdf.messages.some((m) => /Text recognition data is missing/.test(m)),
       JSON.stringify(unreadablePdf));
     await roPage.close();
 
@@ -755,7 +796,7 @@ function makePng(width, height, [r, g, b, a]) {
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
   } finally {
-    if (browser) await browser.close().catch(() => {});
+    if (session) await session.close();
     await new Promise((r) => server.close(r));
     fs.rmSync(tmp, { recursive: true, force: true });
   }

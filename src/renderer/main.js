@@ -21,7 +21,6 @@ import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
-import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -57,10 +56,14 @@ class App {
       const p = await window.api.setProKey(input.value);
       this.settings.proKey = input.value.replace(/\s+/g, '');
       this.info.pro = p;
+      for (const { editor } of this.editors) {
+        if (!p.pro) editor.aiPanel.close();
+        editor.fitToolbarButtons();
+        editor.renderOptions();
+      }
       show(p);
       // Pro removed: the Claude app connection closes now, not at the next start
       if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
-      if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
     };
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
@@ -609,6 +612,7 @@ class App {
         check('Draw & hold to create shapes', 'shapeHold', 'Hold the pen still at the end of a stroke to snap it to a line, rectangle, triangle or ellipse'),
         check('Pasted text keeps formatting', 'pasteFormatting', 'Off: text is always pasted as plain text. On: bold, italic, underline and lists are kept'),
         this.tabletSettings(),
+        this.handwritingSettings(),
       ]],
       ['shortcuts', 'Keyboard shortcuts', 'list', () => [shortcutTable(this, true)]],
       ...(this.hasCap('chooseLibraryFolder') || this.hasCap('backups') ? [['library', 'Library & backups', 'folder', () => [
@@ -630,7 +634,7 @@ class App {
           h('small', { class: 'hint' }, 'Settings include your tools, favourite pens and colours. A notes backup (.studynotes) contains every folder and notebook; importing it never overwrites anything – it goes into a new folder. Files from older versions always open in newer ones. Automatic backups: every hour, next to your library (right-click a notebook → Restore from backup).')) : null,
       ]]] : []),
       ...(this.hasCap('driveSync') ? [['sync', 'Google Drive', 'cloud', () => [this.driveSettings()]]] : []),
-      ['ai', 'AI assistant', 'ai', () => [this.proNote(openPro), this.aiSettings()]],
+      ['ai', 'AI assistant', 'ai', () => this.hasPro() ? [this.proNote(openPro), this.aiSettings()] : [this.lockedAiSettings(openPro)]],
       ['addons', 'Add-ons', 'star', () => [this.proNote(openPro), this.addonSettings()]],
       ['about', 'About', 'more', () => [
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
@@ -674,6 +678,19 @@ class App {
   }
 
   // ---------- AI assistant (Settings → AI assistant) ----------
+  lockedAiSettings(openPro) {
+    const explain = () => modal({
+      title: 'What does it do?',
+      body: h('p', {}, 'Ask about your notes, get summaries or explanations, and generate practice questions. You can preview suggested edits before applying them to your notebook.'),
+      actions: [{ label: 'Close', primary: true }],
+    });
+    return h('div', { class: 'pro-note' },
+      h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn small', onclick: explain }, 'What does it do?'),
+        h('button', { class: 'btn small', onclick: openPro }, 'Get StudyNotes Pro')));
+  }
+
   // Three ways to connect: the Claude app with the user's subscription (MCP),
   // an API key, or a model on this computer. Keys stay in the main process.
   aiSettings() {
@@ -834,8 +851,15 @@ class App {
     for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => pick(key) }, h('b', {}, title), h('small', {}, sub)));
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
-      h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => { ai.enabled = v; save(); }, 'AI assistant'),
-        h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
+      h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => {
+        ai.enabled = v;
+        save();
+        for (const { editor } of this.editors) {
+          if (!v) editor.aiPanel.close();
+          editor.fitToolbarButtons();
+        }
+      }, 'AI button in notebooks'),
+        h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Shows the AI assistant button in the notebook toolbar.'))),
       status,
       h('div', { class: 'settings-h3' }, 'How to connect'),
       wayBtns, wayBody,
@@ -846,78 +870,50 @@ class App {
 
   // ---------- add-ons ----------
   // A list of add-ons: each with a switch and, when it has any, its settings
-  // (opened with "Settings"). New add-ons go into ADDONS below.
+  // (opened with "Settings").
   addonSettings() {
     const s = this.settings;
-    const sw = (on, onChange, label) => {
-      const input = h('input', { type: 'checkbox', role: 'switch', checked: on, 'aria-label': label, onchange: (e) => onChange(e.target.checked) });
+    const sw = (on, onChange, label, locked) => {
+      const input = h('input', { type: 'checkbox', role: 'switch', checked: on && !locked, disabled: locked, 'aria-label': label, onchange: (e) => onChange(e.target.checked) });
       return h('label', { class: 'switch', title: label }, input, h('span', { class: 'switch-track' }));
     };
     // A tile per add-on (icon, name, one line, switch); a click opens its page
     // with the full text and its settings.
     let list = null;
     const root = h('div', { class: 'addons' });
-    const card = ({ name, about, on, setOn, state, settings, icon: ic = 'star', pro = false }) => {
+    const card = ({ id, name, about, on, setOn, state, settings, icon: ic = 'star', pro = false }) => {
+      const feature = proFeature(id);
+      name = feature?.name || name;
+      about = about || feature?.what || '';
+      const locked = !this.hasPro() && (!!feature || pro);
       const short = (about.match(/^[^.!?]*[.!?]/) || [about])[0];
       let cur = on;
-      const set = (v) => { cur = v; setOn(v); };
+      const set = (v) => {
+        cur = v;
+        tile.querySelector('input').checked = v;
+        setOn(v);
+      };
+      const control = () => {
+        if (!setOn) return locked ? null : h('span', { class: 'addon-always' }, feature ? 'Included with Pro' : 'Always on');
+        return sw(cur, set, name, locked);
+      };
       const detail = () => {
         const back = h('button', { class: 'btn ghost small addon-back', onclick: () => root.replaceChildren(list) }, '← All add-ons');
         root.replaceChildren(h('div', { class: 'addon-detail' }, back,
           h('div', { class: 'addon-dhead' }, h('span', { class: 'addon-ic big', html: icon(ic, 28) }),
-            h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state ? state.cloneNode(true) : null),
-            setOn ? sw(cur, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
+            h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state ? state.cloneNode(true) : null),
+            control()),
           h('p', { class: 'addon-about' }, about),
-          settings ? h('div', { class: 'addon-settings' }, ...settings) : null));
+          settings && !locked ? h('div', { class: 'addon-settings' }, ...settings) : null));
       };
       const tile = h('div', { class: 'addon', tabindex: 0, onclick: (e) => { if (!e.target.closest('.switch')) detail(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(); } },
         h('div', { class: 'addon-head' }, h('span', { class: 'addon-ic', html: icon(ic, 20) }),
-          h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state || null),
-          setOn ? sw(on, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
+          h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state || null),
+          control()),
         h('small', { class: 'hint wrap' }, short),
-        settings ? h('button', { class: 'btn ghost small addon-more', onclick: (e) => { e.stopPropagation(); detail(); } }, 'Settings') : null);
+        settings && !locked ? h('button', { class: 'btn ghost small addon-more', onclick: (e) => { e.stopPropagation(); detail(); } }, 'Settings') : null);
       return tile;
     };
-
-    // text recognition: built in
-    const ocrState = h('small', { class: 'addon-state' }, '');
-    window.api.ocrStatus().then((st) => {
-      ocrState.textContent = st.installed ? 'Built in · English, German, Russian' : OCR_DATA_ERROR;
-    }, () => {});
-
-    // handwriting to text: Windows (offline) or Google (online)
-    const hasWinInk = this.hasCap('windowsInk');
-    const hasInk = this.hasCap('inkToText');
-    const engine = s.inkEngine === 'windows' ? 'windows' : 'google';
-    let winRow = null, exportRow = null, langRow = null, engineRow = null;
-    if (hasInk) {
-      const recSel = dropdown('Recognizer', [['', 'Windows default']], s.inkRecognizer, (v) => { s.inkRecognizer = v; this.saveSettings(); });
-      const recState = h('small', { class: 'hint' }, '');
-      if (hasWinInk) {
-        window.api.inkRecognizers().then((list) => {
-          recSel.setOptions([['', 'Windows default'], ...list.map((n) => [n, n])], s.inkRecognizer);
-          if (!list.length) recState.textContent = 'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.';
-        }, (err) => { recSel.disabled = true; recState.textContent = 'The Windows recognizer is not available on this PC: ' + errorText(err) + ' – choose Google above.'; });
-        winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
-          h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
-        exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
-      } else if (engine === 'windows') {
-        winRow = h('div', { class: 'addon-sub' },
-          h('small', { class: 'hint wrap' }, 'Windows handwriting recognition is not available here – choose Google above.'));
-      }
-      langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
-        h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));
-      const engines = hasWinInk ? [['windows', 'Windows (offline)'], ['google', 'Google (online, fast)']] : [['google', 'Google (online, fast)']];
-      engineRow = h('div', { class: 'row' }, ...engines.map(([v, label]) => h('button', {
-        class: `chip${engine === v ? ' active' : ''}`,
-        onclick: (e) => {
-          s.inkEngine = v; this.saveSettings();
-          engineRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget));
-          if (winRow) winRow.hidden = v !== 'windows';
-          langRow.hidden = v !== 'google';
-        },
-      }, label)));
-    }
 
     // speech to text (Whisper on this computer) for recordings in the chat
     const sp = s.speech = speechSettings(s);
@@ -994,7 +990,7 @@ class App {
 
     list = h('div', { class: 'addon-grid' },
       card({
-        name: 'Speech to text', icon: 'mic', pro: true,
+        id: 'dictation', icon: 'mic',
         about: 'Recordings attached in the AI chat (lectures, voice notes; mp3, m4a, wav, ogg) become text on this computer with Whisper, and Claude works with the transcript. The model is downloaded once; nothing is sent anywhere.',
         state: spState, on: !!sp.enabled, setOn: (v) => { sp.enabled = v; this.saveSettings(); },
         settings: [
@@ -1005,13 +1001,7 @@ class App {
         ],
       }),
       card({
-        name: 'Searchable scans', icon: 'search', pro: true,
-        about: 'Scanned PDFs become searchable by themselves when they are opened: search, select, copy and highlight their text like in any PDF – the pages stay as they are. Offline.',
-        state: ocrState,
-        settings: [h('small', { class: 'hint' }, 'By hand: Search → "Recognize text (OCR)".')],
-      }),
-      card({
-        name: 'Editable scans', icon: 'scanText', pro: true,
+        id: 'editableScans', icon: 'scanText',
         about: 'Turns text in scans, photos and PDFs into text boxes you can edit, in a matching font, size, colour, tilt and look (lasso → Text area, or the page button in the toolbar). Handwriting becomes typed text.',
         on: !!s.editableScans, setOn: (v) => { s.editableScans = v; this.saveSettings(); },
         settings: this.hasCap('googleOcr') ? [
@@ -1019,11 +1009,15 @@ class App {
             h('span', {}, 'Offer "Read better with Google"', h('small', {}, 'After recognising handwriting or an unsure reading: read it once more with Google (online, your Google account; the pictures are deleted right away)'))),
         ] : undefined,
       }),
-      hasInk ? card({
-        name: 'Handwriting to text', icon: 'pen',
-        about: 'Your pen writing → text: select it → "Copy as text" or "To text". Windows reads it on this PC; Google reads it online with your Google account (better for untidy writing).',
-        settings: [h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Read with'), engineRow), winRow, langRow, exportRow].filter(Boolean),
+      this.hasCap('inkToText') ? card({
+        id: 'liveInk', icon: 'pen', on: !!s.liveInk,
+        setOn: (v) => {
+          s.liveInk = v;
+          if (!v) for (const { editor } of this.editors) editor.liveInk.flush();
+          this.saveSettings();
+        },
       }) : null,
+      this.hasCap('bgRemove') ? card({ id: 'bgRemove', icon: 'image' }) : null,
       // extensions (src/extensions, docs/EXTENSIONS.md): off until switched on
       ...extensions.list().filter((x) => !x.hidden).map((x) => card({
         name: x.name, about: x.description, icon: x.icon || 'star', pro: x.pro,
@@ -1032,6 +1026,43 @@ class App {
       })));
     root.append(list);
     return root;
+  }
+
+  handwritingSettings() {
+    if (!this.hasCap('inkToText')) return null;
+    const s = this.settings;
+    // handwriting to text: Windows (offline) or Google (online)
+    const hasWinInk = this.hasCap('windowsInk');
+    const engine = s.inkEngine === 'windows' ? 'windows' : 'google';
+    let winRow = null, exportRow = null;
+    const recSel = dropdown('Recognizer', [['', 'Windows default']], s.inkRecognizer, (v) => { s.inkRecognizer = v; this.saveSettings(); });
+    const recState = h('small', { class: 'hint' }, '');
+    if (hasWinInk) {
+      window.api.inkRecognizers().then((list) => {
+        recSel.setOptions([['', 'Windows default'], ...list.map((n) => [n, n])], s.inkRecognizer);
+        if (!list.length) recState.textContent = 'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.';
+      }, (err) => { recSel.disabled = true; recState.textContent = 'The Windows recognizer is not available on this PC: ' + errorText(err) + ' – choose Google above.'; });
+      winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
+        h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Recognizer'), recSel), recState);
+      exportRow = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.exportInkText, onchange: (e) => { s.exportInkText = e.target.checked; this.saveSettings(); } }), h('span', {}, 'Export handwriting as text', h('small', {}, 'The exported PDF can be searched and copied (read by Windows, offline)')));
+    } else if (engine === 'windows') {
+      winRow = h('div', { class: 'addon-sub' },
+        h('small', { class: 'hint wrap' }, 'Windows handwriting recognition is not available here – choose Google above.'));
+    }
+    const langRow = h('div', { class: 'addon-sub', hidden: engine !== 'google' },
+      h('small', { class: 'hint wrap' }, 'Google reads the pen strokes themselves – fast, also untidy writing; German or Russian is told apart by itself, and the words before go along so a sentence is read as one. Online, no account needed.'));
+    const engines = hasWinInk ? [['windows', 'Windows (offline)'], ['google', 'Google (online, fast)']] : [['google', 'Google (online, fast)']];
+    const engineRow = h('div', { class: 'row' }, ...engines.map(([v, label]) => h('button', {
+      class: `chip${engine === v ? ' active' : ''}`,
+      onclick: (e) => {
+        s.inkEngine = v; this.saveSettings();
+        engineRow.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget));
+        if (winRow) winRow.hidden = v !== 'windows';
+        langRow.hidden = v !== 'google';
+      },
+    }, label)));
+    return h('div', { class: 'field' }, h('span', {}, 'Handwriting to text'),
+      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Read with'), engineRow), winRow, langRow, exportRow);
   }
 
   // ---------- graphics tablet ----------

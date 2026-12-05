@@ -296,7 +296,7 @@ export class SearchPanel {
     this.status = h('div', { class: 'search-status' });
     this.results = h('div', { class: 'search-results' });
     // OCR for scanned PDFs: offered when the PDF has no text of its own
-    this.ocrBtn = h('button', { class: 'opt-chip ocr-btn', title: 'Recognise the text of scanned pages (German, English, Russian – on this computer) so you can search, select and highlight it; the pages stay as they are', onclick: () => this.editor.runOcr('main') }, 'Recognize text (OCR)', this.editor.app.proTag());
+    this.ocrBtn = h('button', { class: 'opt-chip ocr-btn', title: 'Recognise the text of scanned pages (German, English, Russian – on this computer) so you can search, select and highlight it; the pages stay as they are', onclick: () => this.editor.runOcr('main') }, 'Recognize text (OCR)');
     this.ocrBtn.style.display = 'none';
     this.ocrState = null;
     this.el = h('div', { class: 'search-panel' },
@@ -352,8 +352,10 @@ export class SearchPanel {
     const scanned = !!(main && main.complete && !Object.values(main.pages).some((s) => s && s.trim()));
     const partly = !!(this.editor.doc.ocr && this.editor.doc.ocr.main && Object.keys(this.editor.doc.ocr.main.pages).length);
     if (this.ocrState) parts.push(`recognising text ${this.ocrState[0]}/${this.ocrState[1]}…`);
-    this.ocrBtn.style.display = scanned || partly || this.ocrState || (main && main.complete && Object.values(main.pages).some((s) => !s || !String(s).trim())) ? '' : 'none';
-    this.ocrBtn.replaceChildren(this.ocrState ? 'Stop' : 'Recognize text (OCR)', this.editor.app.proTag() || '');
+    const showOcr = this.editor.app.info?.platform !== 'web' &&
+      (scanned || partly || this.ocrState || (main && main.complete && Object.values(main.pages).some((s) => !s || !String(s).trim())));
+    this.ocrBtn.style.display = showOcr ? '' : 'none';
+    this.ocrBtn.textContent = this.ocrState ? 'Stop' : 'Recognize text (OCR)';
     this.status.textContent = parts.join(' · ');
   }
 

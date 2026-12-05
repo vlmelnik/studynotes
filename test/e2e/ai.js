@@ -49,7 +49,7 @@ const server = http.createServer((req, res) => {
   // ---- settings ----
   await ed(() => window.__app.showSettings('ai'));
   const card = win.locator('.ai-settings');
-  await card.getByRole('switch', { name: 'AI assistant' }).press('Space');
+  await card.getByRole('switch', { name: 'AI button in notebooks' }).press('Space');
   check('ways to connect: Claude Code, Claude app, API key, local model', /^Chat in StudyNotes.*Claude Code.*\|Claude app.*\|.*API key.*\|.*Local model/.test((await card.getByRole('radio').allTextContents()).join('|')), (await card.getByRole('radio').allTextContents()).join('|'));
   await card.getByRole('radio', { name: /Local model/ }).click();
   await card.getByLabel('Server address').fill(base);

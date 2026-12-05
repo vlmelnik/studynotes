@@ -97,7 +97,7 @@ export function showMenu(items, x, y, anchor, opts = {}) {
         dataset: it.value === undefined ? null : { value: it.value },
       }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: `mi-label${it.literal ? ' no-i18n' : ''}`, style: it.labelStyle || {} }, it.label),
       it.shortcut ? h('kbd', { class: 'mi-shortcut' }, it.shortcut) : null,
-      ...(it.checked && !it.icon ? [h('span', { class: 'mi-tick', html: icon('check', 15) })] : []));
+      it.checked && !it.icon && opts.showCheckmark !== false ? h('span', { class: 'mi-tick', html: icon('check', 15) }) : null);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (opts.choices) anchor.focus({ preventScroll: true });

@@ -681,14 +681,18 @@ export class Editor {
   // fit on the right go into "More" (undo / redo and "More" always stay).
   fitToolbarButtons() {
     const tb = this.topbar, [, center, right] = tb.children;
+    const foldable = this.foldable.filter((f) => f.el !== this.aiBtn || this.showAiButton());
+    if (this.aiBtn) this.aiBtn.hidden = !this.showAiButton();
     if (!tb.clientWidth) return;
-    for (const f of this.foldable) { f.el.hidden = false; f.w = f.el.offsetWidth + 2; }
+    for (const f of foldable) { f.el.hidden = false; f.w = f.el.offsetWidth + 2; }
     const fixed = [...right.children].filter((el) => !this.foldable.some((f) => f.el === el)).reduce((sum, el) => sum + el.offsetWidth + 2, 0);
     const side = (tb.clientWidth - 16 - center.offsetWidth) / 2 - 8;
-    const fit = fitToolbar([{ id: 'right', items: this.foldable.map((f, i) => ({ id: i, w: f.w, rank: f.rank })) }], side - fixed, { gap: 0, minGap: 0, more: 0 });
+    const fit = fitToolbar([{ id: 'right', items: foldable.map((f, i) => ({ id: i, w: f.w, rank: f.rank })) }], side - fixed, { gap: 0, minGap: 0, more: 0 });
     const hidden = new Set(fit.overflow);
-    this.foldable.forEach((f, i) => { f.el.hidden = hidden.has(i); });
+    foldable.forEach((f, i) => { f.el.hidden = hidden.has(i); });
   }
+
+  showAiButton() { return !this.app.hasPro() || !!this.settings.ai?.enabled; }
 
   updateUndoButtons() {
     if (!this.undoBtn) return;
@@ -830,7 +834,7 @@ export class Editor {
         break;
       case 'lasso': {
         const mode = ts.lasso && ts.lasso.mode === 'text' && this.app.hasPro() ? 'text' : 'free';
-        const setMode = (m) => { if (m === 'text' && !this.app.needPro('ocr')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
+        const setMode = (m) => { if (m === 'text' && !this.app.needPro('editableScans')) return; ts.lasso = { ...(ts.lasso || {}), mode: m }; save(); };
         bar.append(group(
           h('button', { class: `opt-chip${mode === 'free' ? ' active' : ''}`, title: 'Select handwriting, text boxes and pictures', onclick: () => setMode('free') }, 'Lasso'),
           h('button', { class: `opt-chip${mode === 'text' ? ' active' : ''}`, title: 'Draw a rectangle around printed text (scan, photo, PDF) to make it editable', onclick: () => setMode('text') }, h('span', { html: icon('scanText', 16) }), 'Text area', this.app.proTag())));
@@ -892,7 +896,7 @@ export class Editor {
   // Scans / photos / PDF text → editable text boxes (text recognition add-on).
   makePageEditable(index, area = null) {
     if (this.readOnly) { this.notifyReadOnly(); return undefined; }
-    if (!this.app.needPro('ocr')) return undefined;
+    if (!this.app.needPro('editableScans')) return undefined;
     this.tools.clearSelection();
     return makeTextEditable(this, index, area);
   }
@@ -943,7 +947,7 @@ export class Editor {
     const strokes = d.strokes.filter((st) => sel.strokeIds.has(st.id) && st.t === 'pen' && !st.sh);
     if (!strokes.length) return;
     if (this.settings.inkEngine === 'windows' && !this.app.hasCap('windowsInk')) {
-      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Pen & input → Handwriting to text', { timeout: 7000 });
       return;
     }
     const busy = toast('Reading the handwriting…', { timeout: 60000 });
@@ -962,7 +966,7 @@ export class Editor {
       // say why, so it can be fixed: no recognizer, strokes not read, or nothing recognised
       const i = res.info;
       const why = !i ? '' : !i.installed ? ' – Windows has no handwriting recognizer: Settings → Time & language → Language → (language) → Options → Handwriting.'
-        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Add-ons → Handwriting to text.`;
+        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Pen & input → Handwriting to text.`;
       toast('No handwriting recognised' + why, { timeout: why ? 9000 : 3000 });
       return;
     }
@@ -988,7 +992,7 @@ export class Editor {
     this.tools.select(sel.index, sel.pageId, new Set(), new Set([text.id]));
   }
 
-  // Handwriting read by Google (Settings → Add-ons → Handwriting to text →
+  // Handwriting read by Google (Settings → Pen & input → Handwriting to text →
   // Google): the strokes drawn as a picture, read like a photo. Online.
   async readInkWithGoogle(strokes) {
     // first from the strokes themselves, line by line (fast, no account); a picture through Google Drive if that fails
@@ -1366,7 +1370,7 @@ export class Editor {
   moreMenu(anchor) {
     const s = this.settings;
     const ro = this.readOnly;
-    const folded = (this.foldable || []).filter((f) => f.el.hidden);
+    const folded = this.foldable.filter((f) => f.el.hidden && (f.el !== this.aiBtn || this.showAiButton()));
     showMenu([
       ...folded.map((f) => ({ label: f.label, icon: f.icon, disabled: ro && f.editOnly, onClick: () => setTimeout(f.run) })),
       ...(folded.length ? ['sep'] : []),
@@ -1695,7 +1699,7 @@ export class Editor {
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
   async autoOcr(src = 'main') {
-    if (this.isBoard || this._ocrRun || this.destroyed || !this.app.hasPro()) return;
+    if (this.isBoard || this._ocrRun || this.destroyed || this.app.info?.platform === 'web') return;
     const idx = this.doc.textIndexes && this.doc.textIndexes[src];
     const ocr = this.doc.ocr && this.doc.ocr[src];
     if (!idx) return;
@@ -1708,9 +1712,8 @@ export class Editor {
   }
 
   async runOcr(src = 'main', { auto = false } = {}) {
-    if (!this.app.hasPro()) { if (!auto) this.app.needPro('ocr'); return; }
     if (this._ocrRun) { if (!auto) this._ocrRun.stop = true; return; }
-    if (this.isBoard) return;
+    if (this.isBoard || this.app.info?.platform === 'web') return;
     const pdf = this.doc.pdfs.get(src);
     if (!pdf) { if (!auto) toast('The PDF is still loading – try again in a moment'); return; }
     if (!auto && !(await ensureOcr())) return; // (built in; missing only in a damaged install)

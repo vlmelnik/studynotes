@@ -16,16 +16,40 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
   const env = { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub };
   let tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));
+  fs.mkdirSync(path.join(tmp, 'u'));
+  fs.writeFileSync(path.join(tmp, 'u', 'config.json'), JSON.stringify({
+    settings: { extensions: { enabled: { 'rich-paste': false } } },
+  }));
   let { app, win, ed } = await launch({ tmp, env });
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a stable version without a key: no Pro', (await ed(() => window.__app.info.pro)).pro === false);
-    // the AI assistant is Pro: the panel says so instead of the chat
+    // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
     const aiText = () => ed(() => { const e = window.__app.active; e.aiPanel.close(); e.aiPanel.open(); return document.querySelector('.ai-empty, .chat-input') ? (document.querySelector('.ai-empty') || {}).textContent || 'chat' : ''; });
-    check('without Pro the AI panel says it is part of Pro', /part of StudyNotes Pro/.test(await aiText()), await aiText());
-    await ed(() => window.__app.active.aiPanel.close());
+    await win.locator('.ai-btn').click();
+    const settings = win.getByRole('dialog', { name: 'Settings' });
+    const getPro = settings.getByRole('button', { name: 'Get StudyNotes Pro' });
+    check('without Pro the notebook button opens the locked AI settings', await getPro.isVisible() &&
+      await settings.getByText('The AI assistant is part of StudyNotes Pro', { exact: true }).isVisible() &&
+      await settings.getByRole('switch').count() === 0);
+    await settings.getByRole('button', { name: 'What does it do?' }).click({ timeout: 5000 });
+    const description = win.getByRole('dialog', { name: 'What does it do?' });
+    check('AI settings explains the assistant in a built-in dialog', await description.getByText(/Ask about your notes/).isVisible());
+    await description.getByRole('button', { name: 'Close', exact: true }).click();
+    await settings.getByRole('button', { name: 'Done' }).click();
+    check('without Pro rich paste is enabled even if previously switched off', await ed(async () => {
+      const e = window.__app.active;
+      await e.pasteData({ text: 'Formula: $x^2$', html: '', files: [] });
+      return e.pageData(e.pages[0].id).texts.some((t) => t.html?.includes('rich-paste:math'));
+    }));
+    check('without Pro manual OCR can start from the search panel', await ed(() => {
+      const e = window.__app.active;
+      const btn = e.searchPanel.ocrBtn;
+      btn.click();
+      return !btn.querySelector('.pro-tag') && [...document.querySelectorAll('.toast')].some((t) => /PDF is still loading/.test(t.textContent));
+    }));
     // the other neural features: a short note instead, nothing runs; left-over settings do nothing
     const gate = (what) => ed(async (w) => {
       document.querySelectorAll('.toast').forEach((t) => t.remove());
@@ -37,8 +61,8 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       await new Promise((r) => setTimeout(r, 50));
       return [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
     }, what);
-    check('without Pro dictation says it is Pro', /Dictation – part of StudyNotes Pro/.test(await gate('mic')), await gate('mic'));
-    check('without Pro "Make text editable" says it is Pro', /Text recognition – part of StudyNotes Pro/.test(await gate('editable')));
+    check('without Pro dictation says it is Pro', /Speech to text – part of StudyNotes Pro/.test(await gate('mic')));
+    check('without Pro "Make text editable" says it is Pro', /Editable scans – part of StudyNotes Pro/.test(await gate('editable')));
     check('without Pro "Remove background" says it is Pro', /Remove background – part of StudyNotes Pro/.test(await gate('bg')));
     check('without Pro "Handwriting becomes text" stays off', /Handwriting becomes text – part/.test(await gate('ink')) && !(await ed(() => window.__app.active.liveInk.on)));
     check('without Pro the Claude app tools refuse', /part of StudyNotes Pro/.test(await ed(async () => { const a = window.__app; const was = a.settings.mcp; a.settings.mcp = true; try { await a.mcp.run('list_notebooks', {}); return 'ran'; } catch (err) { return err.message; } finally { a.settings.mcp = was; } })));
@@ -46,10 +70,11 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('a live-ink setting from a test build does nothing without Pro', await ed(() => { const e = window.__app.active; e.settings.liveInk = true; const on = e.liveInk.on; e.settings.liveInk = false; return on === false; }));
     await ed(() => window.__app.showSettings('addons'));
     const invite = win.getByText('Unlock with StudyNotes Pro', { exact: true });
-    check('Add-ons invites users to unlock Pro', await invite.isVisible() && (await win.locator('.addon .pro-tag').count()) >= 2);
+    check('every add-on is locked without Pro', await invite.isVisible() &&
+      await win.locator('.addon').count() === 4 && await win.locator('.addon .pro-tag').count() === 4 &&
+      await win.locator('.addon input:enabled').count() === 0);
     await win.locator('.settings-tab[data-key=ai]').click();
-    check('AI settings also invites users to unlock Pro', await invite.isVisible());
-    await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Enter a Pro key' }).click();
+    await getPro.click();
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
     const hint = () => field.locator('xpath=ancestor::div[contains(@class,"field")]').locator('.pro-status').textContent();
@@ -67,7 +92,16 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       await win.locator(`.settings-tab[data-key=${section}]`).click();
       check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());
     }
-    await win.getByRole('button', { name: 'Done', exact: true }).click();
+    check('Pro unlocks the add-ons', await win.locator('.addon .pro-tag').count() === 0 &&
+      await win.locator('.addon input:enabled').count() === 3);
+    await settings.locator('.settings-tab[data-key=ai]').click();
+    check('with Pro the notebook button starts hidden when the switch is off', !await win.locator('.ai-btn').isVisible());
+    const showAi = settings.getByRole('switch', { name: 'AI button in notebooks' });
+    await showAi.press('Space');
+    check('enabling the AI button updates the open notebook immediately', await win.locator('.ai-btn').isVisible());
+    await showAi.press('Space');
+    check('disabling the AI button hides it immediately', !await win.locator('.ai-btn').isVisible());
+    await settings.getByRole('button', { name: 'Done', exact: true }).click();
     check('with Pro the AI panel offers its set-up, not the Pro note', !/part of StudyNotes Pro/.test(await aiText()), await aiText());
     await ed(() => window.__app.active.aiPanel.close());
     await app.close();

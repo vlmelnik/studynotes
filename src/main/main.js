@@ -27,6 +27,17 @@ const handwriting = require('./handwriting');
 const DIST = path.join(__dirname, '..', '..', 'dist');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
 const TEST_MODE = !!process.env.STUDYNOTES_TEST;
+const testRunnerPid = Number(process.env.STUDYNOTES_E2E_RUNNER_PID);
+if (TEST_MODE && Number.isSafeInteger(testRunnerPid) && testRunnerPid > 1) {
+  // A hard-killed test runner cannot run Playwright's exit handlers.
+  const checkRunner = () => {
+    try { process.kill(testRunnerPid, 0); } catch (err) {
+      if (err.code === 'ESRCH') app.exit(1);
+    }
+  };
+  checkRunner();
+  setInterval(checkRunner, 500).unref();
+}
 // e2e on a desktop someone works at: windows far off the screen and never focused
 const OFFSCREEN = TEST_MODE && !!process.env.STUDYNOTES_E2E_OFFSCREEN;
 if (OFFSCREEN) app.on('browser-window-created', (_e, w) => { const b = w.getBounds(); w.setBounds({ ...b, x: -30000 + b.x, y: b.y }); });
