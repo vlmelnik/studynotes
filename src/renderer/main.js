@@ -879,7 +879,7 @@ class App {
       // extensions (src/extensions, docs/EXTENSIONS.md): off until switched on
       ...extensions.list().filter((x) => !x.hidden).map((x) => card({
         name: x.name, about: x.description, icon: x.icon || 'star',
-        state: x.error ? h('small', { class: 'addon-state' }, 'Could not start: ' + x.error) : h('small', { class: 'addon-state' }, x.core ? 'Built in' : 'Extension'),
+        state: x.error ? h('small', { class: 'addon-state' }, 'Could not start: ' + x.error) : h('small', { class: 'addon-state' }, (x.core ? 'Built in' : 'Extension') + (x.version ? ' · ' + x.version : '')),
         on: x.enabled, setOn: x.core ? undefined : (v) => extensions.setEnabled(x.id, v),
       })));
     for (const t of [...list.children]) if ((t.dataset.builtin === '1') !== builtIn) t.remove();

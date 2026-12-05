@@ -13,6 +13,7 @@ export default {
   description: 'Shows LaTeX formulas, bold text, headings and lists from pasted text.',
   icon: 'text',
   apiVersion: 1,
+  version: '1.0.0',
   defaultEnabled: false,
   core: true,
   activate(host) {
