@@ -88,7 +88,7 @@ export class AiPanel {
   close() { if (this.el) { this.el.remove(); this.el = null; this.editor.el.classList.remove('ai-open'); this.editor.viewer.scheduleUpdate(); } }
 
   // Claude Code (the user's subscription) needs no provider or model here
-  ready() { return !!(this.cfg.enabled && (this.cfg.via === 'claudecode' || (this.cfg.provider && this.cfg.model))); }
+  ready() { return !!(this.editor.app.hasPro() && this.cfg.enabled && (this.cfg.via === 'claudecode' || (this.cfg.provider && this.cfg.model))); }
 
   get isChat() { return this.cfg.via === 'claudecode'; }
 
@@ -137,6 +137,15 @@ export class AiPanel {
     ed.body.append(this.el);
     ed.el.classList.add('ai-open');
     ed.viewer.scheduleUpdate();
+    // the AI assistant is part of StudyNotes Pro (test builds: always there)
+    if (!ed.app.hasPro()) {
+      body.append(h('div', { class: 'ai-empty' },
+        h('span', { class: 'ai-empty-ic', html: icon('ai', 34) }),
+        h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
+        h('p', {}, 'Enter your Pro key in Settings → General. Everything else in StudyNotes stays free.'),
+        h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('general'); } }, 'Enter a Pro key')));
+      return;
+    }
     if (!this.ready()) {
       const claude = !!ed.app.settings.mcp && (this.cfg.via === 'claude');
       body.append(h('div', { class: 'ai-empty' },

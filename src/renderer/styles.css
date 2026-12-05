@@ -99,6 +99,7 @@ select.input { padding-right: 4px; }
 .crumb:hover, .crumb.drop-hover { background: rgba(0, 0, 0, .05); }
 .crumb-sep { color: var(--line-strong); }
 .lib-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.pro-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
 .lib-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .update-btn { flex: none; color: var(--accent); border-color: var(--accent); }
 .update-btn[hidden] { display: none; }

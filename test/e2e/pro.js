@@ -20,6 +20,12 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a stable version without a key: no Pro', (await ed(() => window.__app.info.pro)).pro === false);
+    // the AI assistant is Pro: the panel says so instead of the chat
+    await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
+    await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
+    const aiText = () => ed(() => { const e = window.__app.active; e.aiPanel.close(); e.aiPanel.open(); return document.querySelector('.ai-empty, .chat-input') ? (document.querySelector('.ai-empty') || {}).textContent || 'chat' : ''; });
+    check('without Pro the AI panel says it is part of Pro', /part of StudyNotes Pro/.test(await aiText()), await aiText());
+    await ed(() => window.__app.active.aiPanel.close());
     await ed(() => window.__app.showSettings('general'));
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
@@ -34,6 +40,9 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     await win.getByRole('button', { name: 'Apply', exact: true }).click();
     await win.waitForTimeout(300);
     check('a StudyNotes key turns Pro on (copied with a line break too)', /Pro is on – Beta tester/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === true, await hint());
+    await win.getByRole('button', { name: 'Done', exact: true }).click();
+    check('with Pro the AI panel offers its set-up, not the Pro note', !/part of StudyNotes Pro/.test(await aiText()), await aiText());
+    await ed(() => window.__app.active.aiPanel.close());
     await app.close();
     // after a restart the key is still there
     ({ app, win, ed } = await launch({ tmp, env }));

@@ -19,6 +19,9 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 
 class App {
+  /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
+  hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
+
   // Settings → General: the StudyNotes Pro key and what it unlocks
   proField() {
     const st = h('small', { class: 'hint wrap' });
@@ -75,7 +78,7 @@ class App {
       if (running) window.api.studyToggle().catch((err) => toast(errorText(err), { error: true }));
       else startStudy(this.active && !this.active.isBoard ? this.active : null);
     });
-    if (this.settings.mcp) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
+    if (this.settings.mcp && this.hasPro()) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
     this.opening = new Set(); // rels being loaded right now
     this.active = null; // null = library
     this.loading = new Map();
@@ -588,7 +591,7 @@ class App {
         line(r.bridge === 'ok' && r.tools > 0, r.bridge === 'ok' ? `The bridge answers: ${r.tools} tools` : `The bridge: ${r.error || 'no answer'}`));
     };
     const claudeBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
+      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.hasPro()) { toast(tr('Part of StudyNotes Pro')); return; } this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
       h('ol', { class: 'steps' },
         h('li', {}, 'Switch it on (above).'),
         h('li', {}, 'Click "Connect Claude Desktop".'),
@@ -719,6 +722,7 @@ class App {
     for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => pick(key) }, h('b', {}, title), h('small', {}, sub)));
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
+      this.hasPro() ? null : h('div', { class: 'pro-note' }, h('b', {}, 'Part of StudyNotes Pro'), ' – ', h('span', {}, 'the AI assistant, the chat and "Claude writes the notes" need a Pro key (Settings → General).')),
       h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => { ai.enabled = v; save(); }, 'AI assistant'),
         h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
       status,
