@@ -962,8 +962,12 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .mic-btn.on { color: #fff !important; background: #e0332f !important; box-shadow: 0 0 0 calc(2px + var(--level, 0) * 6px) rgba(224, 51, 47, .35); transition: box-shadow .12s; }
 .mic-btn.on.busy { background: #c2410c !important; }
 .chat-mic { align-self: flex-end; }
-.mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 320px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
+.mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 340px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
 .mic-pop .tk-label { min-width: 70px; }
+.mic-pop .rec-select { flex: 1; min-width: 0; max-width: 100%; }
+.sp-others { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sp-other-row { justify-content: space-between; gap: 8px; }
+.sp-other-name { font-size: 13px; }
 
 /* Telegram stickers (a panel like Telegram's) */
 .stk-panel { position: fixed; z-index: 900; width: 360px; max-width: calc(100vw - 16px); height: 440px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px rgba(0,0,0,.28); overflow: hidden; }

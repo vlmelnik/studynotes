@@ -11,6 +11,7 @@ import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, withProgress } from './speech.js';
+import { formatModelSize, formatApproxSize } from '../shared/speech-models.js';
 import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
@@ -772,27 +773,69 @@ class App {
     const sp = s.speech = speechSettings(s);
     const spState = h('small', { class: 'addon-state' }, '');
     const spLine = h('small', { class: 'hint wrap' }, '');
+    const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
     const spModel = h('select', { class: 'rec-select', 'aria-label': 'Speech model', onchange: () => { sp.model = spModel.value; this.saveSettings(); spRefresh(); } });
     const spLang = h('select', { class: 'rec-select', 'aria-label': 'Language of the recordings', onchange: () => { sp.language = spLang.value; this.saveSettings(); } });
     const spBtn = h('button', { class: 'btn small' }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
+    const spOthers = h('div', { class: 'sp-others', hidden: true });
+    let spInfo = null;
+    let spSeq = 0;
     const spRefresh = async () => {
-      const st = await window.api.speechStatus(sp.model).catch(() => null);
+      const seq = ++spSeq;
+      const modelKey = sp.model;
+      const meta = spInfo && spInfo.details && spInfo.details[modelKey];
+      const englishOnly = !!(meta && meta.multilingual === false);
+      spLang.disabled = englishOnly;
+      spLangNote.hidden = !englishOnly;
+      const st = await window.api.speechStatus(modelKey).catch(() => null);
+      if (seq !== spSeq) return;
       const ok = !!(st && st.downloaded);
+      const hasFiles = !!(st && st.size > 0);
       spState.textContent = ok ? 'On this computer · offline' : 'Model not downloaded yet';
-      spLine.textContent = ok ? `${(st.size / 1e6).toFixed(0)} MB in the StudyNotes data folder.` : 'Downloaded once from Hugging Face, then everything stays on this computer.';
-      spBtn.hidden = ok; spDel.hidden = !ok;
+      spLine.textContent = ok
+        ? `${formatModelSize(st.size)} in the StudyNotes data folder.`
+        : (meta ? `About ${formatApproxSize(meta.sizeMB)} download from Hugging Face; after that everything stays on this computer.` : 'Downloaded once from Hugging Face, then everything stays on this computer.');
+      spBtn.hidden = ok; spDel.hidden = !ok && !hasFiles;
+      if (spInfo) {
+        const keys = Object.keys(spInfo.models).filter((k) => k !== modelKey);
+        const statuses = await Promise.all(keys.map(async (k) => [k, await window.api.speechStatus(k).catch(() => null)]));
+        if (seq !== spSeq) return;
+        const otherDownloaded = statuses.filter(([, x]) => x && (x.downloaded || x.size > 0));
+        if (otherDownloaded.length) {
+          spOthers.replaceChildren(
+            h('small', { class: 'hint' }, 'Other downloaded models'),
+            ...otherDownloaded.map(([k, x]) => {
+              const m = spInfo.details && spInfo.details[k];
+              const name = (m && m.name) || k;
+              const del = h('button', { class: 'btn ghost small', onclick: async () => { del.disabled = true; await window.api.speechRemove(k).catch(() => {}); spRefresh(); } }, 'Remove');
+              return h('div', { class: 'row sp-other-row' }, h('span', { class: 'sp-other-name no-i18n' }, name), h('small', { class: 'hint' }, formatModelSize(x.size)), del);
+            }),
+          );
+          spOthers.hidden = false;
+        } else {
+          spOthers.replaceChildren();
+          spOthers.hidden = true;
+        }
+      }
     };
     spBtn.onclick = async () => {
+      const key = sp.model;
       spBtn.disabled = true;
       try {
-        await withProgress((id) => window.api.speechDownload(sp.model, id), (f) => { spLine.textContent = `Downloading… ${Math.round(f * 100)}%`; });
+        await withProgress((id) => window.api.speechDownload(key, id), (f) => { if (sp.model === key) spLine.textContent = `Downloading… ${Math.round(f * 100)}%`; });
       } catch (err) { toast(errorText(err), { error: true }); }
       spBtn.disabled = false;
       spRefresh();
     };
-    spDel.onclick = async () => { await window.api.speechRemove(sp.model).catch(() => {}); spRefresh(); };
+    spDel.onclick = async () => {
+      spDel.disabled = true;
+      try { await window.api.speechRemove(sp.model).catch(() => {}); } finally { spDel.disabled = false; }
+      spRefresh();
+    };
     window.api.speechInfo().then((info) => {
+      spInfo = info;
+      if (!info.models[sp.model]) sp.model = 'base';
       for (const [k, label] of Object.entries(info.models)) spModel.append(h('option', { value: k, selected: sp.model === k }, label));
       const names = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
       for (const l of info.languages) spLang.append(h('option', { value: l, selected: sp.language === l }, names[l] || l));
@@ -807,7 +850,8 @@ class App {
         settings: [
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), spModel),
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), spLang),
-          h('div', { class: 'row wrap' }, spBtn, spDel), spLine,
+          spLangNote,
+          h('div', { class: 'row wrap' }, spBtn, spDel), spLine, spOthers,
         ],
       }),
       card({

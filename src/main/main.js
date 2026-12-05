@@ -856,11 +856,12 @@ handle('chat:send', (id, req) => {
 });
 handle('chat:stop', (id) => { chatInst(chatEngine.get(id)).stop(id); chatEngine.delete(id); });
 // Speech to text on this computer (src/main/speech.js), for audio in the chat
-const { Speech, MODELS: SPEECH_MODELS, LANGUAGES: SPEECH_LANGS } = require('./speech');
+const { Speech } = require('./speech');
+const { speechInfoPayload } = require('../shared/speech-models');
 let speech = null;
 const speechInst = () => (speech ||= new Speech(path.join(app.getPath('userData'), 'models', 'speech')));
 const speechProgress = (id) => (f, file) => { if (win && !win.isDestroyed()) win.webContents.send('speech:progress', id, f, file); };
-handle('speech:info', () => ({ models: Object.fromEntries(Object.entries(SPEECH_MODELS).map(([k, m]) => [k, m.label])), languages: SPEECH_LANGS }));
+handle('speech:info', () => speechInfoPayload());
 handle('speech:status', (key) => speechInst().status(key));
 handle('speech:download', (key, id) => speechInst().download(key, speechProgress(id)));
 handle('speech:remove', (key) => speechInst().remove(key));

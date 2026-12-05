@@ -150,7 +150,7 @@ const { launch, root } = require('./harness/app');
   await spCard.getByRole('switch').press('Space');
   await spCard.click();
   await win.getByLabel('Language of the recordings').waitFor();
-  check('its page: model, language (from the app language), the model on this computer', (await win.getByLabel('Speech model').locator('option').count()) === 2 && (await win.getByLabel('Language of the recordings').inputValue()) === 'english' && /offline/.test(await win.locator('.addon-state').first().textContent()));
+  check('its page: model, language (from the app language), the model on this computer', (await win.getByLabel('Speech model').locator('option').count()) === 5 && (await win.getByLabel('Language of the recordings').inputValue()) === 'english' && /offline/.test(await win.locator('.addon-state').first().textContent()));
   await win.getByLabel('Language of the recordings').selectOption('german');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
