@@ -398,7 +398,7 @@ export class Viewer {
     this.content = h('div', { class: 'viewer-content' });
     this.scroller.append(this.content);
     // "+" under the last page: click it, or keep scrolling down for 2 s.
-    if (!this.isBoard) {
+    if (!this.isBoard && !this.editor.readOnly) {
       this.endZone = h('div', { class: 'page-end' },
         h('button', { class: 'page-end-btn', title: 'Add a page (or keep scrolling down)', onclick: () => this.editor.appendPage() },
           h('span', { class: 'page-end-ring', html: '<svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="20"/><circle class="bar" cx="22" cy="22" r="20" pathLength="100"/></svg>' }),
@@ -773,7 +773,7 @@ export class Viewer {
   }
 
   pullPastEnd() {
-    if (!this.endZone || this._addingPage) return;
+    if (!this.endZone || this._addingPage || this.editor.readOnly) return;
     const now = performance.now();
     if (!this._over) this._over = { start: now };
     clearTimeout(this._overIdle);

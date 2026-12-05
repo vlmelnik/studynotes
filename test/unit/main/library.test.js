@@ -15,16 +15,28 @@ test('sanitizeName strips illegal Windows characters', () => {
   assert.strictEqual(sanitizeName('...'), 'Untitled');
 });
 
-testLibrary('createFolder and rename refuse names starting with "."', async ({ lib }) => {
-  const f = await lib.createFolder('', 'Folder');
-  const nb = await lib.createNotebook(f, { title: 'Note' });
-  await assert.rejects(lib.createFolder('', '.trash'), /start with "\."/i);
-  await assert.rejects(lib.createFolder('', '.hidden'), /start with "\."/i);
-  await assert.rejects(lib.createFolder('', ' .spaced'), /start with "\."/i);
-  await assert.rejects(lib.rename(f, '.trash'), /start with "\."/i);
-  await assert.rejects(lib.rename(nb, '.dot'), /start with "\."/i);
-  assert.deepStrictEqual((await lib.listFolder('')).folders.map((x) => x.name), ['Folder']);
-  assert.deepStrictEqual((await lib.listFolder(f)).notebooks.map((x) => x.name), ['Note']);
+testLibrary('dot-prefixed folder and notebook names sanitize folder paths while preserving notebook titles', async ({ lib }) => {
+  // Creating and renaming notebooks with leading dots keeps the user's title and sanitizes the directory name.
+  const nb = await lib.createNotebook('', { title: '.NET' });
+  assert.strictEqual(nb, 'NET');
+  assert.strictEqual((await lib.readNotebook(nb)).title, '.NET');
+  const renamedNb = await lib.rename(nb, '.NET 9');
+  assert.strictEqual(renamedNb, 'NET 9');
+  assert.strictEqual((await lib.readNotebook(renamedNb)).title, '.NET 9');
+
+  // Folders with leading dots sanitize to visible names (e.g. ".trash" -> "trash").
+  const f1 = await lib.createFolder('', '.trash');
+  assert.strictEqual(f1, 'trash');
+  const f2 = await lib.createFolder('', ' .spaced');
+  assert.strictEqual(f2, 'spaced');
+  const f2Renamed = await lib.rename(f2, '.trash');
+  assert.strictEqual(f2Renamed, 'trash (2)');
+  const f2Hidden = await lib.rename(f2Renamed, '.hidden');
+  assert.strictEqual(f2Hidden, 'hidden');
+
+  const root = await lib.listFolder('');
+  assert.deepStrictEqual(root.folders.map((x) => x.name), ['hidden', 'trash']);
+  assert.deepStrictEqual(root.notebooks.map((x) => ({ path: x.path, title: x.title })), [{ path: 'NET 9', title: '.NET 9' }]);
 });
 
 testLibrary('folders and notebooks', async ({ lib }) => {

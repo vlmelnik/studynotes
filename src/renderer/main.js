@@ -96,6 +96,7 @@ class App {
     if (!this.toolState.hl.free) this.toolState.hl = { ...this.toolState.hl, straight: false, snap: false, free: true };
     if (this.toolState.tool === 'hand') this.toolState.tool = 'pen';
     this.saveSettings = debounce(() => {
+      if (this.info && this.info.readOnly) return;
       const { keys, ...settings } = this.settings; // shortcuts are saved immediately by their own controls
       return window.api.setSettings({ ...settings, toolState: this.toolState });
     }, 400);
@@ -417,6 +418,11 @@ class App {
       if (editor) {
         const i = this.editors.findIndex((x) => x.editor === editor);
         if (i >= 0) this.editors.splice(i, 1);
+        try {
+          editor.destroy();
+        } catch (destroyErr) {
+          console.warn('Editor destroy failed during open rollback', destroyErr);
+        }
       }
       if (tabEl) tabEl.remove();
       if (this.active === editor) {
@@ -453,7 +459,7 @@ class App {
         delete nb.needsInit;
         await window.api.writeNotebook(rel, nb);
       }
-      if (!nb.coverVersion) {
+      if (!nb.coverVersion && !this.info.readOnly) {
         // Saved with the notebook by the editor's normal save (same object).
         this.makeCover(rel, pdf).then(() => {
           nb.coverVersion = 2;
@@ -468,7 +474,7 @@ class App {
       if (o && o.pages) ocr[src] = o;
     }
     if (!nb.pages.length) nb.pages.push({ id: uid(), kind: 'paper', paper: nb.paperDefault || 'lined', w: 595.28, h: 841.89 });
-    window.api.cleanupPages(rel).catch(() => {});
+    if (!this.info.readOnly) window.api.cleanupPages(rel).catch(() => {});
     return { rel, nb, pdfs, pages, textIndexes, ocr };
   }
 

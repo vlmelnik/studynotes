@@ -13,7 +13,7 @@ import speechModelsMod from '../shared/speech-models.js';
 import fontsMod from '../shared/fonts.js';
 import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
-import { openIndexedDbPlatform } from './idb-platform.js';
+import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 
 const { Library } = libraryMod;
 const { createMemoryPlatform } = memoryMod;
@@ -466,6 +466,10 @@ export async function createLocalApi({
       capabilities: { ...caps },
       readOnly: !!platform.readOnly,
       readOnlyReason: platform.readOnlyReason || null,
+      readOnlyMessage: !platform.readOnly ? null
+        : platform.readOnlyReason === 'no-locks' ? NO_LOCKS_MESSAGE
+          : platform.readOnlyReason === 'locked' ? 'StudyNotes is open in another tab. This tab is read-only.'
+            : 'Read-only mode: changes cannot be saved.',
       test: !!test,
       agreementTest: !!agreementTest,
       pro: proState(),

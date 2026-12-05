@@ -566,20 +566,26 @@ test('web trash moves notebooks and folders into hidden .trash/, supports restor
   }
 });
 
-test('emptyTrash and deleteTrashItem only remove valid trash entries and refuse dot-prefixed folder/rename names', async () => {
+test('emptyTrash and deleteTrashItem only remove valid trash entries and dot-prefixed names sanitize to visible folders', async () => {
   const { createLocalApi } = await loadApiLocal();
   const platform = createMemoryPlatform();
   const blobs = makeFakeBlobApi();
   const { api, dispose } = await createLocalApi({ platform, blobUrlApi: blobs });
   try {
-    // 1. Refuse creating or renaming to ".trash" or any dot-prefixed name.
-    const folder = await api.createFolder('', 'SafeFolder');
-    const nbRel = await api.createNotebook(folder, { title: 'KeepMe', paper: 'lined', pageCount: 1 });
-    await assert.rejects(() => api.createFolder('', '.trash'), /start with "\."/i);
-    await assert.rejects(() => api.createFolder('', '.hidden'), /start with "\."/i);
-    await assert.rejects(() => api.rename(folder, '.trash'), /start with "\."/i);
-    await assert.rejects(() => api.rename(nbRel, '.secret'), /start with "\."/i);
-    assert.equal((await api.list('SafeFolder')).notebooks.length, 1);
+    // 1. Dot-prefixed folder and notebook names sanitize to visible directory names (never colliding with .trash)
+    //    while notebooks keep the user's title.
+    const trashNamedFolder = await api.createFolder('', '.trash');
+    assert.equal(trashNamedFolder, 'trash');
+    const nbRel = await api.createNotebook(trashNamedFolder, { title: '.NET', paper: 'lined', pageCount: 1 });
+    assert.equal(nbRel, 'trash/NET');
+    assert.equal((await api.readNotebook(nbRel)).title, '.NET');
+    const renamedNb = await api.rename(nbRel, '.NET 9');
+    assert.equal(renamedNb, 'trash/NET 9');
+    assert.equal((await api.readNotebook(renamedNb)).title, '.NET 9');
+    const renamedFolder = await api.rename(trashNamedFolder, '.archive');
+    assert.equal(renamedFolder, 'archive');
+    assert.equal((await api.list('archive')).notebooks.length, 1);
+    assert.equal(await platform.fs.stat('.trash'), null, 'sanitized dot names must never create hidden .trash');
 
     // 2. Even if foreign data already exists under .trash/ (e.g. a non-trash notebook or mismatched meta.json),
     //    listTrash(), deleteTrashItem(), and emptyTrash() must leave it untouched.
@@ -703,5 +709,70 @@ test('installWebApi reloads on persisted pageshow (bfcache restore after pagehid
     else globalThis.window = prevWindow;
     if (prevLocation === undefined) delete globalThis.location;
     else globalThis.location = prevLocation;
+  }
+});
+
+test('read-only mode skips view-only (.view.json) saves quietly while rejecting real edits with EROFS', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const base = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+
+  // Seed a notebook while writable.
+  const writer = await createLocalApi({ platform: base, blobUrlApi: blobs });
+  const nbRel = await writer.api.createNotebook('', { title: 'ReadOnlyBook', paper: 'lined', pageCount: 2 });
+  const origNb = await writer.api.readNotebook(nbRel);
+  writer.dispose();
+
+  // Wrap the same backing store as a read-only platform that rejects every write with EROFS.
+  let writeAttempts = 0;
+  const erofs = () => Object.assign(new Error('This browser cannot guarantee safe saving – StudyNotes opens read-only'), { code: 'EROFS' });
+  const roPlatform = {
+    ...base,
+    readOnly: true,
+    readOnlyReason: 'no-locks',
+    fs: {
+      readFile: (p) => base.fs.readFile(p),
+      readText: (p) => base.fs.readText(p),
+      list: (dir, opts) => base.fs.list(dir, opts),
+      stat: (p) => base.fs.stat(p),
+      md5File: (p) => base.fs.md5File(p),
+      writeAtomic: async () => { writeAttempts++; throw erofs(); },
+      mkdirp: async () => { writeAttempts++; throw erofs(); },
+      mkdir: async () => { writeAttempts++; throw erofs(); },
+      removeFile: async () => { writeAttempts++; throw erofs(); },
+      removeEmptyDir: async () => { writeAttempts++; throw erofs(); },
+      remove: async () => { writeAttempts++; throw erofs(); },
+      rename: async () => { writeAttempts++; throw erofs(); },
+      copy: async () => { writeAttempts++; throw erofs(); },
+      batch: async () => { writeAttempts++; throw erofs(); },
+    },
+  };
+
+  const ro = await createLocalApi({ platform: roPlatform, blobUrlApi: makeFakeBlobApi() });
+  try {
+    const nb = await ro.api.readNotebook(nbRel);
+    // View-only update (page/zoom/scroll) must succeed quietly without touching fs.
+    nb.view = { page: 1, y: 120, zoom: 1.5, fit: false };
+    const mod = await ro.api.writeNotebook(nbRel, nb);
+    assert.equal(mod, origNb.modified);
+    assert.equal(writeAttempts, 0, 'view-only save in read-only mode must not attempt any fs write');
+
+    // Real notebook content edit must still fail with EROFS.
+    await assert.rejects(
+      () => ro.api.writeNotebook(nbRel, { ...nb, title: 'Edited Title' }),
+      { code: 'EROFS' }
+    );
+
+    // Real page edit must still fail with EROFS.
+    await assert.rejects(
+      () => ro.api.writePage(nbRel, nb.pages[0].id, {
+        strokes: [{ id: 's1', t: 'pen', c: '#000', s: 2, p: [0, 0, 0.5, 10, 10, 0.5] }],
+        texts: [],
+        items: [],
+      }),
+      { code: 'EROFS' }
+    );
+  } finally {
+    ro.dispose();
   }
 });

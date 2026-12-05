@@ -35,11 +35,6 @@ function sanitizeName(name) {
   return n.slice(0, 120);
 }
 
-function assertVisibleName(name) {
-  const n = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (n.startsWith('.')) throw new Error('Name cannot start with "."');
-}
-
 function normalizeRel(rel) {
   return paths.normalize(String(rel || '').replace(/\\/g, '/'));
 }
@@ -152,7 +147,6 @@ class Library {
   }
 
   async createFolder(parentRel, name) {
-    if (name !== undefined && name !== null && String(name).trim() !== '') assertVisibleName(name);
     const parent = normalizeRel(parentRel);
     await this.fs.mkdirp(parent);
     const dir = paths.join(parent, await uniqueChild(this.fs, parent, name || 'New Folder'));
@@ -265,7 +259,7 @@ class Library {
   async _writeNotebookWith(fs, dir, nb) {
     const { view, modified, ...content } = nb;
     let nextView;
-    if (view) {
+    if (view && !this.platform.readOnly) {
       const v = JSON.stringify(view);
       if (this._views.get(dir) !== v) { await fs.writeAtomic(paths.join(dir, VIEW_FILE), v); nextView = v; }
     }
@@ -440,7 +434,6 @@ class Library {
   // Rename a folder, or a notebook (title + directory). Returns the new path.
   async rename(rel, newName) {
     if (this.isRoot(rel)) throw new Error('Cannot rename the library root');
-    assertVisibleName(newName);
     const src = normalizeRel(rel);
     const parent = paths.dirname(src);
     let nbRes = null;

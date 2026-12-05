@@ -38,7 +38,9 @@ export class LibraryView {
     this.searchInput = h('input', { class: 'input search-input', type: 'search', placeholder: 'Search all notebooks…' });
     this.searchInput.addEventListener('input', debounce(() => this.runSearch(), 250));
     this.searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.searchInput.value = ''; this.runSearch(); } });
-    const newBtn = h('button', { class: 'btn btn-primary', onclick: (e) => this.newMenu(e.currentTarget) }, h('span', { html: icon('plus', 18) }), 'New');
+    const ro = !!(app && app.info && app.info.readOnly);
+    const roMsg = (app && app.info && app.info.readOnlyMessage) || 'Read-only mode: changes cannot be saved.';
+    const newBtn = h('button', { class: 'btn btn-primary', disabled: ro, title: ro ? roMsg : null, onclick: (e) => this.newMenu(e.currentTarget) }, h('span', { html: icon('plus', 18) }), 'New');
     // a newer StudyNotes on GitHub: a button next to the title (hidden until then)
     this.updateBtn = h('button', { class: 'btn update-btn', hidden: true, onclick: () => this.installUpdate() },
       h('span', { html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>' }),
@@ -52,7 +54,7 @@ export class LibraryView {
         this.app.hasCap('fillSign') && this.app.hasCap('externalPdf')
           ? h('button', { class: 'btn', title: 'Fill in form fields and sign a PDF', onclick: () => this.fillAndSign() }, h('span', { html: icon('fillSign', 18) }), 'Fill & sign')
           : null,
-        h('button', { class: 'btn', onclick: () => this.importPdf() }, h('span', { html: icon('importPdf', 18) }), 'Import PDF'),
+        h('button', { class: 'btn', disabled: ro, title: ro ? roMsg : null, onclick: () => this.importPdf() }, h('span', { html: icon('importPdf', 18) }), 'Import PDF'),
         newBtn,
         ...(this.app.hasCap('driveSync') ? [
           this.cloudLabel = h('span', { class: 'cloud-label' }),

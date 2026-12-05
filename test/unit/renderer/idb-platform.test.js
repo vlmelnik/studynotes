@@ -68,12 +68,28 @@ function createFakeIndexedDB() {
           const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
           let pending = 0;
           let completed = false;
+          let aborted = false;
           let failedReq = false;
+          let queuedOps = 0;
+          tx.abort = () => {
+            if (completed || aborted) return;
+            aborted = true;
+            if (failSpec && failSpec.onAbortCalled) failSpec.onAbortCalled();
+            const fireAbort = () => {
+              if (completed) return;
+              completed = true;
+              tx.error = Object.assign(new Error('Transaction aborted'), { name: 'AbortError' });
+              if (failSpec && failSpec.onAbortFinished) failSpec.onAbortFinished();
+              if (tx.onabort) tx.onabort({ target: tx });
+            };
+            if (failSpec && failSpec.asyncAbortMs) setTimeout(fireAbort, failSpec.asyncAbortMs);
+            else queueMicrotask(fireAbort);
+          };
           const finishSoon = () => {
             queueMicrotask(() => {
-              if (!completed && pending === 0) {
+              if (!completed && !aborted && pending === 0) {
                 completed = true;
-                if (failSpec) {
+                if (failSpec && !failSpec.syncThrow) {
                   tx.error = failSpec.txError !== undefined ? failSpec.txError : failSpec;
                   if (failSpec.event === 'error' && tx.onerror) tx.onerror({ target: tx });
                   else if (tx.onabort) tx.onabort({ target: tx });
@@ -108,6 +124,10 @@ function createFakeIndexedDB() {
                 return r;
               },
               put(val, key) {
+                queuedOps++;
+                if (failSpec && failSpec.syncThrow && queuedOps >= (failSpec.afterOps || 1)) {
+                  throw failSpec.syncThrow;
+                }
                 const req = { result: undefined, error: null, onsuccess: null, onerror: null };
                 if (failSpec && failSpec.reqError && !failedReq) {
                   failedReq = true;
@@ -125,6 +145,7 @@ function createFakeIndexedDB() {
                 return req;
               },
               delete(key) {
+                queuedOps++;
                 const req = { result: undefined, error: null, onsuccess: null, onerror: null };
                 stagedOps.push({ type: 'delete', store: storeName, key });
                 finishSoon();
@@ -557,6 +578,59 @@ test('idb-platform: single-page write on a library with thousands of entries sta
   const lib2 = new Library(p2);
   assert.equal((await lib2.readPage(targetNb, freshPageId)).texts[0].text, 'Incremental save');
   assert.equal(await p2.fs.stat(`${targetNb}/pages/${targetPageId}.json`), null);
+  await p2.close();
+});
+
+test('idb-platform: synchronous throw mid-batch aborts transaction, waits for abort, keeps original error, and leaves IDB and memory unchanged', async () => {
+  const { openIndexedDbPlatform } = await loadIdbPlatform();
+  const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
+
+  const p1 = await openIndexedDbPlatform({ dbName: 'sync-throw-batch', indexedDB, locks });
+  await p1.fs.writeAtomic('old/note.txt', 'precious-data');
+  await p1.fs.writeAtomic('old/second.txt', 'also-precious');
+
+  const cloneErr = Object.assign(new Error('Failed to clone value'), { name: 'DataCloneError' });
+  let abortCalled = false;
+  let abortFinished = false;
+  // Rename queues delFiles first (old/note.txt, old/second.txt), then putFiles.
+  // Throwing synchronously on op #3 (first put after deletes) must abort the tx so
+  // the earlier deletes do NOT commit to IndexedDB.
+  indexedDB.failNextWrite({
+    syncThrow: cloneErr,
+    afterOps: 3,
+    asyncAbortMs: 15,
+    onAbortCalled: () => { abortCalled = true; },
+    onAbortFinished: () => { abortFinished = true; },
+  });
+
+  let caught = null;
+  let abortFinishedBeforeReject = false;
+  try {
+    await p1.fs.rename('old', 'renamed');
+  } catch (err) {
+    caught = err;
+    abortFinishedBeforeReject = abortFinished;
+  }
+
+  // Wait briefly so any un-aborted auto-commit microtask would have flushed.
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.equal(caught, cloneErr, 'must rethrow the original synchronous error');
+  assert.equal(abortCalled, true, 'must call tx.abort() when queuing throws synchronously');
+  assert.equal(abortFinishedBeforeReject, true, 'must wait for tx abort to complete before rejecting');
+
+  // Memory must remain unchanged.
+  assert.equal(await p1.fs.readText('old/note.txt'), 'precious-data');
+  assert.equal(await p1.fs.readText('old/second.txt'), 'also-precious');
+  assert.equal(await p1.fs.stat('renamed'), null);
+  await p1.close();
+
+  // Reload from IndexedDB: earlier deletes must NOT have committed.
+  const p2 = await openIndexedDbPlatform({ dbName: 'sync-throw-batch', indexedDB, locks });
+  assert.equal(await p2.fs.readText('old/note.txt'), 'precious-data', 'old file must still exist in IndexedDB');
+  assert.equal(await p2.fs.readText('old/second.txt'), 'also-precious', 'second old file must still exist in IndexedDB');
+  assert.equal(await p2.fs.stat('renamed'), null, 'new path must not exist in IndexedDB');
   await p2.close();
 });
 

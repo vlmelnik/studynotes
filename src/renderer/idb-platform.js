@@ -135,34 +135,50 @@ function commitDiff(db, { putFiles = [], delFiles = [], putDirs = [], delDirs = 
   if (!putFiles.length && !delFiles.length && !putDirs.length && !delDirs.length) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([FILES_STORE, DIRS_STORE], 'readwrite');
-    const fStore = tx.objectStore(FILES_STORE);
-    const dStore = tx.objectStore(DIRS_STORE);
     let settled = false;
     let reqError = null;
+    let syncError = null;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     const watch = (req) => {
       if (req && typeof req === 'object') {
         req.onerror = () => { if (!reqError && req.error) reqError = req.error; };
       }
     };
-    for (const key of delFiles) watch(fStore.delete(key));
-    for (const [key, val] of putFiles) watch(fStore.put({ data: val.data, mtimeMs: val.mtimeMs }, key));
-    for (const key of delDirs) watch(dStore.delete(key));
-    for (const [key, val] of putDirs) watch(dStore.put({ mtimeMs: val.mtimeMs }, key));
     tx.oncomplete = () => {
       if (settled) return;
       settled = true;
-      resolve();
+      if (syncError) reject(syncError);
+      else resolve();
     };
     tx.onerror = () => {
-      if (settled) return;
-      settled = true;
-      reject(tx.error || reqError || new Error('IndexedDB write transaction failed'));
+      fail(syncError || tx.error || reqError || new Error('IndexedDB write transaction failed'));
     };
     tx.onabort = () => {
-      if (settled) return;
-      settled = true;
-      reject(tx.error || reqError || new Error('IndexedDB write transaction aborted'));
+      fail(syncError || tx.error || reqError || new Error('IndexedDB write transaction aborted'));
     };
+    try {
+      const fStore = tx.objectStore(FILES_STORE);
+      const dStore = tx.objectStore(DIRS_STORE);
+      for (const key of delFiles) watch(fStore.delete(key));
+      for (const [key, val] of putFiles) watch(fStore.put({ data: val.data, mtimeMs: val.mtimeMs }, key));
+      for (const key of delDirs) watch(dStore.delete(key));
+      for (const [key, val] of putDirs) watch(dStore.put({ mtimeMs: val.mtimeMs }, key));
+    } catch (err) {
+      syncError = err;
+      try {
+        if (typeof tx.abort === 'function') {
+          tx.abort();
+          return; // wait for tx.onabort (or tx.onerror) so partial writes never commit
+        }
+      } catch {
+        // Transaction may already be inactive; reject with the original error below.
+      }
+      fail(syncError);
+    }
   });
 }
 

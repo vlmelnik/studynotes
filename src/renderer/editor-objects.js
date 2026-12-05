@@ -510,6 +510,11 @@ export const objectsMixin = {
   },
 
   setTextEditable(el) {
+    if (this.readOnly) {
+      el.removeAttribute('contenteditable');
+      if (document.activeElement === el) el.blur();
+      return;
+    }
     const editing = this.textEdit && this.textEdit.id === el.dataset.id;
     if (this.toolState.tool === 'text' || editing) el.setAttribute('contenteditable', 'true');
     else { el.removeAttribute('contenteditable'); if (document.activeElement === el) el.blur(); }
@@ -518,6 +523,7 @@ export const objectsMixin = {
   // Double-click with the select tool: edit an existing text box.
   // at: { x, y } of a double-click → that word is selected (not everything)
   editText(pageId, id, at = null) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     const v = this.viewer.viewById(pageId);
     const el = v && v.el.querySelector(`.textbox[data-id="${id}"]`);
     if (!el) return;
@@ -1151,6 +1157,7 @@ export const objectsMixin = {
   },
 
   editCell(pageId, itemId, r, c) {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     this.finishEditing();
     const v = this.viewer.viewById(pageId);
     const td = v && v.el.querySelector(`.item[data-id="${itemId}"] td[data-r="${r}"][data-c="${c}"]`);
@@ -1341,6 +1348,7 @@ export const objectsMixin = {
   },
 
   async onPaste(e) {
+    if (this.readOnly) { e.preventDefault(); this.notifyReadOnly(); return; }
     const dt = e.clipboardData;
     if (!dt) return;
     e.preventDefault();
@@ -1352,6 +1360,7 @@ export const objectsMixin = {
 
   // "Paste" from the Insert menu (no paste event): use the async clipboard API.
   async pasteFromSystem() {
+    if (this.readOnly) { this.notifyReadOnly(); return; }
     try {
       const items = await navigator.clipboard.read();
       let text = '', html = '';
@@ -1462,6 +1471,7 @@ export const objectsMixin = {
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
       e.stopPropagation();
+      if (this.readOnly) { this.notifyReadOnly(); return; }
       const hit = this.viewer.hit(e.clientX, e.clientY);
       const point = hit ? { index: hit.index, x: hit.x, y: hit.y } : this.tools.pastePoint();
       const files = [...e.dataTransfer.files];

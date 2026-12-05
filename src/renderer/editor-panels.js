@@ -21,9 +21,10 @@ export class Thumbs {
     this.headingsByTexts = new WeakMap();
     this.contents = h('div', { class: 'contents-panel', hidden: true });
     this.contentsTree = h('div', { class: 'contents-tree' });
-    this.insertContents = h('button', { type: 'button', onclick: () => this.writeContents() }, 'Insert contents page');
-    this.updateContents = h('button', { type: 'button', hidden: true, onclick: () => this.writeContents(this.editor.pages[this.editor.viewer.currentIndex]) }, 'Update contents page');
-    const addPdf = !editor.isExternal && h('button', { type: 'button', onclick: () => editor.insertPdfDialog() }, 'Add a PDF…');
+    const ro = editor.readOnly;
+    this.insertContents = h('button', { type: 'button', disabled: ro, onclick: () => this.writeContents() }, 'Insert contents page');
+    this.updateContents = h('button', { type: 'button', hidden: true, disabled: ro, onclick: () => this.writeContents(this.editor.pages[this.editor.viewer.currentIndex]) }, 'Update contents page');
+    const addPdf = !editor.isExternal && h('button', { type: 'button', disabled: ro, onclick: () => editor.insertPdfDialog() }, 'Add a PDF…');
     this.contents.append(this.contentsTree, h('div', { class: 'contents-actions' }, this.insertContents, this.updateContents, addPdf));
     this.filter = h('div', { class: 'thumb-filter' },
       h('button', { class: 'active', 'aria-pressed': 'true', dataset: { f: 'all' }, onclick: () => this.setFilter('all') }, 'All pages'),
@@ -52,7 +53,7 @@ export class Thumbs {
     this.items = this.editor.pages.map((p, i) => {
       const hh = Math.round((THUMB_W * p.h) / p.w);
       const canvas = h('canvas', { class: 'thumb-canvas', width: '0', height: '0', style: { height: hh + 'px' } });
-      const el = h('div', { class: 'thumb', draggable: 'true', dataset: { index: i } },
+      const el = h('div', { class: 'thumb', draggable: this.editor.readOnly ? 'false' : 'true', dataset: { index: i } },
         h('div', { class: 'thumb-frame', style: { height: hh + 'px' } }, canvas),
         h('div', { class: 'thumb-num' }, String(i + 1)),
         p.bm ? h('span', { class: 'thumb-bm', title: 'Bookmarked' }) : null);

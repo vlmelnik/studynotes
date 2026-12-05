@@ -399,6 +399,89 @@ function makePng(width, height, [r, g, b, a]) {
         && roInfo.writeErr && roInfo.writeErr.code === 'EROFS',
       JSON.stringify(roInfo)
     );
+
+    // Open a notebook in read-only mode: view-only saves stay quiet, editing is visibly disabled,
+    // attempting an edit shows a clear message without mutating, and closing the tab always succeeds.
+    await roPage.evaluate((r) => window.__app.openNotebook(r), rel);
+    await roPage.waitForFunction(() => window.__app.active && window.__app.active.viewer && window.__app.active.viewer.views.size > 0, null, { timeout: 15000 });
+    await roPage.evaluate(() => {
+      const e = window.__app.active;
+      e.viewer.zoomTo(1.25);
+      e.viewer.scrollToPage(1);
+    });
+    await roPage.waitForTimeout(650);
+    const roEditorState = await roPage.evaluate(() => {
+      const e = window.__app.active;
+      const errToasts = [...document.querySelectorAll('.toast.error')].map((t) => t.textContent);
+      const editTools = ['select', 'lasso', 'pen', 'hl', 'eraser', 'text', 'shape'];
+      const disabledTools = editTools.every((tool) => {
+        const b = e.el.querySelector(`.tool-btn[data-tool="${tool}"]`);
+        return !!b && b.disabled === true;
+      });
+      return {
+        hasReadOnlyClass: e.el.classList.contains('read-only'),
+        hasReadOnlyBadge: !!e.el.querySelector('.readonly-pill'),
+        activeTool: e.toolState.tool,
+        disabledTools,
+        errToasts,
+        strokesBefore: e.pageData(e.pages[0].id).strokes.length,
+      };
+    });
+    check(
+      'no-locks: read-only editor disables editing tools, shows read-only state, and skips view-only saves quietly',
+      roEditorState.hasReadOnlyClass
+        && roEditorState.hasReadOnlyBadge
+        && roEditorState.activeTool === 'hand'
+        && roEditorState.disabledTools
+        && roEditorState.errToasts.length === 0,
+      JSON.stringify(roEditorState)
+    );
+
+    // Attempting an edit via keyboard shortcut or API must stay blocked with a clear message.
+    await roPage.keyboard.press('p');
+    await roPage.waitForTimeout(100);
+    const roAfterEditAttempt = await roPage.evaluate(async () => {
+      const e = window.__app.active;
+      const pid = e.pages[0].id;
+      const strokesBefore = e.pageData(pid).strokes.length;
+      e.addStroke(pid, { id: 'ro-s', t: 'pen', c: '#000', s: 2, p: [0, 0, 0.5, 10, 10, 0.5] });
+      const strokesAfter = e.pageData(pid).strokes.length;
+      let pageWriteErr = null;
+      try {
+        await window.api.writePage(e.rel, pid, { strokes: [{ id: 'ro-s2', t: 'pen', c: '#000', s: 2, p: [0, 0, 0.5, 5, 5, 0.5] }], texts: [], items: [] });
+      } catch (err) {
+        pageWriteErr = err && err.code;
+      }
+      const toasts = [...document.querySelectorAll('.toast')].map((t) => t.textContent);
+      return {
+        activeTool: e.toolState.tool,
+        strokesUnchanged: strokesAfter === strokesBefore,
+        pageWriteErr,
+        toasts,
+      };
+    });
+    check(
+      'no-locks: edits stay impossible in read-only mode with a clear message',
+      roAfterEditAttempt.activeTool === 'hand'
+        && roAfterEditAttempt.strokesUnchanged
+        && roAfterEditAttempt.pageWriteErr === 'EROFS'
+        && roAfterEditAttempt.toasts.some((t) => /read-only/i.test(t)),
+      JSON.stringify(roAfterEditAttempt)
+    );
+
+    // Closing the notebook tab in read-only mode must always succeed cleanly.
+    await roPage.locator('.tab .tab-close').click();
+    await roPage.waitForFunction(() => window.__app.editors.length === 0 && window.__app.active === null, null, { timeout: 5000 }).catch(() => {});
+    const roAfterClose = await roPage.evaluate(() => ({
+      editorsCount: window.__app.editors.length,
+      activeNull: window.__app.active === null,
+      stuckToast: [...document.querySelectorAll('.toast.error')].map((t) => t.textContent).filter((t) => /stays open/i.test(t)),
+    }));
+    check(
+      'no-locks: closing a notebook in read-only mode succeeds cleanly',
+      roAfterClose.editorsCount === 0 && roAfterClose.activeNull && roAfterClose.stuckToast.length === 0,
+      JSON.stringify(roAfterClose)
+    );
     await roPage.close();
 
     // ---------- 8. Recoverable Trash: trash and restore ----------
@@ -467,6 +550,97 @@ function makePng(width, height, [r, g, b, a]) {
         && pinCleanup.overlayCount === 0
         && pinCleanup.editorsCount === 0,
       JSON.stringify(pinCleanup)
+    );
+
+    // ---------- 8c. Injected mount failure destroys the failed editor and leaves no global listeners ----------
+    const mountRollback = await ed(async (r) => {
+      const app = window.__app;
+      await app.closeNotebooksUnder(r);
+
+      const tracked = [];
+      const origWinAdd = window.addEventListener;
+      const origWinRem = window.removeEventListener;
+      const origDocAdd = document.addEventListener;
+      const origDocRem = document.removeEventListener;
+      const keyOf = (scope, type, fn, opts) => ({
+        scope,
+        type,
+        fn,
+        capture: typeof opts === 'boolean' ? opts : !!(opts && opts.capture),
+      });
+      const recordAdd = (scope, type, fn, opts) => { tracked.push(keyOf(scope, type, fn, opts)); };
+      const recordRem = (scope, type, fn, opts) => {
+        const cap = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+        const idx = tracked.findIndex((x) => x.scope === scope && x.type === type && x.fn === fn && x.capture === cap);
+        if (idx >= 0) tracked.splice(idx, 1);
+      };
+      window.addEventListener = function (type, fn, opts) { recordAdd('window', type, fn, opts); return origWinAdd.call(this, type, fn, opts); };
+      window.removeEventListener = function (type, fn, opts) { recordRem('window', type, fn, opts); return origWinRem.call(this, type, fn, opts); };
+      document.addEventListener = function (type, fn, opts) { recordAdd('document', type, fn, opts); return origDocAdd.call(this, type, fn, opts); };
+      document.removeEventListener = function (type, fn, opts) { recordRem('document', type, fn, opts); return origDocRem.call(this, type, fn, opts); };
+
+      const origMakeTab = app.makeTab;
+      let failedEditor = null;
+      let primaryErrMsg = '';
+      let guardedErrMsg = '';
+      try {
+        // Case 1: editor.mount() throws — rollback must call editor.destroy() and leave zero listeners.
+        app.makeTab = function (editor) {
+          failedEditor = editor;
+          editor.mount = () => { throw new Error('injected mount failure'); };
+          return origMakeTab.call(this, editor);
+        };
+        try {
+          await app.openNotebook(r);
+        } catch (err) {
+          primaryErrMsg = String(err && err.message || err);
+        }
+        const leakedAfterMountFail = tracked.map((x) => `${x.scope}:${x.type}`);
+        const destroyedFlag = !!(failedEditor && failedEditor.destroyed);
+
+        // Case 2: editor.destroy() also throws during rollback — original mount error must not be hidden.
+        tracked.length = 0;
+        app.makeTab = function (editor) {
+          const origDestroy = editor.destroy.bind(editor);
+          editor.mount = () => { throw new Error('primary mount error'); };
+          editor.destroy = () => {
+            origDestroy();
+            throw new Error('secondary destroy error');
+          };
+          return origMakeTab.call(this, editor);
+        };
+        try {
+          await app.openNotebook(r);
+        } catch (err) {
+          guardedErrMsg = String(err && err.message || err);
+        }
+        return {
+          primaryErrMsg,
+          destroyedFlag,
+          leakedAfterMountFail,
+          guardedErrMsg,
+          editorsCount: app.editors.length,
+          activeNull: app.active === null,
+          openingSize: app.opening.size,
+        };
+      } finally {
+        app.makeTab = origMakeTab;
+        window.addEventListener = origWinAdd;
+        window.removeEventListener = origWinRem;
+        document.addEventListener = origDocAdd;
+        document.removeEventListener = origDocRem;
+      }
+    }, rel);
+    check(
+      'rollback: injected mount failure destroys failed editor, leaves no global listeners, and preserves original error',
+      /injected mount failure/.test(mountRollback.primaryErrMsg)
+        && mountRollback.destroyedFlag === true
+        && mountRollback.leakedAfterMountFail.length === 0
+        && /primary mount error/.test(mountRollback.guardedErrMsg)
+        && mountRollback.editorsCount === 0
+        && mountRollback.activeNull === true
+        && mountRollback.openingSize === 0,
+      JSON.stringify(mountRollback)
     );
 
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
