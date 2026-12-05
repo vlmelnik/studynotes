@@ -1,7 +1,7 @@
 // Notebook editor: toolbar, options bar, page sidebar, viewer, tools,
 // undo/redo, autosave. Text boxes, pictures, tables, paste and insert live in
 // editor-objects.js; thumbnails and search in editor-panels.js.
-import { h, iconButton, showMenu, closeMenu, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, shortcutBinding, sameKey, fitBar } from './ui.js';
+import { h, iconButton, showMenu, closeMenu, closeMenuIn, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, shortcutBinding, sameKey, fitBar } from './ui.js';
 import { icon } from './icons.js';
 import { Viewer, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import { Tools, uid, textBBox, itemBBox } from './tools.js';
@@ -52,7 +52,7 @@ export const HL_PALETTE = ['#ffe14d', '#8ef07a', '#ff9ccf', '#7fd3ff', '#ffb36b'
 const PEN_SIZES = [0.8, 1.2, 2, 3.5, 6];
 const HL_SIZES = [8, 14, 22];
 const ERASER_SIZES = [10, 22, 44];
-// Size lists for the size field (▾ / ▲▼); any number up to the maximum can be typed.
+// Presets for the size field; any number up to the maximum can be typed.
 export const SIZE_LISTS = {
   pen: { list: [0.5, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60], min: 0.2, max: 60, title: 'Pen size (pt) – type any number' },
   hl: { list: [4, 6, 8, 10, 12, 14, 16, 18, 22, 26, 30, 36, 44, 52, 60, 80, 100, 120], min: 2, max: 120, title: 'Highlighter size (pt) – type any number' },
@@ -137,10 +137,13 @@ export class Editor {
     // Show the style of the words under the cursor while editing text.
     this._onSelChange = () => {
       if (!this.textEdit || this.destroyed) return;
-      const a = document.activeElement;
-      if (a && a.closest && a.closest('.text-bar, .tool-options')) return;
       cancelAnimationFrame(this._selRaf);
-      this._selRaf = requestAnimationFrame(() => this.textBar.update());
+      this._selRaf = requestAnimationFrame(() => {
+        if (!this.textEdit || this.destroyed) return;
+        // Moving focus into a formatting control can also fire selectionchange.
+        if (document.activeElement?.closest('.text-bar, .tool-options, .menu')) return;
+        this.textBar.update();
+      });
     };
     document.addEventListener('selectionchange', this._onSelChange);
     // Format painter: after picking it up, the next selected text (words in a
@@ -556,6 +559,11 @@ export class Editor {
     }
   }
 
+  detach() {
+    closeMenuIn(this.el);
+    this.el.remove();
+  }
+
   destroy() {
     this.destroyed = true;
     this.saveSoon.cancel();
@@ -572,7 +580,7 @@ export class Editor {
     this.tools.unwatchAltKey();
     this.viewer.destroy();
     this.sidebar.destroy();
-    this.el.remove();
+    this.detach();
     if (this._dropCleanup) this._dropCleanup();
   }
 
@@ -723,6 +731,7 @@ export class Editor {
   renderOptions() {
     const ts = this.toolState;
     const bar = this.optionsBar;
+    closeMenuIn(bar);
     bar.replaceChildren();
     const save = () => { this.renderOptions(); this.app.saveToolState(); };
     const group = (...c) => h('div', { class: 'opt-group' }, ...c.filter(Boolean));
@@ -731,7 +740,7 @@ export class Editor {
       class: `opt-btn${active ? ' active' : ''} ${cls}`, title, 'aria-label': title, html: icon(ic, 22), onclick: fn,
     });
     // Line-width presets drawn as bars of the real thickness, then the size
-    // field (type a number, ▾ list, ▲▼) like for text.
+    // field with the common-size menu.
     const sizes = (list, current, onPick, k = 1, kind = 'pen') => group(
       ...list.map((sz, i) => h('button', {
         class: `opt-btn size${Math.abs(sz - current) < 1e-6 ? ' active' : ''}`, title: `Size ${i + 1}`,
@@ -851,7 +860,7 @@ export class Editor {
   shapeMenu(anchor) {
     const menu = h('div', { class: 'shape-grid' }, ...LINE_SHAPES.concat(BOX_SHAPES).map((k) => h('button', {
       class: `icon-btn${k === this.toolState.shape.kind ? ' active' : ''}`, title: SHAPE_LABELS[k], html: icon(SHAPE_ICONS[k], 20),
-      onclick: () => { this.toolState.shape.kind = k; this.renderOptions(); this.app.saveToolState(); menu.closest('.menu').remove(); },
+      onclick: () => { this.toolState.shape.kind = k; this.renderOptions(); this.app.saveToolState(); },
     })));
     const m = showMenu([], 0, 0, anchor);
     m.append(menu);
@@ -934,7 +943,7 @@ export class Editor {
     const strokes = d.strokes.filter((st) => sel.strokeIds.has(st.id) && st.t === 'pen' && !st.sh);
     if (!strokes.length) return;
     if (this.settings.inkEngine === 'windows' && !this.app.hasCap('windowsInk')) {
-      toast('Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text', { timeout: 7000 });
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
       return;
     }
     const busy = toast('Reading the handwriting…', { timeout: 60000 });
@@ -953,7 +962,7 @@ export class Editor {
       // say why, so it can be fixed: no recognizer, strokes not read, or nothing recognised
       const i = res.info;
       const why = !i ? '' : !i.installed ? ' – Windows has no handwriting recognizer: Settings → Time & language → Language → (language) → Options → Handwriting.'
-        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Built in → Handwriting to text.`;
+        : ` (Windows: ${i.strokes || 0} strokes read, ${i.results || 0} words, recognizer ${i.recognizer}). Try "Google" in Settings → Add-ons → Handwriting to text.`;
       toast('No handwriting recognised' + why, { timeout: why ? 9000 : 3000 });
       return;
     }

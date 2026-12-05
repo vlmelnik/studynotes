@@ -122,7 +122,8 @@ const launch = (extraArgs = []) => launchApp({ tmp, args: extraArgs });
     await win.keyboard.press('Escape');
     await ed(() => window.__app.active.setTool('eraser'));
     await win.waitForTimeout(150);
-    await win.click('.size-ctl .size-step >> nth=1'); // +
+    await win.locator('.tool-size').hover();
+    await win.locator('.size-list').getByRole('menuitem', { name: '30', exact: true }).click();
     const e1 = await ed(() => window.__app.toolState.eraser.size);
     await shot(win, '05-eraser-bar');
     check('C: pen/eraser get the text-style size field; pen up to 60', s1 === 45 && list.includes('60') && e1 === 30, `pen ${s1}, list ${list.join(',')}, eraser ${e1}`);

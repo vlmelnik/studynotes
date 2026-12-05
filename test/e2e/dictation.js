@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const { check, errors, finish } = require('./harness/report');
 const { launch } = require('./harness/app');
+const { chooseDropdown } = require('./harness/page');
 
 function wav(file) {
   // 1.5 s tone, 1.5 s quiet (the fake microphone plays it in a loop)
@@ -33,14 +34,15 @@ function wav(file) {
   const mic = win.locator('.tb-right .mic-btn');
   await mic.click();
   await win.locator('.mic-pop').waitFor();
-  check('first click: the dictation popover with language and model', await win.locator('.mic-pop').getByLabel('Language of the recordings').isVisible() && await win.locator('.mic-pop').getByLabel('Speech model').isVisible());
-  const modelOpts = await win.locator('.mic-pop').getByLabel('Speech model').locator('option').evaluateAll((els) => els.map((e) => e.value));
+  check('first click: the dictation popover with language and model', await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).isVisible() && await win.locator('.mic-pop').getByRole('button', { name: 'Speech model', exact: true }).isVisible());
+  await win.locator('.mic-pop').getByRole('button', { name: 'Speech model', exact: true }).click();
+  const modelOpts = await win.getByRole('menuitemradio').evaluateAll((els) => els.map((e) => e.dataset.value));
   check('model picker offers stronger multilingual and English-only models', modelOpts.includes('base') && modelOpts.includes('small') && modelOpts.includes('medium') && modelOpts.includes('large-v3-turbo') && modelOpts.includes('distil-small-en'), JSON.stringify(modelOpts));
-  await win.locator('.mic-pop').getByLabel('Speech model').selectOption('distil-small-en');
-  check('English-only model disables the language picker', await win.locator('.mic-pop').getByLabel('Language of the recordings').isDisabled());
-  await win.locator('.mic-pop').getByLabel('Speech model').selectOption('base');
-  check('switching back to multilingual re-enables the language picker', !(await win.locator('.mic-pop').getByLabel('Language of the recordings').isDisabled()));
-  await win.locator('.mic-pop').getByLabel('Language of the recordings').selectOption('russian');
+  await chooseDropdown(win, win.locator('.mic-pop').getByRole('button', { name: 'Speech model', exact: true }), 'distil-small-en');
+  check('English-only model disables the language picker', await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).isDisabled());
+  await chooseDropdown(win, win.locator('.mic-pop').getByRole('button', { name: 'Speech model', exact: true }), 'base');
+  check('switching back to multilingual re-enables the language picker', !(await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).isDisabled()));
+  await chooseDropdown(win, win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }), 'russian');
   await win.locator('.mic-pop').getByRole('button', { name: /Start/ }).click();
   await win.waitForFunction(() => document.querySelector('.tb-right .mic-btn.on'), null, { timeout: 10000 });
   check('settings remembered: speech to text on, Russian', await ed(() => window.__app.settings.speech.enabled && window.__app.settings.speech.language === 'russian'));
@@ -85,8 +87,8 @@ function wav(file) {
   await ed(() => window.__app.showSettings('addons'));
   const spCard = win.locator('.addon', { has: win.locator('.addon-title b', { hasText: /^Speech to text$/ }) });
   await spCard.click();
-  await win.getByLabel('Speech model').waitFor();
-  await win.getByLabel('Speech model').selectOption('large-v3-turbo');
+  await win.getByRole('button', { name: 'Speech model', exact: true }).waitFor();
+  await chooseDropdown(win, win.getByRole('button', { name: 'Speech model', exact: true }), 'large-v3-turbo');
   await win.getByRole('button', { name: 'Delete the model' }).click();
   await win.getByRole('button', { name: 'Download the model' }).waitFor();
   const hintAfterDel = await win.locator('.addon-settings .hint').filter({ hasText: /1\.1 GB/ }).first().textContent();

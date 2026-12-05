@@ -2,7 +2,7 @@
 // being edited, or under selected text boxes. Every button goes through
 // editor.applyTextStyle(), which styles the selected words, the whole box
 // being edited, or all selected boxes.
-import { h, showMenu, closeMenu } from './ui.js';
+import { h, showMenu, closeMenu, closeMenuIn, isMenuOpen } from './ui.js';
 import { icon } from './icons.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { addFonts } from './user-fonts.js';
@@ -31,34 +31,60 @@ export function fontMenu(anchor, current, pick) {
   return m;
 }
 
-// Size field (compact stepper, approved design 2026-12-05): − and + step through the
-// common sizes, the number can be typed, the wheel steps finer.
-// Used for text and for pen / highlighter / eraser (with their own lists).
+// A common-size menu plus a field for typing or scrolling to a custom size.
 export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, min = 4, max = 400, title = 'Text size – type any number', unit = '' } = {}) {
   const round = (n) => Math.round(n * 10) / 10;
-  const input = h('input', { class: cls, type: 'number', min: String(min), max: String(max), step: min < 1 ? '0.1' : '1', value: String(round(value)), title });
-  const commit = () => { const n = parseFloat(input.value); if (n >= min && n <= max && Math.abs(n - value) > 0.01) apply(round(n)); else input.value = String(round(value)); };
+  const input = h('input', { class: cls, type: 'number', min, max, step: min < 1 ? '0.1' : '1', value: String(round(value)), title, 'aria-label': title });
+  const ctl = h('div', { class: 'size-ctl' }, input,
+    h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }));
+  let menu, leaveTimer;
+  let hovered = false;
+  const dismiss = () => { if (menu?.isConnected) closeMenu(); };
+  const keepOpen = () => clearTimeout(leaveTimer);
+  const leave = () => { keepOpen(); leaveTimer = setTimeout(dismiss, 260); };
+  const pick = (n) => {
+    dismiss();
+    value = round(n);
+    input.value = String(value);
+    apply(value);
+  };
+  const open = () => {
+    keepOpen();
+    if (menu?.isConnected) return;
+    menu = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => pick(s) })),
+      0, 0, ctl, { dark: true, keepAnchor: true, maxHeight: 320 });
+    menu.classList.add('size-list');
+    menu.addEventListener('mousedown', (e) => e.preventDefault());
+    menu.addEventListener('pointerenter', keepOpen);
+    menu.addEventListener('pointerleave', leave);
+    menu.addEventListener('menuclose', keepOpen, { once: true });
+  };
+  const commit = () => {
+    const n = parseFloat(input.value);
+    if (n >= min && n <= max && round(n) !== round(value)) pick(n);
+    else input.value = String(round(value));
+  };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); commit(); input.blur(); }
+    if (e.key === 'Enter') { e.preventDefault(); dismiss(); commit(); input.blur(); }
     if (e.key === 'Escape') { input.value = String(round(value)); input.blur(); }
   });
-  const step = (dir) => {
-    const cur = parseFloat(input.value) || value;
-    const next = dir > 0 ? list.find((s) => s > cur + 0.01) : [...list].reverse().find((s) => s < cur - 0.01);
-    if (next) apply(next);
-  };
-  const keep = (e) => e.preventDefault(); // keep the text selection
-  const btn = (dir, title, path) => h('button', { class: 'size-step', title, 'aria-label': title, onmousedown: keep, onclick: () => step(dir), html: `<svg viewBox="0 0 10 10"><path d="${path}"/></svg>` });
-  // (right-click on the number: the list of common sizes)
+  input.addEventListener('focus', open);
+  input.addEventListener('blur', dismiss);
+  ctl.addEventListener('click', open);
+  ctl.addEventListener('pointerenter', keepOpen);
+  // Rebuilding the bar can put a new field under a stationary pointer.
+  ctl.addEventListener('pointermove', (e) => {
+    if (hovered || e.altKey) return;
+    hovered = true;
+    if (!e.buttons && !isMenuOpen()) open();
+  });
+  ctl.addEventListener('pointerleave', () => { hovered = false; leave(); });
   input.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    const m = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => apply(s) })), 0, 0, ctl);
-    m.classList.add('size-list');
-    m.addEventListener('mousedown', keep);
+    open();
   });
-  const ctl = h('div', { class: 'size-ctl' }, btn(-1, 'Smaller', 'M2 5h6'), input, btn(1, 'Bigger', 'M2 5h6M5 2v6'));
   // Mouse wheel over the size field: finer steps than the list
   let acc = 0;
   ctl.addEventListener('wheel', (e) => {
@@ -71,9 +97,7 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     const inc = cur < 2 ? 0.1 : cur < 10 ? 0.5 : 1;
     const next = round(Math.min(max, Math.max(min, Math.round((cur + dir * inc) / inc) * inc)));
     if (Math.abs(next - cur) < 0.01) return;
-    input.value = String(next);
-    value = next;
-    apply(next);
+    pick(next);
   }, { passive: false });
   return ctl;
 }
@@ -93,6 +117,7 @@ export class TextBar {
     // Keep the text selection when clicking buttons (inputs still get focus).
     this.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input, select')) e.preventDefault(); });
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.boxButton = h('button', { title: 'Text box style', 'aria-label': 'Text box style' });
     this.target = null; // { pageId, ids, editing }
     this.raf = 0;
   }
@@ -101,6 +126,7 @@ export class TextBar {
 
   /** While a box is dragged the bar fades out, and fades in again where the box lands. */
   hold(on) {
+    if (on) closeMenuIn(this.el);
     this.el.classList.toggle('held', on);
     if (!on) { this.update(); }
   }
@@ -114,12 +140,20 @@ export class TextBar {
     return null;
   }
 
+  hide() {
+    closeMenuIn(this.el);
+    this.el.classList.remove('show');
+  }
+
   update() {
     const t = this.currentTarget();
+    const previous = this.target;
     this.target = t;
-    if (!t) { this.el.classList.remove('show'); return; }
+    if (!t) { this.hide(); return; }
+    if (this.customBoxMenu && (previous?.pageId !== t.pageId || previous.editing !== t.editing ||
+      previous.ids.length !== t.ids.length || previous.ids.some((id, i) => id !== t.ids[i]))) closeMenuIn(this.el);
     const texts = this.editor.pageData(t.pageId).texts.filter((x) => t.ids.includes(x.id));
-    if (!texts.length) { this.el.classList.remove('show'); return; }
+    if (!texts.length) { this.hide(); return; }
     this.render(texts, t);
     this.el.classList.add('show');
     this.position();
@@ -169,6 +203,11 @@ export class TextBar {
       onclick: (e) => this.fontMenu(e.currentTarget, v.ff, (ff) => apply({ ff })),
     }, (FONTS[v.ff] || FONTS[DEFAULT_FONT]).label);
 
+    // The Custom box menu applies several changes in a row from the same anchor.
+    closeMenuIn(this.el, this.customBoxMenu?.menu);
+    this.boxButton.className = 'tb-btn tb-box' + (v.box ? ' active' : '');
+    this.boxButton.onclick = () => this.boxMenu(this.boxButton, v.box, (box) => apply({ box }));
+    this.boxButton.replaceChildren(swatch(v.box));
     this.el.replaceChildren(
       colorBtn,
       size,
@@ -190,7 +229,7 @@ export class TextBar {
         ed.toast('Now select the text that should get this style');
       }, !!ed.formatPainter),
       btn('matchDoc', v.fx ? 'Matched to the document (soft like the scan) – click for sharp text' : 'Match the document: make the text as soft as the scan around it', () => apply({ fx: !v.fx }), v.fx),
-      h('button', { class: 'tb-btn tb-box' + (v.box ? ' active' : ''), title: 'Text box style', 'aria-label': 'Text box style', onclick: (e) => this.boxMenu(e.currentTarget, v.box, (box) => apply({ box })) }, swatch(v.box)),
+      this.boxButton,
       sep(),
       // several boxes selected (e.g. recognised lines): make them one
       ...(this.target && this.target.ids.length > 1 ? [btn('combine', 'Combine into one text box', () => this.boxAction('combine'), false, 'combine')] : []),
@@ -199,6 +238,7 @@ export class TextBar {
       btn('trash', 'Delete', () => this.boxAction('delete'), false, 'danger'),
       btn('more', 'More', (e) => this.moreMenu(e.currentTarget)),
     );
+    this.customBoxMenu?.refresh(v.box);
   }
 
   // Under the box; above it when there is no room below.
@@ -207,7 +247,7 @@ export class TextBar {
     if (!t) return;
     const v = this.editor.viewer.viewById(t.pageId);
     const host = this.el.parentElement;
-    if (!v || !host) { this.el.classList.remove('show'); return; }
+    if (!v || !host) { this.hide(); return; }
     let r = null;
     for (const id of t.ids) {
       const wrap = v.el.querySelector(`.textbox-wrap[data-id="${id}"]`);
@@ -215,7 +255,7 @@ export class TextBar {
       const b = wrap.getBoundingClientRect();
       r = r ? { left: Math.min(r.left, b.left), top: Math.min(r.top, b.top), right: Math.max(r.right, b.right), bottom: Math.max(r.bottom, b.bottom) } : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
     }
-    if (!r) { this.el.classList.remove('show'); return; }
+    if (!r) { this.hide(); return; }
     const hr = host.getBoundingClientRect();
     const bw = this.el.offsetWidth, bh = this.el.offsetHeight;
     let x = (r.left + r.right) / 2 - hr.left - bw / 2;
@@ -252,7 +292,13 @@ export class TextBar {
     const same = (a, b) => (!a && !b) || (a && b && (a.bg || null) === (b.bg || null) && (a.bc || null) === (b.bc || null) && (a.br || 0) === (b.br || 0));
     const body = h('div', { class: 'box-body' });
     const tabs = h('div', { class: 'box-tabs' });
+    const customMenu = { menu: m, refresh(box) {
+      if (same(current, box)) return;
+      current = box;
+      show('custom');
+    } };
     const show = (which) => {
+      this.customBoxMenu = which === 'custom' ? customMenu : null;
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === which));
       body.replaceChildren(which === 'presets' ? presets() : custom());
     };
@@ -269,13 +315,14 @@ export class TextBar {
         h('label', { class: 'box-dot custom', title: 'Any colour' }, h('input', { type: 'color', value: cur[key] || '#ffffff', onchange: (e) => { cur[key] = e.target.value; done(); } })));
       const corners = h('div', { class: 'box-row' }, h('span', { class: 'box-label' }, 'Corners'),
         ...[['Square', 0], ['Round', 6], ['Extra round', 14]].map(([l, r]) => h('button', { class: 'box-chip' + (cur.br === r ? ' on' : ''), onclick: () => { cur.br = r; done(); } }, l)));
-      const done = () => { pick(cur.bg || cur.bc ? { ...cur } : null); current = cur.bg || cur.bc ? { ...cur } : null; show('custom'); };
+      const done = () => pick(cur.bg || cur.bc ? { ...cur } : null);
       return h('div', {}, row('Fill', 'bg'), row('Border', 'bc'), corners);
     };
     tabs.append(
       h('button', { dataset: { tab: 'presets' }, onclick: () => show('presets') }, 'Presets'),
       h('button', { dataset: { tab: 'custom' }, onclick: () => show('custom') }, 'Custom'));
     m.append(h('div', { class: 'box-title' }, 'Text box style'), tabs, body);
+    m.addEventListener('menuclose', () => { this.customBoxMenu = null; });
     show('presets');
   }
 

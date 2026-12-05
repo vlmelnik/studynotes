@@ -1,5 +1,6 @@
 // Page thumbnails sidebar and the in-notebook search panel.
 import { h, iconButton, debounce } from './ui.js';
+import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { drawStrokes, drawPaper } from './inkrender.js';
 import { isCancel } from './pdfdoc.js';
@@ -27,9 +28,10 @@ export class Thumbs {
     const addPdf = !editor.isExternal && h('button', { type: 'button', disabled: ro, onclick: () => editor.insertPdfDialog() }, 'Add a PDF…');
     this.contents.append(this.contentsTree, h('div', { class: 'contents-actions' }, this.insertContents, this.updateContents, addPdf));
     this.filter = h('div', { class: 'thumb-filter' },
-      h('button', { class: 'active', 'aria-pressed': 'true', dataset: { f: 'all' }, onclick: () => this.setFilter('all') }, 'All pages'),
-      h('button', { 'aria-pressed': 'false', dataset: { f: 'bm' }, onclick: () => this.setFilter('bm') }, h('span', { class: 'bm-ic', html: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>' }), 'Bookmarks'),
-      h('button', { 'aria-pressed': 'false', dataset: { f: 'contents' }, onclick: () => this.setFilter('contents') }, 'Contents'));
+      ...[['all', 'All pages', 'page'], ['bm', 'Bookmarks', 'bookmark'], ['contents', 'Contents', 'list']].map(([key, label, ic]) =>
+        h('button', { type: 'button', class: key === 'all' ? 'active' : '', title: label, 'aria-pressed': String(key === 'all'),
+          dataset: { f: key }, onclick: () => this.setFilter(key),
+        }, h('span', { html: icon(ic, 16) }), h('span', {}, label))));
     this.emptyBm = h('div', { class: 'thumb-empty' }, 'No bookmarks yet. Right-click a page → Bookmark page.');
     this.el.append(this.filter, this.list, this.contents);
     this.items = [];

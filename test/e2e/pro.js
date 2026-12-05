@@ -45,10 +45,11 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('without Pro a saved "Text area" lasso selects as usual', await ed(() => { const e = window.__app.active; e.toolState.lasso = { mode: 'text' }; e.setTool('lasso'); const chip = [...document.querySelectorAll('.opt-chip')].find((c) => /Text area/.test(c.textContent)); return !!chip && !chip.classList.contains('active') && !!chip.querySelector('.pro-tag'); }));
     check('a live-ink setting from a test build does nothing without Pro', await ed(() => { const e = window.__app.active; e.settings.liveInk = true; const on = e.liveInk.on; e.settings.liveInk = false; return on === false; }));
     await ed(() => window.__app.showSettings('addons'));
-    await win.locator('.addons .pro-note').waitFor();
-    check('the Add-ons page says what Pro unlocks', /supports the development/.test(await win.locator('.addons .pro-note').textContent()) && (await win.locator('.addon .pro-tag').count()) >= 2, String(await win.locator('.addon .pro-tag').count()));
-    await win.getByRole('button', { name: 'Done', exact: true }).click();
-    await ed(() => window.__app.showSettings('general'));
+    const invite = win.getByText('Unlock with StudyNotes Pro', { exact: true });
+    check('Add-ons invites users to unlock Pro', await invite.isVisible() && (await win.locator('.addon .pro-tag').count()) >= 2);
+    await win.locator('.settings-tab[data-key=ai]').click();
+    check('AI settings also invites users to unlock Pro', await invite.isVisible());
+    await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Enter a Pro key' }).click();
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
     const hint = () => field.locator('xpath=ancestor::div[contains(@class,"field")]').locator('.pro-status').textContent();
@@ -62,6 +63,10 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     await win.getByRole('button', { name: 'Apply', exact: true }).click();
     await win.waitForTimeout(300);
     check('a StudyNotes key turns Pro on (copied with a line break too)', /Pro is on – Beta tester/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === true, await hint());
+    for (const section of ['ai', 'addons']) {
+      await win.locator(`.settings-tab[data-key=${section}]`).click();
+      check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());
+    }
     await win.getByRole('button', { name: 'Done', exact: true }).click();
     check('with Pro the AI panel offers its set-up, not the Pro note', !/part of StudyNotes Pro/.test(await aiText()), await aiText());
     await ed(() => window.__app.active.aiPanel.close());

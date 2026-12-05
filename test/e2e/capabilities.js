@@ -65,7 +65,7 @@ const DISABLED_IPC_CHANNELS = [
   'app:showLibraryFolder',
 ];
 
-const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text';
+const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text';
 
 function readIpcLog(file) {
   if (!fs.existsSync(file)) return [];
@@ -143,7 +143,7 @@ async function drawAndSelectStroke(win, ed) {
   );
 
   // Positive control: Live Ink shortcut row exists in Settings and Ctrl+Space is handled
-  await ed(() => window.__app.showSettings());
+  await ed(() => window.__app.showSettings('shortcuts'));
   await win.waitForTimeout(250);
   const onShortcutRows = await win.locator('.shortcuts tr td:first-child').allTextContents();
   check(
@@ -249,7 +249,7 @@ async function drawAndSelectStroke(win, ed) {
   await win.keyboard.press('Escape');
 
   // Settings opens cleanly and omits Google Drive, Library & backups, Live Ink shortcut row, and Handwriting to text
-  await ed(() => window.__app.showSettings());
+  await ed(() => window.__app.showSettings('shortcuts'));
   await win.waitForTimeout(250);
   const settingsTabs = await win.locator('.settings-tab').allTextContents();
   check(
@@ -263,11 +263,11 @@ async function drawAndSelectStroke(win, ed) {
     offShortcutRows.length > 0 && !offShortcutRows.some((t) => /Handwriting becomes text/i.test(t)),
     JSON.stringify(offShortcutRows)
   );
-  await win.locator('.settings-tab', { hasText: 'Built in' }).click();
+  await win.locator('.settings-tab[data-key=addons]').click();
   await win.waitForTimeout(200);
   const builtinCards = await win.locator('.addon .addon-title b').allTextContents();
   check(
-    'off: Built in hides Handwriting to text',
+    'off: Add-ons hides Handwriting to text',
     !builtinCards.some((t) => /Handwriting to text/i.test(t)),
     JSON.stringify(builtinCards)
   );

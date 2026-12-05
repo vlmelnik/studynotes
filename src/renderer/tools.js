@@ -2,7 +2,7 @@
 // shapes, panning – plus the selection (move / resize / restyle) shared by
 // the select tool, the lasso and paste.
 import { combineBoxes } from '../shared/scan-layout.js';
-import { h, showMenu, fitBar } from './ui.js';
+import { h, showMenu, closeMenuIn, fitBar } from './ui.js';
 import { fontMenu } from './textbar.js';
 import { icon } from './icons.js';
 import { docLook } from '../shared/textbox.js';
@@ -139,7 +139,10 @@ export class Tools {
   // Holding Alt with a drawing tool shows the eyedropper (Alt + click picks).
   watchAltKey() {
     const pickTools = ['pen', 'hl', 'text', 'select', 'lasso']; // (shapes: Alt = free angles)
-    const set = (on) => this.editor.el.classList.toggle('alt-pick', on && pickTools.includes(this.tool));
+    const set = (on) => {
+      this.editor.el.classList.toggle('alt-held', on);
+      this.editor.el.classList.toggle('alt-pick', on && pickTools.includes(this.tool));
+    };
     this._altDown = (e) => { if (e.key === 'Alt') set(true); };
     this._altUp = (e) => { if (e.key === 'Alt' || !e.altKey) set(false); };
     this._altBlur = () => set(false);
@@ -1118,6 +1121,7 @@ export class Tools {
     c.last = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
     if (!c.held && Math.hypot(e.clientX - c.start[0], e.clientY - c.start[1]) > 3) {
       c.held = true;
+      closeMenuIn(this.sel.bar);
       this.sel.bar.classList.add('held');
       if (this.editor.textBar) this.editor.textBar.hold(true);
     }
@@ -1455,6 +1459,7 @@ export class Tools {
     if (!sel) return;
     this.sel = null;
     for (const { canvas } of sel.inkLayers) releaseCanvas(canvas);
+    closeMenuIn(sel.bar);
     sel.box.remove(); sel.bar.remove();
     for (const el of sel.domEls) { el.classList.remove('selected'); el.style.transform = ''; }
     sel.view.inkSkip = null;

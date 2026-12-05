@@ -1,5 +1,5 @@
 // App shell: tabs (Library + open notebooks), notebook loading, settings.
-import { h, toast, errorText, modal, debounce, confirmDialog, shortcutKey, keySignature, describeKey } from './ui.js';
+import { h, toast, errorText, modal, debounce, confirmDialog, shortcutKey, keySignature, describeKey, dropdown } from './ui.js';
 import { icon } from './icons.js';
 import { loadUserFonts } from './user-fonts.js';
 import { LibraryView } from './library-view.js';
@@ -34,14 +34,14 @@ class App {
   needPro(id) {
     if (this.hasPro()) return true;
     const f = proFeature(id);
-    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Enter a Pro key'), onClick: () => this.showSettings('general') } });
+    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Enter a Pro key'), onClick: () => this.showSettings('about') } });
     return false;
   }
 
   /** A small "Pro" mark for a button or tile while Pro is off (nothing with Pro). */
   proTag() { return this.hasPro() ? null : h('span', { class: 'pro-tag no-i18n', title: tr('Part of StudyNotes Pro') }, 'Pro'); }
 
-  // Settings → General: the StudyNotes Pro key and what it unlocks
+  // Settings → About: the StudyNotes Pro key and what it unlocks
   proField() {
     const st = h('small', { class: 'hint wrap pro-status' });
     const show = (p) => {
@@ -52,7 +52,7 @@ class App {
             : tr('Without a key: the free features. ');
     };
     show(this.info.pro);
-    const input = h('input', { type: 'text', class: 'ai-base no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', 'aria-label': 'StudyNotes Pro key', spellcheck: 'false' });
+    const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', spellcheck: 'false' });
     const apply = async () => {
       const p = await window.api.setProKey(input.value);
       this.settings.proKey = input.value.replace(/\s+/g, '');
@@ -67,13 +67,13 @@ class App {
       h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
   }
 
-  // the Pro box on the add-on pages while Pro is off
-  proNote() {
-    return h('div', { class: 'pro-note' }, h('b', { class: 'no-i18n' }, 'StudyNotes Pro'), this.proAbout(),
-      h('button', { class: 'btn small', onclick: () => this.showSettings('general') }, 'Enter a Pro key'));
+  proNote(openPro) {
+    if (this.hasPro()) return h('small', { class: 'hint pro-thanks' }, 'StudyNotes Pro is on – thank you');
+    return h('div', { class: 'pro-note row wrap' }, h('b', {}, 'Unlock with StudyNotes Pro'),
+      h('button', { class: 'btn small', onclick: openPro }, 'Enter a Pro key'));
   }
 
-  // what Pro is and what it unlocks (Settings → General, the add-on pages)
+  // what Pro is and what it unlocks (Settings → About)
   proAbout() {
     return h('div', { class: 'pro-about' },
       h('small', { class: 'hint wrap' }, 'A one-time Pro key supports the development of StudyNotes and unlocks these features for good:'),
@@ -260,7 +260,7 @@ class App {
 
   // ---------- tabs ----------
   showLibrary() {
-    if (this.active) { this.active.recordView(); this.active.flush(); this.active.el.remove(); }
+    if (this.active) { this.active.recordView(); this.active.flush(); this.active.detach(); }
     this.active = null;
     this.updateTabs();
     this.main.replaceChildren(this.library.el);
@@ -269,7 +269,7 @@ class App {
 
   activate(editor) {
     if (this.active === editor) return;
-    if (this.active) { this.active.recordView(); this.active.el.remove(); }
+    if (this.active) { this.active.recordView(); this.active.detach(); }
     else this.library.el.remove();
     this.active = editor;
     this.main.replaceChildren(editor.el);
@@ -410,7 +410,7 @@ class App {
       tabEl = this.makeTab(editor);
       prevActive = this.active;
       this.editors.push({ editor, tabEl });
-      if (prevActive) { prevActive.recordView(); prevActive.el.remove(); } else this.library.el.remove();
+      if (prevActive) { prevActive.recordView(); prevActive.detach(); } else this.library.el.remove();
       this.active = editor;
       this.main.replaceChildren(editor.el);
       editor.mount();
@@ -586,7 +586,6 @@ class App {
     // Sections on the left, one shown at a time (built when first opened).
     const sections = [
       ['general', 'General', 'settings', () => [
-        this.proField(),
         h('div', { class: 'field' }, h('span', {}, 'Language'),
           h('div', { class: 'row' }, ...[['en', 'English'], ['ru', 'Русский']].map(([v, label]) => h('button', {
             class: `chip no-i18n${(s.lang || 'en') === v ? ' active' : ''}`, dataset: { lang: v },
@@ -601,7 +600,6 @@ class App {
             onclick: (e) => { this.setTheme(v); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label)))),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
-        h('div', { class: 'field' }, h('span', {}, 'Keyboard shortcuts'), shortcutTable(this, true)),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
         check('Mouse can draw', 'mouseDraws', 'Turn off to scroll with the mouse and draw only with the pen'),
@@ -612,6 +610,7 @@ class App {
         check('Pasted text keeps formatting', 'pasteFormatting', 'Off: text is always pasted as plain text. On: bold, italic, underline and lists are kept'),
         this.tabletSettings(),
       ]],
+      ['shortcuts', 'Keyboard shortcuts', 'list', () => [shortcutTable(this, true)]],
       ...(this.hasCap('chooseLibraryFolder') || this.hasCap('backups') ? [['library', 'Library & backups', 'folder', () => [
         this.hasCap('chooseLibraryFolder') ? h('div', { class: 'field' }, h('span', {}, 'Library folder'), libPath,
           h('div', { class: 'row' },
@@ -631,9 +630,8 @@ class App {
           h('small', { class: 'hint' }, 'Settings include your tools, favourite pens and colours. A notes backup (.studynotes) contains every folder and notebook; importing it never overwrites anything – it goes into a new folder. Files from older versions always open in newer ones. Automatic backups: every hour, next to your library (right-click a notebook → Restore from backup).')) : null,
       ]]] : []),
       ...(this.hasCap('driveSync') ? [['sync', 'Google Drive', 'cloud', () => [this.driveSettings()]]] : []),
-      ['ai', 'AI assistant', 'ai', () => [this.aiSettings()]],
-      ['builtin', 'Built in', 'check', () => [h('small', { class: 'hint wrap' }, 'Part of StudyNotes, always on, nothing to download.'), this.addonSettings(true)]],
-      ['addons', 'Add-ons', 'star', () => [this.addonSettings(false)]],
+      ['ai', 'AI assistant', 'ai', () => [this.proNote(openPro), this.aiSettings()]],
+      ['addons', 'Add-ons', 'star', () => [this.proNote(openPro), this.addonSettings()]],
       ['about', 'About', 'more', () => [
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
@@ -641,15 +639,24 @@ class App {
         h('small', { class: 'hint' }, this.hasCap('windowsInk')
           ? `StudyNotes ${this.info.version}. Graphics tablet: pressure works when the driver uses "Windows Ink" (newer Wacom drivers: Wacom Tablet Properties → Mapping → Use Windows Ink; older Bamboo drivers do it automatically).`
           : `StudyNotes ${this.info.version}.`),
+        this.proField(),
       ]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
+    let hasPro = this.hasPro();
+    const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
     const show = (key) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
-      if (sec[0] === 'general' || !built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
+      if (this.hasPro() !== hasPro) {
+        built.delete('ai');
+        built.delete('addons');
+        hasPro = this.hasPro();
+      }
+      if (!built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
       pane.replaceChildren(built.get(sec[0]));
+      if (sec[0] === 'about') pane.querySelector('.pro-key').setAttribute('aria-label', tr('StudyNotes Pro key'));
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
     };
@@ -716,14 +723,13 @@ class App {
       h('small', { class: 'hint wrap' }, 'Uses your own Claude plan (Pro, Max), no API key. Claude asks before each change; Ctrl+Z in StudyNotes undoes it.'));
 
     // --- API key / local model ---
-    const modelSel = h('select', { class: 'rec-select', 'aria-label': 'Model', onchange: () => { ai.model = modelSel.value; save(); refresh(); } });
+    const modelSel = dropdown('Model', [], '', (v) => { ai.model = v; save(); refresh(); });
     const setModels = (list) => {
       const all = [...new Set([ai.model, ...list].filter(Boolean))];
-      modelSel.replaceChildren(h('option', { value: '' }, '– choose a model –'), ...all.map((m) => h('option', { value: m, class: 'no-i18n', selected: m === ai.model }, m)));
+      modelSel.setOptions([['', '– choose a model –'], ...all.map((m) => [m, m])], ai.model);
     };
-    const provSel = h('select', { class: 'rec-select', 'aria-label': 'AI provider', onchange: () => { ai.provider = provSel.value; ai.model = ''; setModels([]); save(); refresh(); } },
-      h('option', { value: '' }, '– choose –'),
-      ...[['anthropic', 'Anthropic (Claude)'], ['openai', 'OpenAI (GPT)'], ['gemini', 'Google (Gemini)']].map(([v, l]) => h('option', { value: v, selected: v === ai.provider }, l)));
+    const providers = [['', '– choose –'], ['anthropic', 'Anthropic (Claude)'], ['openai', 'OpenAI (GPT)'], ['gemini', 'Google (Gemini)']];
+    const provSel = dropdown('AI provider', providers, ai.provider, (v) => { ai.provider = v; ai.model = ''; setModels([]); save(); refresh(); });
     const keyIn = h('input', { type: 'password', class: 'ai-key', placeholder: 'API key', autocomplete: 'off', 'aria-label': 'API key' });
     const keyRow = h('div', { class: 'row' }, keyIn,
       h('button', { class: 'btn small', onclick: async () => {
@@ -750,12 +756,12 @@ class App {
     const cx = () => ai.engine === 'codex';
     const ag = () => ai.engine === 'agy';
     // Gemini: the models of the user's plan, filled in once Antigravity was found
-    const agOpt = (v, l) => h('option', { value: v, selected: (ai.agModel || '') === v }, l);
-    const agModel = h('select', { class: 'rec-select', 'aria-label': 'Antigravity model', onchange: (e) => { ai.agModel = e.target.value; save(); } }, agOpt('', 'Default'), ...(ai.agModel ? [agOpt(ai.agModel, ai.agModel)] : []));
+    const agModel = dropdown('Antigravity model', [['', 'Default'], ...(ai.agModel ? [[ai.agModel, ai.agModel]] : [])],
+      ai.agModel, (v) => { ai.agModel = v; save(); }, { literal: (v) => !!v });
     const ccFind = async () => {
       const r = await window.api.chatInfo((cx() ? ai.cxPath : ag() ? ai.agPath : ai.ccPath) || '', cx() ? 'codex' : ag() ? 'agy' : 'claude').catch((err) => ({ found: false, error: errorText(err) }));
       const ok = r.found;
-      if (ag() && r.models && r.models.length) agModel.replaceChildren(agOpt('', 'Default'), ...r.models.map((m) => agOpt(m.id, m.name)));
+      if (ag() && r.models && r.models.length) agModel.setOptions([['', 'Default'], ...r.models.map((m) => [m.id, m.name])], ai.agModel);
       const name = cx() ? 'Codex' : ag() ? 'Antigravity' : 'Claude Code';
       ccOut.replaceChildren(h('div', { class: `mcp-line ${ok ? 'ok' : 'bad'}` }, h('span', { html: icon(ok ? 'check' : 'close', 14) }),
         h('span', { class: 'no-i18n' }, ok ? `${name} found: ${r.path}${r.version ? ' (' + r.version + ')' : ''}` : cx()
@@ -764,8 +770,8 @@ class App {
             : 'Claude Code was not found. Install it, run "claude" once in a terminal and sign in – or enter its path below.')));
     };
     // Chat with: Claude Code (Claude plan) or ChatGPT through Codex (ChatGPT plan, also Free/Plus)
-    const engineSel = h('select', { class: 'rec-select', 'aria-label': 'Chat with', onchange: () => { ai.engine = engineSel.value; save(); drawEngine(); ccFind(); } },
-      h('option', { value: 'claude', selected: !cx() && !ag() }, 'Claude Code'), h('option', { value: 'codex', selected: cx() }, 'ChatGPT (Codex)'), h('option', { value: 'agy', selected: ag() }, 'Gemini (Antigravity)'));
+    const engineSel = dropdown('Chat with', [['claude', 'Claude Code'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Gemini (Antigravity)']],
+      ai.engine, (v) => { ai.engine = v; save(); drawEngine(); ccFind(); });
     const claudeOnly = h('div', {});
     const codexOnly = h('div', {},
       h('ol', { class: 'steps' },
@@ -799,8 +805,8 @@ class App {
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.ccPath || '', placeholder: 'found automatically', 'aria-label': 'Claude Code path', onchange: (e) => { ai.ccPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'),
-        h('select', { class: 'rec-select', 'aria-label': 'Claude Code model', onchange: (e) => { ai.ccModel = e.target.value; save(); } },
-          ...[['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']].map(([v, l]) => h('option', { value: v, selected: (ai.ccModel || '') === v }, l)))),
+        dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']],
+          ai.ccModel, (v) => { ai.ccModel = v; save(); })),
       h('small', { class: 'hint wrap ai-note' }, 'Like the Claude plugins for Obsidian: StudyNotes starts your Claude Code, which uses your Claude plan. Anthropic allows a subscription only in its own apps; whether starting Claude Code from another app is covered is not settled – you decide. Claude can only use the StudyNotes tools here, not your files or commands.'));
     drawEngine();
 
@@ -816,7 +822,7 @@ class App {
       ai.via = key;
       if (key === 'local') ai.provider = 'local';
       else if (key === 'api' && ai.provider === 'local') { ai.provider = ''; ai.model = ''; }
-      provSel.value = ai.provider === 'local' ? '' : ai.provider;
+      provSel.setOptions(providers, ai.provider);
       save();
       for (const b of wayBtns.children) b.setAttribute('aria-checked', String(b.dataset.key === key));
       const w = ways.find((x) => x[0] === key);
@@ -828,7 +834,6 @@ class App {
     for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => pick(key) }, h('b', {}, title), h('small', {}, sub)));
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
-      this.hasPro() ? null : h('div', { class: 'pro-note' }, h('b', {}, 'Part of StudyNotes Pro'), ' – ', h('span', {}, 'the AI assistant, the chat and "Claude writes the notes" need a Pro key (Settings → General).')),
       h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => { ai.enabled = v; save(); }, 'AI assistant'),
         h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
       status,
@@ -842,8 +847,7 @@ class App {
   // ---------- add-ons ----------
   // A list of add-ons: each with a switch and, when it has any, its settings
   // (opened with "Settings"). New add-ons go into ADDONS below.
-  // builtIn: the parts of the app that are always on (their settings); otherwise what can be switched on or downloaded
-  addonSettings(builtIn = false) {
+  addonSettings() {
     const s = this.settings;
     const sw = (on, onChange, label) => {
       const input = h('input', { type: 'checkbox', role: 'switch', checked: on, 'aria-label': label, onchange: (e) => onChange(e.target.checked) });
@@ -864,10 +868,9 @@ class App {
             h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state ? state.cloneNode(true) : null),
             setOn ? sw(cur, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
           h('p', { class: 'addon-about' }, about),
-          pro && !this.hasPro() ? this.proNote() : null,
           settings ? h('div', { class: 'addon-settings' }, ...settings) : null));
       };
-      const tile = h('div', { class: 'addon', tabindex: 0, dataset: { builtin: setOn ? '0' : '1' }, onclick: (e) => { if (!e.target.closest('.switch')) detail(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(); } },
+      const tile = h('div', { class: 'addon', tabindex: 0, onclick: (e) => { if (!e.target.closest('.switch')) detail(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) detail(); } },
         h('div', { class: 'addon-head' }, h('span', { class: 'addon-ic', html: icon(ic, 20) }),
           h('div', { class: 'addon-title' }, h('b', {}, name, pro ? this.proTag() : null), state || null),
           setOn ? sw(on, set, name) : h('span', { class: 'addon-always' }, 'Always on')),
@@ -888,12 +891,11 @@ class App {
     const engine = s.inkEngine === 'windows' ? 'windows' : 'google';
     let winRow = null, exportRow = null, langRow = null, engineRow = null;
     if (hasInk) {
-      const recSel = h('select', { class: 'rec-select', onchange: () => { s.inkRecognizer = recSel.value; this.saveSettings(); } }, h('option', { value: '' }, 'Windows default'));
+      const recSel = dropdown('Recognizer', [['', 'Windows default']], s.inkRecognizer, (v) => { s.inkRecognizer = v; this.saveSettings(); });
       const recState = h('small', { class: 'hint' }, '');
       if (hasWinInk) {
         window.api.inkRecognizers().then((list) => {
-          for (const n of list) recSel.append(h('option', { value: n, class: 'no-i18n' }, n));
-          recSel.value = list.includes(s.inkRecognizer) ? s.inkRecognizer : '';
+          recSel.setOptions([['', 'Windows default'], ...list.map((n) => [n, n])], s.inkRecognizer);
           if (!list.length) recState.textContent = 'Windows has no handwriting recognizer installed. Add one: Windows Settings → Time & language → Language → (language) → Options → Handwriting.';
         }, (err) => { recSel.disabled = true; recState.textContent = 'The Windows recognizer is not available on this PC: ' + errorText(err) + ' – choose Google above.'; });
         winRow = h('div', { class: 'addon-sub', hidden: engine !== 'windows' },
@@ -922,8 +924,8 @@ class App {
     const spState = h('small', { class: 'addon-state' }, '');
     const spLine = h('small', { class: 'hint wrap' }, '');
     const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
-    const spModel = h('select', { class: 'rec-select', 'aria-label': 'Speech model', onchange: () => { sp.model = spModel.value; this.saveSettings(); spRefresh(); } });
-    const spLang = h('select', { class: 'rec-select', 'aria-label': 'Language of the recordings', onchange: () => { sp.language = spLang.value; this.saveSettings(); } });
+    const spModel = dropdown('Speech model', [], '', (v) => { sp.model = v; this.saveSettings(); spRefresh(); });
+    const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.language = v; this.saveSettings(); });
     const spBtn = h('button', { class: 'btn small' }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
     const spOthers = h('div', { class: 'sp-others', hidden: true });
@@ -984,9 +986,9 @@ class App {
     window.api.speechInfo().then((info) => {
       spInfo = info;
       if (!info.models[sp.model]) sp.model = 'base';
-      for (const [k, label] of Object.entries(info.models)) spModel.append(h('option', { value: k, selected: sp.model === k }, label));
+      spModel.setOptions(Object.entries(info.models), sp.model);
       const names = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
-      for (const l of info.languages) spLang.append(h('option', { value: l, selected: sp.language === l }, names[l] || l));
+      spLang.setOptions(info.languages.map((l) => [l, names[l] || l]), sp.language);
       spRefresh();
     }, () => {});
 
@@ -1028,8 +1030,6 @@ class App {
         state: x.error ? h('small', { class: 'addon-state' }, 'Could not start: ' + x.error) : h('small', { class: 'addon-state' }, (x.core ? 'Built in' : 'Extension') + (x.version ? ' · ' + x.version : '')),
         on: x.enabled, setOn: x.core ? undefined : (v) => extensions.setEnabled(x.id, v),
       })));
-    for (const t of [...list.children]) if ((t.dataset.builtin === '1') !== builtIn) t.remove();
-    if (!builtIn && !this.hasPro()) list.prepend(this.proNote());
     root.append(list);
     return root;
   }

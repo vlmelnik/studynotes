@@ -6,4 +6,9 @@ async function at(ed, x, y, page = 0) {
   return [r.left + x * z, r.top + y * z];
 }
 
-module.exports = { at };
+async function chooseDropdown(win, button, value) {
+  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
+  await win.locator(`.menu [role=menuitemradio][data-value="${value}"]`).click();
+}
+
+module.exports = { at, chooseDropdown };

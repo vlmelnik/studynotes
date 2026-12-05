@@ -51,8 +51,21 @@ export function shortcutBinding(e) {
 
 // ---------- context / dropdown menus ----------
 let openMenu = null;
+let openMenuAnchor = null;
+
+export function isMenuOpen() { return !!openMenu?.isConnected; }
+
+export function closeMenuIn(container, except) {
+  if (openMenu !== except && openMenuAnchor && container.contains(openMenuAnchor)) closeMenu();
+}
+
 export function closeMenu() {
-  if (openMenu) { openMenu.remove(); openMenu = null; }
+  if (!openMenu) return;
+  const menu = openMenu;
+  openMenu = null;
+  openMenuAnchor = null;
+  menu.remove();
+  menu.dispatchEvent(new Event('menuclose'));
 }
 
 /** items: [{label, icon, onClick, danger, disabled, submenu:[...]} | 'sep'] */
@@ -69,8 +82,8 @@ function onDark(el) {
 /** opts: { search: placeholder text – a filter field on top } */
 export function showMenu(items, x, y, anchor, opts = {}) {
   closeMenu();
-  const menu = h('div', { class: 'menu', role: 'menu' });
-  if (anchor && onDark(anchor)) menu.classList.add('dark-menu');
+  const menu = h('div', { class: opts.choices ? 'menu choices-menu' : 'menu', role: 'menu', tabindex: opts.choices ? -1 : null });
+  if (opts.dark || (anchor && onDark(anchor))) menu.classList.add('dark-menu');
   const build = (list, container) => {
     for (const it of list) {
       if (it === 'sep') { container.append(h('div', { class: 'menu-sep' })); continue; }
@@ -78,12 +91,16 @@ export function showMenu(items, x, y, anchor, opts = {}) {
       const btn = h('button', {
         class: `menu-item${it.danger ? ' danger' : ''}${it.checked ? ' checked' : ''}${it.accent ? ' accent' : ''}`,
         disabled: it.disabled,
-        role: 'menuitem',
-      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: 'mi-label', style: it.labelStyle || {} }, it.label),
+        role: opts.choices ? 'menuitemradio' : 'menuitem',
+        'aria-checked': opts.choices ? String(!!it.checked) : null,
+        tabindex: opts.choices ? -1 : null,
+        dataset: it.value === undefined ? null : { value: it.value },
+      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: `mi-label${it.literal ? ' no-i18n' : ''}`, style: it.labelStyle || {} }, it.label),
       it.shortcut ? h('kbd', { class: 'mi-shortcut' }, it.shortcut) : null,
       ...(it.checked && !it.icon ? [h('span', { class: 'mi-tick', html: icon('check', 15) })] : []));
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (opts.choices) anchor.focus({ preventScroll: true });
         closeMenu();
         it.onClick && it.onClick();
       });
@@ -114,15 +131,15 @@ export function showMenu(items, x, y, anchor, opts = {}) {
       if (e.key === 'Enter') { const first = [...menu.querySelectorAll('.menu-item')].find((b) => !b.hidden && !b.disabled); if (first) first.click(); }
     });
     menu.append(field);
-    setTimeout(() => field.focus(), 0);
+    if (!opts.choices) setTimeout(() => field.focus(), 0);
   }
   build(items, menu);
-  document.body.append(menu);
+  (opts.choices && anchor.closest('.modal, .mic-pop') || document.body).append(menu);
   let below = null;
   // (the anchor's place when the menu opened: a bar may redraw itself while the menu is open)
   // (a button in a floating bar: the menu clears the whole bar, not only the button)
   let ar = anchor && anchor.getBoundingClientRect();
-  const bar = anchor && anchor.closest && anchor.closest('.text-bar, .sel-toolbar, .opt-bar');
+  const bar = anchor && anchor.closest('.text-bar, .sel-toolbar, .tool-options');
   if (bar) { const b = bar.getBoundingClientRect(); ar = { left: ar.left, right: ar.right, top: Math.min(ar.top, b.top), bottom: Math.max(ar.bottom, b.bottom) }; }
   if (anchor) {
     const r = ar;
@@ -136,23 +153,128 @@ export function showMenu(items, x, y, anchor, opts = {}) {
   const place = () => {
     if (anchor) {
       const r = ar;
-      menu.style.maxHeight = (below ? window.innerHeight - r.bottom - 14 : r.top - 14) + 'px';
+      const available = below ? window.innerHeight - r.bottom - 14 : r.top - 14;
+      menu.style.maxHeight = Math.min(available, opts.maxHeight ?? Infinity) + 'px';
     } else menu.style.maxHeight = window.innerHeight - 16 + 'px';
     const mr = menu.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
     menu.style.top = (below === false ? Math.max(8, y - mr.height) : Math.max(8, Math.min(y, window.innerHeight - Math.min(mr.height, window.innerHeight - 16) - 8))) + 'px';
   };
   place();
-  new ResizeObserver(place).observe(menu);
+  const observer = new ResizeObserver(place);
+  observer.observe(menu);
+  menu.addEventListener('menuclose', () => observer.disconnect(), { once: true });
+  if (opts.keepAnchor) menu.anchor = anchor;
   openMenu = menu;
+  openMenuAnchor = anchor;
   return menu;
 }
 
 window.addEventListener('pointerdown', (e) => {
-  if (openMenu && !openMenu.contains(e.target)) closeMenu();
+  if (openMenu && !openMenu.contains(e.target) && !openMenu.anchor?.contains(e.target)) closeMenu();
 }, true);
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); }, true);
+window.addEventListener('keydown', (e) => {
+  if (openMenu?.choiceKey && openMenu.choiceKey(e)) return;
+  if (e.key === 'Escape') closeMenu();
+}, true);
 window.addEventListener('blur', closeMenu);
+
+let dropdownId = 0;
+// Settings choices share the app menu. Values are independent of translated labels.
+export function dropdown(label, options, value, onChange, { search, literal = (v, name) => v === name } = {}) {
+  const caption = h('span', { class: 'dropdown-label', id: `dropdown-value-${++dropdownId}` });
+  const button = h('button', { type: 'button', class: 'rec-select app-dropdown', 'aria-label': label,
+    'aria-describedby': caption.id, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+  }, caption, h('span', { html: icon('chevronDown', 15) }));
+  let menu;
+  button.setOptions = (items, selected) => {
+    if (menu?.isConnected) closeMenu();
+    options = items;
+    value = options.find(([v]) => v === selected)?.[0] ?? options[0]?.[0];
+    const name = options.find(([v]) => v === value)?.[1];
+    button.disabled = !options.length;
+    caption.classList.toggle('no-i18n', !!name && literal(value, name));
+    caption.textContent = name || '';
+  };
+  button.setOptions(options, value);
+
+  const open = (initialKey) => {
+    if (!options.length || menu?.isConnected) return;
+    menu = showMenu(options.map(([v, name]) => ({ value: v, label: name, literal: literal(v, name), checked: v === value,
+      onClick: () => { if (v !== value) { button.setOptions(options, v); onChange(v); } },
+    })), 0, 0, button, { dark: true, choices: true, keepAnchor: true, search: search || (options.length > 10 ? 'Search options' : '') });
+    menu.setAttribute('aria-label', button.getAttribute('aria-label'));
+    button.setAttribute('aria-expanded', 'true');
+    const origin = button.getBoundingClientRect();
+    const scroll = (e) => {
+      if (e.target instanceof Element && e.target.contains(button)) {
+        const now = button.getBoundingClientRect();
+        if (now.top === origin.top && now.left === origin.left) return;
+        if (menu.contains(document.activeElement)) button.focus({ preventScroll: true });
+        closeMenu();
+      }
+    };
+    window.addEventListener('scroll', scroll, true);
+    menu.addEventListener('menuclose', () => {
+      button.setAttribute('aria-expanded', 'false');
+      window.removeEventListener('scroll', scroll, true);
+    }, { once: true });
+    const field = menu.querySelector('.menu-search');
+    const items = () => [...menu.querySelectorAll('.menu-item:not([hidden])')];
+    const focus = (el) => {
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      const bounds = menu.getBoundingClientRect(), item = el.getBoundingClientRect();
+      menu.scrollTop += Math.min(0, item.top - bounds.top) + Math.max(0, item.bottom - bounds.bottom);
+    };
+    const current = items().find((el) => el.classList.contains('checked'));
+    focus(field || current || items()[0]);
+    let prefix = '', lastKey = 0;
+    const type = (key) => {
+      const now = Date.now();
+      prefix = (now - lastKey < 600 ? prefix : '') + key.toLocaleLowerCase();
+      lastKey = now;
+      const match = items().find((el) => el.textContent.trim().toLocaleLowerCase().startsWith(prefix));
+      if (match) focus(match);
+    };
+    if (initialKey?.length === 1) type(initialKey);
+    menu.choiceKey = (e) => {
+      const active = document.activeElement;
+      if (!menu.isConnected || (e.key !== 'Escape' && !menu.contains(active) && active !== button)) return false;
+      if (e.key === 'Tab') {
+        button.focus({ preventScroll: true });
+        closeMenu();
+        return false;
+      }
+      if (e.key === 'Escape') {
+        button.focus({ preventScroll: true });
+        closeMenu();
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        if (active === field && ['Home', 'End'].includes(e.key)) return false;
+        const list = items(), i = list.indexOf(active);
+        const next = e.key === 'Home' ? list[0] : e.key === 'End' ? list.at(-1)
+          : e.key === 'ArrowDown' ? list[i + 1] || list[0] : list[i - 1] || list.at(-1);
+        focus(next);
+      } else if (e.key === 'Enter' || (e.key === ' ' && active !== field)) {
+        (active.closest('.menu-item') || items()[0])?.click();
+      } else if (active !== field && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        type(e.key);
+      } else return false;
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
+    };
+  };
+  button.addEventListener('click', () => { if (menu?.isConnected) closeMenu(); else open(); });
+  button.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp' ||
+        (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey)) {
+      e.preventDefault();
+      open(e.key === ' ' ? undefined : e.key);
+    }
+  });
+  return button;
+}
 
 // ---------- modal dialogs ----------
 let openModals = 0, modalIds = 0;
@@ -166,6 +288,7 @@ export function modal({ title, body, actions, onClose, width, keys = true, focus
   // the floating reader steps behind StudyNotes while a dialog is open (main window only)
   const yieldReader = (on) => { if (!document.body.classList.contains('sub') && window.api && window.api.readerYield) { openModals += on ? 1 : -1; window.api.readerYield(openModals > 0).catch(() => {}); } };
   const close = (value) => {
+    if (openMenu && box.contains(openMenu)) closeMenu();
     backdrop.remove();
     document.removeEventListener('keydown', onKey, true);
     yieldReader(false);
@@ -194,7 +317,7 @@ export function modal({ title, body, actions, onClose, width, keys = true, focus
     }
     if (!keys) return;
     if (e.key === 'Escape') { e.stopPropagation(); close(null); }
-    if (e.key === 'Enter' && !(e.target && e.target.tagName === 'TEXTAREA')) {
+    if (e.key === 'Enter' && !e.target.closest?.('button, textarea, [tabindex="0"]')) {
       const primary = footer.querySelector('.btn-primary');
       if (primary) { e.preventDefault(); e.stopPropagation(); primary.click(); }
     }
@@ -333,8 +456,10 @@ export function describeKey(k) {
  * (the parts keep their handlers). Called again after a resize it starts over.
  */
 export function fitBar(bar, max) {
+  const anchor = bar.contains(openMenuAnchor) ? openMenuAnchor : null;
   const old = bar.querySelector(':scope > .bar-more');
   if (old) { for (const c of [...old._pop.children]) bar.insertBefore(c, old); old._pop.remove(); old.remove(); }
+  if (anchor && !anchor.isConnected) closeMenu();
   if (!max || bar.scrollWidth <= max + 1) return;
   const pop = h('div', { class: 'bar-more-pop' });
   const more = h('button', { class: 'icon-btn sm bar-more', title: 'More', 'aria-label': 'More tools', 'aria-expanded': 'false', html: icon('more', 18) });
@@ -349,4 +474,5 @@ export function fitBar(bar, max) {
   while (kids().length && /(^|\s)(sep|opt-sep|mini-sep)(\s|$)/.test(kids().pop().className)) pop.prepend(kids().pop());
   while (pop.firstChild && /(^|\s)(sep|opt-sep|mini-sep)(\s|$)/.test(pop.firstChild.className)) pop.firstChild.remove();
   bar.append(pop);
+  if (anchor && !anchor.checkVisibility({ visibilityProperty: true })) closeMenu();
 }
