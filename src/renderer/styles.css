@@ -100,6 +100,12 @@ select.input { padding-right: 4px; }
 .crumb-sep { color: var(--line-strong); }
 .lib-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .pro-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
+.pro-note .pro-about { margin: 6px 0 8px; }
+.pro-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: .02em; vertical-align: 1px; color: var(--accent); background: var(--accent-soft); }
+.addon-grid > .pro-note { grid-column: 1 / -1; margin: 0; }
+.pro-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 18px; margin: 4px 0 6px; padding-left: 18px; font-size: 12.5px; }
+.pro-list li { margin: 0; }
+.pro-list small { display: block; color: var(--muted); }
 .lib-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .update-btn { flex: none; color: var(--accent); border-color: var(--accent); }
 .update-btn[hidden] { display: none; }

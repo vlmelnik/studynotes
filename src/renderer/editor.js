@@ -823,6 +823,7 @@ export class Editor {
 
   // Scans / photos / PDF text → editable text boxes (text recognition add-on).
   makePageEditable(index, area = null) {
+    if (!this.app.needPro('ocr')) return undefined;
     this.tools.clearSelection();
     return makeTextEditable(this, index, area);
   }
@@ -1597,7 +1598,7 @@ export class Editor {
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
   async autoOcr(src = 'main') {
-    if (this.isBoard || this._ocrRun || this.destroyed) return;
+    if (this.isBoard || this._ocrRun || this.destroyed || !this.app.hasPro()) return;
     const idx = this.doc.textIndexes && this.doc.textIndexes[src];
     const ocr = this.doc.ocr && this.doc.ocr[src];
     if (!idx) return;
@@ -1609,6 +1610,7 @@ export class Editor {
   }
 
   async runOcr(src = 'main', { auto = false } = {}) {
+    if (!this.app.hasPro()) { if (!auto) this.app.needPro('ocr'); return; }
     if (this._ocrRun) { if (!auto) this._ocrRun.stop = true; return; }
     if (this.isBoard) return;
     const pdf = this.doc.pdfs.get(src);

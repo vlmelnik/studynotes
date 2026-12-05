@@ -79,6 +79,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the caret where it is
   btn.addEventListener('click', async () => {
     if (dictation.on) { await dictation.stop(); return; }
+    if (!app.needPro('dictation')) return;
     const ok = await setup(app, btn);
     if (!ok) return;
     const t = target();

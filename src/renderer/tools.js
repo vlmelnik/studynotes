@@ -977,7 +977,7 @@ export class Tools {
       op.addEventListener('change', () => this.restyleItem(it.id, { o: op.value >= 100 ? undefined : op.value / 100 }));
       parts.push(h('span', { class: 'sep' }),
         h('label', { class: 'opacity-box', title: 'Transparency' }, h('span', { class: 'opacity-ic', html: icon('opacity', 16) }), op, pct),
-        h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background'));
+        h('button', { class: 'chip sm', title: 'Remove the background (works offline)', onclick: (e) => { e.stopPropagation(); this.editor.removePictureBackground(this.sel.pageId, it.id); } }, 'Remove background', this.editor.app.proTag()));
     }
     if (!tables.length) {
       parts.push(h('span', { class: 'sep' }),
