@@ -17,6 +17,10 @@ const { launch, root } = require('./harness/app');
   await ed(async () => { const r = await window.api.createNotebook('', { title: 'Dark', paper: 'grid', pageCount: 1, pc: 'dark' }); await window.__app.openNotebook(r); });
   await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
 
+  // ---- dark paper: the text caret is light ----
+  const caret = await ed(async () => { const e = window.__app.active; await e.pasteData({ text: 'Caret', html: '', files: [] }); const id = e.pageData(e.pages[0].id).texts.at(-1).id; await new Promise((r) => setTimeout(r, 200)); const el = document.querySelector(`.textbox[data-id="${id}"]`); const c = getComputedStyle(el).caretColor; e.setPageData(e.pages[0].id, { ...e.pageData(e.pages[0].id), texts: [] }); return c; });
+  check('dark paper: the blinking text caret is light, not black', /230, 231, 234/.test(caret), caret);
+
   // ---- a table on dark paper is dark too ----
   await ed(() => {
     const e = window.__app.active;

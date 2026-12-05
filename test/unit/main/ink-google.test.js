@@ -31,6 +31,9 @@ test('Google handwriting, language by itself: Russian or German from what each r
   assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, 'Der Strom ist'), 'de');
   assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, 'Ток течёт и'), 'ru');
   assert.strictEqual(pickLanguage({ de: 'ok', ru: 'ок' }, ''), 'de');
+  // the start of a page (no words before): the app's language decides – КТО ТАМ in a Russian app
+  assert.strictEqual(pickLanguage({ de: 'KTO TAM', ru: 'КТО ТАМ' }, '', 'ru'), 'ru');
+  assert.strictEqual(pickLanguage({ de: 'KTO TAM', ru: 'КТО ТАМ' }, '', 'de'), 'de');
   // one model read nothing: the other one
   assert.strictEqual(pickLanguage({ de: '', ru: 'да' }, ''), 'ru');
   assert.strictEqual(pickLanguage({ de: 'ja', ru: '' }, ''), 'de');

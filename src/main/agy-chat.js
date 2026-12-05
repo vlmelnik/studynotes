@@ -34,6 +34,11 @@ function findAgy(configured) {
   return tries.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
 }
 
+/** `agy models` output → the Gemini models [{ id, name }] (other providers' models left out). */
+function agyModels(out) {
+  return String(out || '').split(/\r?\n/).map((l) => l.split('\t')).filter(([id, name]) => /^gemini-[\w.-]+$/.test(id || '') && name).map(([id, name]) => ({ id, name: name.trim() }));
+}
+
 /** The StudyNotes MCP server in ACP form (env as a list). */
 function acpMcp(bridge) {
   return [{ name: MCP_NAME, command: bridge.command, args: bridge.args || [], env: Object.entries(bridge.env || {}).map(([name, value]) => ({ name, value: String(value) })) }];
@@ -79,7 +84,10 @@ class AgyChat {
     if (!bin) return { found: false };
     let version = '';
     try { version = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim(); } catch { /* still usable */ }
-    return { found: true, path: bin, version };
+    // the Gemini models of the user's plan (`agy models`: "<id>\t<name>" per line), for the model chooser
+    let models = [];
+    try { models = agyModels(execFileSync(bin, ['models'], { encoding: 'utf8', timeout: 20000, windowsHide: true })); } catch { /* typed by hand then */ }
+    return { found: true, path: bin, version, models };
   }
 
   async send(id, { prompt, sessionId, model, bin: configured, attachments }, emit) {
@@ -166,4 +174,4 @@ class AgyChat {
   }
 }
 
-module.exports = { AgyChat, acpUpdate, permission, acpMcp, findAgy };
+module.exports = { AgyChat, acpUpdate, permission, acpMcp, findAgy, agyModels };

@@ -5,8 +5,8 @@
 <h1 align="center">StudyNotes</h1>
 
 <p align="center">
-  <b>Handwritten study notes, PDF annotation and AI study workflows for Windows — in the style of GoodNotes.</b><br>
-  Write on lecture scripts with a pen, collect study material from any app, keep plain local files, and sync with your own Google Drive.
+  <b>Handwritten study notes and PDF annotation for Windows – in the style of GoodNotes.</b><br>
+  Write on lecture scripts with a pen, keep everything in notebooks, sync with your own Google Drive.
 </p>
 
 <p align="center">
@@ -20,127 +20,96 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/notebook.png" width="900" alt="Physics notebook page with ink, highlighter, typed text, table and wave diagram">
+  <img src="docs/screenshots/hero.png" width="900" alt="Writing on a lecture PDF">
 </p>
 
 ## Why StudyNotes
 
-- **Built for large lecture scripts:** multi-hundred-page PDFs open quickly, render sharply at any Windows DPI scaling, and scroll smoothly.
-- **Natural ink:** pressure-sensitive pens with gentle speed-dependent stroke width, draw-and-hold shapes, and tablet side-button erasing.
-- **Local-first and safe:** notes live as plain folders on your PC, autosave within ~2 seconds, keep hourly local backups, and sync to *your* Google Drive.
-- **Made for real study sessions:** capture text, diagrams, windows and spoken notes from any app, read a reference PDF side by side, and turn collected material into structured notes with AI or without it.
+- **Made for lecture scripts.** PDFs with hundreds or thousands of pages open in about a second and scroll smoothly.
+- **Writes like paper.** Pressure-sensitive pens (ballpoint, fountain, pencil, marker, brush, neon), highlighter, shapes that snap clean when you hold the pen still.
+- **Your files stay yours.** Notes are plain folders on your PC. Sync goes to *your* Google Drive, and StudyNotes only sees the files it created.
+- **Nothing gets lost.** Saved within ~2 seconds, hourly local backups, repair after a crash or power cut.
 
 ## Features
 
-### Notes, ink & PDF annotation
-- **Notebooks, boards & PDFs:** covers and paper templates (lined, grid, dotted, Cornell, planners; cream, white or dark), endless boards, tabs, and fast PDF annotation.
-- **Pens:** ballpoint, fountain, pencil, marker, brush and neon with real tablet pressure plus gentle speed-based stroke width, handwriting smoothing, and scribble-to-erase.
-- **Highlighter & eraser:** multiply-blending freehand or straight-line highlighter (`Shift` or snap-to-text) and partial, exact-circle, whole-stroke, or text/picture erasing (plus pen barrel button / eraser end).
-- **Lasso & shapes:** select, move across pages, recolor, resize, group (`Ctrl+G`), rotate, copy as image/objects, and draw filled shapes or draw-and-hold to snap clean geometry.
-- **Text boxes & tables:** rich text with 14+ bundled and handwriting fonts, box styles, LaTeX formulas & Markdown on paste, and editable tables with header rows (including dark styling on dark paper).
-- **Pictures & stickers:** paste or drop images (including SVG code), adjust transparency, rotate from the corner handle, remove backgrounds offline, and insert **Telegram stickers** from locally cached packs added by link.
-- **Open any PDF in place & Fill & sign:** right-click → *Open with* → StudyNotes to save editable annotations directly into a PDF, or use **Fill & sign** to fill PDF form fields with saved signatures and dates.
+<p align="center"><img src="docs/screenshots/library.png" width="900" alt="Library with notebook covers"></p>
 
-<p align="center">
-  <img src="docs/images/library.png" width="900" alt="StudyNotes library with folders, notebook covers, endless board and imported PDF">
-</p>
+<p align="center"><img src="docs/screenshots/templates.png" width="900" alt="Covers and paper templates"></p>
 
-<p align="center">
-  <img src="docs/images/selection-picture.png" width="900" alt="Floating selection bar on a picture with opacity slider, offline background removal and rotate controls">
-</p>
+<p align="center"><img src="docs/screenshots/fill-sign.png" width="900" alt="Fill and sign a PDF form"></p>
 
-### Study workflow, AI & recognition
-- **Study session (`Ctrl+E`):** start or pause from any app — a compact always-on-top bar collects copied/selected text, right-clicked or copied images, screen regions (`Ctrl + drag`), windows (`Alt + click`), full screens (`Alt+S`) and spoken notes, then Claude writes laid-out notes or StudyNotes lays them out without AI.
-- **Reference reader (`Ctrl+D` or `⋯ → Reader`):** open any PDF in a floating always-on-top window or dock it side by side next to your notes with a draggable divider, side swap, and instant copy-on-select.
-- **AI chat (`Ctrl+J`):** chat inside your notebook using **Claude Code**, **ChatGPT (Codex)** or **Gemini (Antigravity)** on your own plan, connect **Claude Desktop (MCP)**, use an Anthropic/OpenAI/Gemini API key, or run a local model (Ollama / LM Studio) — attach pictures, PDFs, text files or audio recordings, with every edit undoable via `Ctrl+Z`.
-- **Live handwriting → text (`Ctrl+Space` by default):** write naturally and watch strokes convert inline to styled text via Google stroke recognition (auto-detects German and Russian) or the offline Windows recognizer; also convert selected ink and export searchable handwriting in PDFs.
-- **Dictation:** click the microphone in the toolbar or AI chat to dictate phrase by phrase offline using local Whisper models.
-- **Searchable & editable scans (OCR):** scanned PDFs are automatically indexed offline in the background (English, German, Russian) so search, selection and highlighting work like normal PDFs; enable **Editable scans** to turn scanned or photographed text into matching editable text boxes.
+<p align="center"><img src="docs/screenshots/whats-new.png" width="900" alt="What's new window"></p>
 
-<p align="center">
-  <img src="docs/images/study-review.png" width="900" alt="Study session review dialog showing collected text, captured diagrams, spoken note and filing options">
-</p>
+**Also inside**
 
-<p align="center">
-  <img src="docs/images/dark-mode.png" width="900" alt="Dark mode with dark grid paper, dark table and docked Reference Reader side by side">
-</p>
+- ✏️ **Tools:** pen, highlighter, eraser (partial, exact circle, whole stroke, also text & pictures), lasso, shapes with fill, text boxes with fonts and styles, tables, pictures with AI background removal, laser pointer.
+- 🖊️ **Pen button:** hold the side button of your pen to erase, let go to write again. Works with Wacom, XP-Pen, Huion (Windows Ink).
+- 🔎 **Search:** the PDF text and your typed notes, in one notebook or all of them.
+- 📄 **Open any PDF with StudyNotes:** right-click → *Open with* → StudyNotes. Your notes are written into that PDF, so every PDF reader shows them – and they stay editable in StudyNotes.
+- 📤 **Export & share:** whole notebook, one page or a page range as PDF; send by e-mail or Telegram.
+- ☁️ **Google Drive sync:** one-click sign-in, PDFs + backups in a *StudyNotes* folder in your Drive.
+- 🌍 **English or Russian** interface – switch any time in Settings.
+- ↩️ **Undo / redo** for everything, tabs for several notebooks, dark mode.
 
-### Appearance, sync, backups & add-ons
-- **Dark mode & dark pages:** switch the app between Light, Dark and System themes, write on dark paper templates, or toggle **Dark pages** per notebook in the `⋯` menu.
-- **Google Drive sync:** one-click Google sign-in syncs every 15 minutes, on `Ctrl+S`, and on close into a *StudyNotes* folder (PDFs, daily backups, sync data); StudyNotes only sees files it created.
-- **Backups & crash recovery:** atomic autosave (~2 s), automatic hourly local backups kept for 7 days, automatic repair after a crash or power cut, and `.studynotes` full archive export/import.
-- **In-app updates:** checks GitHub Releases daily and shows a one-click **Update to …** button next to the Library title when a newer build is available.
-- **Built in & Add-ons (`Settings`):** *Built in* configures always-on capabilities (searchable scans, handwriting to text, formulas on paste), while *Add-ons* lets you toggle or download optional features (Speech to text, Editable scans, and extensions — see [docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
-- **English & Russian UI:** switch languages live in Settings without restarting.
-
-<p align="center">
-  <img src="docs/images/settings-addons.png" width="900" alt="Settings window showing navigation sections and Add-ons tiles">
-</p>
-
-See the [user guide](docs/USER-GUIDE.md) for shortcuts and tips, [CLAUDE-MCP.md](docs/CLAUDE-MCP.md) for AI chat and MCP setup, and the [changelog](CHANGELOG.md) for full release history.
+See the [user guide](docs/USER-GUIDE.md) for details and keyboard shortcuts, and the [changelog](CHANGELOG.md) for what changed in each version.
 
 ## Install
 
 1. Download **`StudyNotes-Setup-x.y.z.exe`** from the [latest release](https://github.com/vlmelnik/studynotes/releases/latest) and run it.
-   Updating: use the in-app **Update** button in the Library, or install the new release over the old one — your notes stay untouched.
-2. Windows SmartScreen may show *"Windows protected your PC"* because builds are not code-signed: click **More info → Run anyway**.
-3. Prefer a portable build? Download **`StudyNotes-x.y.z-win-x64.zip`**, extract it anywhere, and launch `StudyNotes.exe`.
+   Updating: install over the old version – your notes stay where they are.
+2. Windows SmartScreen may say *"Windows protected your PC"* because the app is not code-signed: click **More info → Run anyway**.
+3. Prefer no installer? Download the `.zip`, unzip it anywhere and start `StudyNotes.exe`.
 
-**Graphics tablets:** pen pressure requires *Windows Ink* in your tablet driver (e.g. Wacom Tablet Properties → Mapping → *Use Windows Ink*). Side-button erasing and custom Undo/Redo buttons can be checked and mapped in **Settings → Pen & input**.
+**Graphics tablet:** pen pressure needs *Windows Ink* in the tablet driver (Wacom: Wacom Tablet Properties → Mapping → *Use Windows Ink*).
 
 ## Build from source
 
-Requires **Node.js 22+** (matches CI).
+Requires Node.js 20 or newer.
 
 ```bash
-npm ci                 # behind a proxy/sandbox: ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm start              # build the renderer (notices + esbuild) and launch Electron
-npm run build          # generate third-party notices and build dist/
-npm run dist:win       # build Windows NSIS installer + portable zip into release/
+npm install
+npm start            # build the renderer and run the app
+npm test             # unit tests
+npm run dist:win     # Windows installer + portable zip into release/
 ```
 
-Google Drive sync uses a Google OAuth client whose credentials are not committed to the repository. To bundle one locally, create `src/main/google-client.local.js` (git-ignored):
+Google Drive sync uses a Google OAuth client. Its values are not part of the source: put them into `src/main/google-client.local.js`
 
 ```js
 module.exports = { clientId: '…apps.googleusercontent.com', clientSecret: '…' };
 ```
 
-or set `STUDYNOTES_GOOGLE_CLIENT_ID` / `STUDYNOTES_GOOGLE_CLIENT_SECRET`. Without them, sync still works with your own client under **Settings → Google Drive → Advanced**.
+or set `STUDYNOTES_GOOGLE_CLIENT_ID` / `STUDYNOTES_GOOGLE_CLIENT_SECRET`. Without them, sync still works with your own client (Settings → Google Drive → *Advanced*).
 
-### Tests & tooling
+Tests:
 
 ```bash
-npm test                 # unit tests (test/unit/shared, test/unit/main)
-npm run build            # required before running e2e suites (they run against dist/)
-npm run test:e2e:smoke   # fast Playwright smoke check in the real Electron app
-npm run test:e2e         # smoke + all feature e2e suites in sequence
-npm run test:ocr         # OCR quality benchmark (slow)
-npm run test:all         # unit tests, build, and all e2e suites
+npm test                 # unit tests (test/unit/shared, test/unit/main), Node 22+
+npm run build            # the e2e suites run against dist/, build first
+npm run test:e2e:smoke   # seconds: boot, notebook, one stroke, save + reopen, PDF export
+npm run test:e2e         # smoke + every e2e suite in sequence, stops at the first failing suite
+npm run test:ocr         # quality bench for "Make text editable" (slow)
+npm run test:all         # unit tests, build, all e2e suites
 ```
 
-- Single e2e suite: `node test/e2e/<suite>.js` (most suites support `ONLY=A,B` to filter sections, and `STUDYNOTES_EXE=<path>` to test a packaged build).
-- On Linux, e2e suites need `poppler-utils` (`pdftotext`, `pdfinfo`) and `xvfb-run -a -s "-screen 0 1600x1000x24"`. On Windows, the e2e harness runs off-screen automatically (`E2E_VISIBLE=1` shows the window).
-- Regenerate README screenshots into `docs/images/`: run `npm run build` then `node scripts/readme-shots.js` (prefixed with `xvfb-run` on Linux).
-- CI (`.github/workflows/ci.yml`) runs unit tests on Linux and Windows, plus build and smoke e2e on Linux. See [docs/TESTING.md](docs/TESTING.md) for details.
+The e2e suites drive the real app with Playwright; on Linux prefix them with `xvfb-run -a -s "-screen 0 1600x1000x24"` and install `poppler-utils` (pdfinfo, pdftotext). A single suite runs with `node test/e2e/<suite>.js` (`run.js` is the core tools on a generated 600-page PDF, `v11.js` … `v17b.js` and `scan-layout.js` are the feature suites, `ocr-bench.js` is `npm run test:ocr`, `ocr-profile.js` and `real-pdfs.js` are tools, not checks; `ONLY=A,B` limits the sections of most of them). `STUDYNOTES_EXE=<path to the packaged app>` runs the suites against a packaged build. Shared helpers (`check`, `launch`, `at`, the summary line) are in `test/e2e/harness/`; CI (`.github/workflows/ci.yml`) runs the unit tests on Linux and Windows and the smoke suite on Linux.
 
 <details>
 <summary>Code overview</summary>
 
-- `src/main/` — Electron main process: library storage & atomic writes (`library.js`), PDF export (`export.js`), Google Drive sync (`cloud.js`, `sync.js`, `drive.js`), external PDFs (`external.js`), forms (`forms.js`), local backups (`localbackup.js`, `backup.js`), OCR & handwriting (`ocr.js`, `spell.js`, `handwriting.js`), AI / MCP / chat bridges (`ai.js`, `claude-code.js`, `codex-chat.js`, `agy-chat.js`, `mcp-server.js`), study sessions (`study.js`), speech (`speech.js`), stickers (`stickers.js`), and auto-update checks (`app-update.js`).
-- `src/renderer/` — UI: viewer (`viewer.js`), pen input & tools (`tools.js`), editor & objects (`editor.js`, `editor-objects.js`, `editor-panels.js`), library (`library-view.js`), AI chat panel (`ai-panel.js`), study session review (`study.js`), reference reader (`reader-view.js`, `reader-dock.js`), live ink (`live-ink.js`), dictation (`dictation.js`), stickers (`stickers.js`), Fill & sign (`fill-sign.js`), scan editing (`scan-edit.js`, `scan-geo.js`), OCR (`ocr.js`), extensions host (`extensions.js`), and i18n (`i18n.js`).
-- `src/shared/` — pure logic shared between screen, export, and future platforms (no Node, Electron, or DOM; verified by `shared-guard.test.js`): ink & speed pressure (`ink.js`, `speed-pressure.js`, `pen-filter.js`), geometry (`geometry.js`), paper & dark view (`paper.js`, `dark-view.js`), rich text & paste (`richtext.js`, `textbox.js`, `paste-parse.js`, `paste-math.js`), format & migrations (`format.js`), AI context/plans & notes layout (`ai-context.js`, `ai-plan.js`, `notes-layout.js`, `capture-session.js`), and scan/OCR layout modules.
-- `src/extensions/` — built-in and optional extensions loaded via the extension host ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
-- `graphify-out/` — code map (`GRAPH_REPORT.md`, `graph.html`), refreshed with `npm run graph`.
+- `src/main/` – Electron main process: storage with atomic writes (`library.js`), PDF export (`export.js`), Drive sync (`cloud.js`, `sync.js`), PDFs opened in place (`external.js`), PDF forms and signatures (`forms.js`), local backups (`localbackup.js`), text recognition (`ocr.js`, `spell.js`, `handwriting.js`).
+- `src/renderer/` – UI: page viewer (`viewer.js`), pen input and tools (`tools.js`), editor with undo and autosave (`editor.js`), library (`library-view.js`), interface language (`i18n.js`), Fill & sign (`fill-sign.js`), "Make text editable" (`scan-edit.js`, `scan-geo.js`), searchable scans (`ocr.js`).
+- `src/shared/` – used by both screen and export: ink outlines (`ink.js`), eraser and shape geometry (`geometry.js`), paper (`paper.js`), rich text and text boxes (`richtext.js`, `textbox.js`), fonts (`fonts.js`), data format and migrations (`format.js`), PDF text lines and selection (`pdf-text-layout.js`), and the pure parts of "Make text editable": recognised lines and text (`ocr-lines.js`, `ocr-text.js`), fonts and text boxes (`scan-text.js`), layout (`scan-layout.js`), fitting to the ink (`scan-fit.js`), cleaning the scan (`scan-clean.js`), perspective (`warp.js`). Small helpers are in `util.js`. Everything in it must run without Node, Electron or the DOM (a unit test checks this).
+- `graphify-out/` – a code map (`GRAPH_REPORT.md`, `graph.html`), refreshed with `npm run graph`.
 
 </details>
 
 ## Contributing
 
-- Read [docs/TESTING.md](docs/TESTING.md) before opening a pull request, and [docs/EXTENSIONS.md](docs/EXTENSIONS.md) if you want to build an extension.
-- For maintainer-approved tasks without a GitHub account, see [docs/contributions/README.md](docs/contributions/README.md), the [Claude on iPhone pilot](docs/contributions/COWORK.md), and the [public task queue](docs/contributions/tasks.json).
+See the [Claude on iPhone pilot](docs/contributions/COWORK.md) and the [public task queue](docs/contributions/tasks.json). The pilot requires a deployed StudyNotes connector and a maintainer-issued invitation.
 
 ## Licence
 
-StudyNotes is MIT-licensed © 2026 vlmelnik. Bundled open-source libraries and fonts remain under their own licences — see [THIRD-PARTY-NOTICES](assets/THIRD-PARTY-NOTICES.txt) (also in the app: **Settings → About → About StudyNotes → Licences**).
+StudyNotes is MIT-licensed © 2026 vlmelnik. It bundles open-source software and fonts under their own licences – see [THIRD-PARTY-NOTICES](assets/THIRD-PARTY-NOTICES.txt) (also in the app: Settings → About StudyNotes → Licences).
 
-StudyNotes is an independent project and is not affiliated with GoodNotes.
+StudyNotes is an independent project and not affiliated with GoodNotes.
