@@ -179,6 +179,7 @@ export class TextBar {
       ...[1, 2, 3].map((n) => h('button', {
         class: 'tb-btn heading-btn' + (level === n ? ' active' : ''), title: `Heading ${n}`,
         'aria-label': `Heading ${n}`, 'aria-pressed': String(level === n),
+        disabled: boxes.some((box) => box.contents),
         onclick: () => { ed.applyHeading(target, level === n ? 0 : n); this.update(); },
       }, `H${n}`)),
       btn(ALIGN_ICON[v.al], `Alignment: ${v.al}`, () => apply({ al: ALIGN_NEXT[v.al] })),

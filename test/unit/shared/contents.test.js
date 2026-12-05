@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildContents, contentsMarker, contentsTarget, flattenContents, layoutContents, pageRanges } = require('../../../src/shared/contents');
+const { buildContents, pageHeadings, flattenContents, layoutContents, pageRanges } = require('../../../src/shared/contents');
 const { parseRich } = require('../../../src/shared/richtext');
 
 const heading = (level, title) => `<span data-heading="${level}" data-fs="18"><b>${title}</b></span>`;
@@ -19,7 +19,7 @@ test('headings nest in notebook order and PDF outlines keep their source and sta
     ['a', [node('A section', 1, [node('Child', 2)]), node('No destination', null)]],
     ['b', [node('B section', 1)]],
   ]);
-  const build = (order) => buildContents(order, (id) => data[id] || {}, { a: { name: 'A.pdf' }, b: { name: 'B.pdf' } }, outlines, 'PDF');
+  const build = (order) => buildContents(order, (id) => pageHeadings(data[id]?.texts || []), { a: { name: 'A.pdf' }, b: { name: 'B.pdf' } }, outlines, 'PDF');
   const entries = build(pages);
   assert.deepEqual(entries.map((e) => e.title), ['Topic', 'A.pdf', '<Next>', 'B.pdf']);
   const details = entries[0].items[0];
@@ -42,16 +42,18 @@ test('printed rows have numbered leaders, safe link targets, indentation, and ro
     { title: 'Missing', number: undefined, items: [] },
   ] }];
   const opts = { newId: () => 'id', ff: 'inter', measure: (s, size) => [...s].length * size / 2 };
-  const { texts, height } = layoutContents(entries, { w: 400, h: 140 }, 'Contents', opts);
+  const { texts, height } = layoutContents(entries, { id: 'toc', w: 400, h: 140 }, 'Contents', opts);
   assert.deepEqual(flattenContents(entries).map((e) => e.indent), [0, 2, 1]);
-  assert.equal(contentsMarker(texts[0]), 'title');
+  assert.equal(texts[0].contents, 'toc');
+  assert.equal(texts[0].contentsLink, undefined);
   assert.equal(texts.length, 3);
-  assert.match(texts[1].html, /Topic &amp; scope \.{4,} 1/);
+  assert.match(texts[1].text, /Topic & scope \.{4,} 1/);
+  assert.equal(texts[1].html, undefined);
   assert.match(texts[2].text, /… \.{4,} 3$/);
   assert.ok(texts[2].x > texts[1].x);
   assert.ok(height > texts[2].y + texts[2].h);
-  assert.deepEqual(contentsTarget(contentsMarker(texts[2])), { pageId: 'p2', textId: 't2', paragraph: 1 });
-  assert.equal(contentsTarget('javascript:alert(1)'), null);
+  assert.deepEqual(texts[2].contentsLink, { pageId: 'p2', textId: 't2', paragraph: 1 });
+  assert.deepEqual(pageHeadings([{ ...texts[0], html: heading(1, 'Bold title') }]), []);
 });
 
 test('heading markup remains ordinary sized, bold text to the PDF layout', () => {

@@ -2,18 +2,7 @@
 
 const { parseRich } = require('./richtext');
 const { mapPdfOutline } = require('./outline');
-const { escHtml, LINE_H } = require('./util');
-
-const CONTENTS_ATTR = /^<span data-contents="([^"]+)">/;
-const TARGET = /^([\w-]{1,100})(?::([\w-]{1,100}):(\d{1,8}))?$/;
-
-function contentsTarget(value) {
-  const match = TARGET.exec(value || '');
-  if (!match || value === 'title') return null;
-  return { pageId: match[1], textId: match[2], paragraph: Number(match[3]) };
-}
-
-const contentsMarker = (box) => CONTENTS_ATTR.exec(box.html || '')?.[1];
+const { LINE_H } = require('./util');
 
 function pdfGroups(pages) {
   const groups = new Map();
@@ -35,22 +24,29 @@ function pageRanges(pages) {
   return ranges.map(([a, b]) => a === b ? a : `${a}–${b}`).join(', ');
 }
 
-function buildContents(pages, dataOf, sources, outlines, pdfLabel) {
+function pageHeadings(texts) {
+  const boxes = texts.filter((box) => !box.contents && box.html?.includes('data-heading'));
+  boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+  const headings = [];
+  for (const box of boxes) {
+    parseRich(box.html).forEach((runs, paragraph) => {
+      const level = runs.find((r) => r.heading && r.t.trim())?.heading;
+      const title = runs.map((r) => r.t).join('').trim().replace(/\s+/g, ' ');
+      if (level && title) headings.push({ title, level, textId: box.id, paragraph });
+    });
+  }
+  return headings;
+}
+
+function buildContents(pages, headingsOf, sources, outlines, pdfLabel) {
   const numbers = new Map(pages.map((page, index) => [page.id, index + 1]));
   const roots = [], stack = [];
   for (const page of pages) {
-    const texts = [...(dataOf(page.id).texts || [])].sort((a, b) => a.y - b.y || a.x - b.x);
-    for (const box of texts) {
-      if (!box.html?.includes('data-heading') || contentsMarker(box)) continue;
-      parseRich(box.html).forEach((runs, paragraph) => {
-        const level = runs.find((r) => r.heading && r.t.trim())?.heading;
-        const title = runs.map((r) => r.t).join('').trim().replace(/\s+/g, ' ');
-        if (!level || !title) return;
-        const entry = { title, level, pageId: page.id, textId: box.id, paragraph, number: numbers.get(page.id), items: [] };
-        while (stack.length && stack.at(-1).level >= level) stack.pop();
-        (stack.at(-1)?.items || roots).push(entry);
-        stack.push(entry);
-      });
+    for (const heading of headingsOf(page.id)) {
+      const entry = { ...heading, pageId: page.id, number: numbers.get(page.id), items: [] };
+      while (stack.length && stack.at(-1).level >= heading.level) stack.pop();
+      (stack.at(-1)?.items || roots).push(entry);
+      stack.push(entry);
     }
   }
   const numberItems = (items) => items.map((item) => ({
@@ -74,15 +70,16 @@ function flattenContents(entries, depth = 0) {
 
 function layoutContents(entries, page, title, { measure, newId, ff }) {
   const margin = 44, fs = 14, gap = 25;
-  const makeBox = (text, marker, x, y, size, b = false) => ({
+  const makeBox = (text, x, y, size, b = false) => ({
     id: newId(), x, y, w: page.w - margin - x, h: Math.ceil(size * LINE_H), lines: 1,
-    fs: size, ff, c: '#1c1c1e', b, text, html: `<span data-contents="${marker}">${escHtml(text)}</span>`,
+    fs: size, ff, c: '#1c1c1e', b, text, contents: page.id,
   });
-  const texts = [makeBox(title, 'title', margin, 48, 25, true)];
+  const texts = [makeBox(title, margin, 48, 25, true)];
   let y = 94;
   for (const entry of flattenContents(entries)) {
     if (!entry.number) continue;
-    const marker = entry.textId ? `${entry.pageId}:${entry.textId}:${entry.paragraph}` : entry.pageId;
+    const contentsLink = { pageId: entry.pageId };
+    if (entry.textId) Object.assign(contentsLink, { textId: entry.textId, paragraph: entry.paragraph });
     const x = margin + Math.min(entry.indent, 8) * 16;
     const width = page.w - margin - x;
     const suffix = ` ${entry.number}`;
@@ -100,10 +97,10 @@ function layoutContents(entries, page, title, { measure, newId, ff }) {
       label = chars.slice(0, lo).join('').trimEnd() + '…';
     }
     const dots = Math.max(4, Math.floor((width - 2 - measure(label + ' ' + suffix, fs)) / dotWidth));
-    texts.push(makeBox(`${label} ${'.'.repeat(dots)}${suffix}`, marker, x, y, fs));
+    texts.push({ ...makeBox(`${label} ${'.'.repeat(dots)}${suffix}`, x, y, fs), contentsLink });
     y += gap;
   }
   return { texts, height: Math.max(page.h, y + margin) };
 }
 
-module.exports = { buildContents, contentsMarker, contentsTarget, flattenContents, layoutContents, pageRanges, pdfGroups };
+module.exports = { buildContents, flattenContents, layoutContents, pageHeadings, pageRanges, pdfGroups };

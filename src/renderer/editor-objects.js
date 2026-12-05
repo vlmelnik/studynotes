@@ -6,7 +6,6 @@ import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
 import { parseRich, richToPlain, plainToHtml } from '../shared/richtext.js';
 import { headingSize, notesStyle } from '../shared/notes-layout.js';
-import { contentsMarker, contentsTarget } from '../shared/contents.js';
 import { LINE_H, escHtml } from '../shared/util.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { stacked } from '../shared/stacking.js';
@@ -65,8 +64,8 @@ export function flattenSpans(root) {
     changed = false;
     for (const sp of root.querySelectorAll('span')) {
       const kids = [...sp.childNodes].filter((n) => !(n.nodeType === 3 && n.nodeValue === ''));
-      if (sp.dataset.x || sp.dataset.contents) continue;
-      if (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'SPAN' && !kids[0].dataset.x && !kids[0].dataset.contents) {
+      if (sp.dataset.x) continue;
+      if (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'SPAN' && !kids[0].dataset.x) {
         const inner = kids[0];
         for (const k of ['fs', 'ff', 'c', 'heading']) if (inner.dataset[k]) sp.dataset[k] = inner.dataset[k];
         inner.replaceWith(...inner.childNodes);
@@ -85,6 +84,7 @@ export function spanOpen({ fs, ff, c, heading }) {
   if (n > 0 && n < 1000) { attrs.push(`data-fs="${round2(n)}"`); css.push(`font-size:${round2(n)}px`); }
   if (ff && FONTS[ff]) { attrs.push(`data-ff="${ff}"`); css.push(`font-family:${fontCss(ff).replace(/"/g, "'")}`); }
   if (c && /^#[0-9a-f]{6}$/i.test(c)) { attrs.push(`data-c="${c.toLowerCase()}"`); css.push(`color:${c.toLowerCase()}`); }
+  // StudyNotes 1.8.0 drops this level on edit and keeps the ordinary size, colour and bold.
   if (/^[123]$/.test(heading || '')) attrs.push(`data-heading="${heading}"`);
   if (!attrs.length) return '';
   return `<span ${attrs.join(' ')}${css.length ? ` style="${css.join(';')}"` : ''}>`;
@@ -163,7 +163,7 @@ function rangeAt(root, start, end) {
   return set ? r : null;
 }
 
-export function sanitizeHtml(html, external = false) {
+export function sanitizeHtml(html, external = false, { keepHeadings = !external } = {}) {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
   const out = [];
   const walk = (node) => {
@@ -189,9 +189,8 @@ export function sanitizeHtml(html, external = false) {
     const under = tag === 'u' || /underline/.test(st.textDecoration || st.textDecorationLine || '');
     const block = BLOCK.has(tag);
     // Our own per-word size / font / colour (see shared/richtext.js).
-    const ds = node.dataset || {};
-    const contents = !external && (ds.contents === 'title' || contentsTarget(ds.contents));
-    const span = tag === 'span' ? (contents ? `<span data-contents="${ds.contents}">` : spanOpen(ds)) : '';
+    const { fs, ff, c, heading } = node.dataset || {};
+    const span = tag === 'span' ? spanOpen({ fs, ff, c, heading: keepHeadings ? heading : undefined }) : '';
     if (block) out.push('<div>');
     if (tag === 'li') out.push('• ');
     if (span) out.push(span);
@@ -344,6 +343,16 @@ function headingLevel(paras) {
   return levels.size === 1 ? [...levels][0] : 0;
 }
 
+function headingInParagraph(el, paragraph) {
+  const spans = el.querySelectorAll('[data-heading]');
+  const copy = el.cloneNode(true);
+  const token = crypto.randomUUID();
+  copy.querySelectorAll('[data-heading]').forEach((span, i) => span.prepend(token + i + ';'));
+  const text = parseRich(sanitizeHtml(copy.innerHTML))[paragraph]?.map((run) => run.t).join('') || '';
+  const mark = new RegExp(token + '(\\d+);').exec(text);
+  return mark ? spans[Number(mark[1])] : null;
+}
+
 function headingHtml(paras, first, last, level, style) {
   return paras.map((runs, index) => runs.filter((r) => r.t || r.ix).map((run) => {
     const r = index >= first && index <= last ? { ...run, ...style, heading: level, b: !!level } : run;
@@ -436,16 +445,14 @@ export const objectsMixin = {
     const wrap = h('div', { class: 'textbox-wrap', dataset: { id: t.id }, style: { left: t.x + 'px', top: t.y + 'px', width: t.w + 'px' } }, el, grip, resizeL, resize);
     this.applyBoxLook(el, wrap, t, view.page);
     el._tb = { pageId: view.page.id, id: t.id };
-    const target = contentsTarget(contentsMarker(t));
-    const link = target && el.querySelector('[data-contents]');
-    if (link) {
-      link.classList.add('contents-link');
-      link.setAttribute('role', 'link');
-      link.tabIndex = 0;
-      link.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
-      link.addEventListener('click', () => this.goToContents(target));
-      link.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') { ev.preventDefault(); this.goToContents(target); }
+    if (t.contents && typeof t.contentsLink?.pageId === 'string') {
+      el.classList.add('contents-link');
+      el.setAttribute('role', 'link');
+      el.tabIndex = 0;
+      el.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+      el.addEventListener('click', () => this.goToContents(t.contentsLink));
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); this.goToContents(t.contentsLink); }
       });
     }
     this.textResizeObserver().observe(el);
@@ -615,7 +622,7 @@ export const objectsMixin = {
       const html = e.clipboardData.getData('text/html');
       const text = e.clipboardData.getData('text/plain');
       const ext = extensions.pasteTransform({ html, text, target: 'textbox' });
-      if (ext) { document.execCommand('insertHTML', false, sanitizeHtml(ext.html)); extensions.renderInline(el); this.syncTextFromDom(pageId, id, el); }
+      if (ext) { document.execCommand('insertHTML', false, sanitizeHtml(ext.html, false, { keepHeadings: false })); extensions.renderInline(el); this.syncTextFromDom(pageId, id, el); }
       else if (this.settings.pasteFormatting && html) document.execCommand('insertHTML', false, sanitizeHtml(html, true));
       else document.execCommand('insertText', false, text.replace(/\u00a0/g, ' '));
     });
@@ -660,25 +667,26 @@ export const objectsMixin = {
     if (resizeL) drag(resizeL, 'resizeL');
   },
 
-  syncTextFromDom(pageId, id, el) {
+  syncTextFromDom(pageId, id, el, bodyStyle = null) {
     const d = this.pageData(pageId);
     const t0 = d.texts.find((t) => t.id === id);
     if (!t0) return;
     const html = sanitizeHtml(el.innerHTML);
     const rich = hasFormatting(html);
     const text = rich ? richToPlain(html) : (el.innerText || '').replace(/\n$/, '');
-    const lines = Math.max(1, Math.round(el.offsetHeight / (t0.fs * (t0.lh || LINE_H))));
+    const layout = bodyStyle || t0;
+    const lines = Math.max(1, Math.round(el.offsetHeight / (layout.fs * (layout.lh || LINE_H))));
     const hgt = round2(el.offsetHeight);
     const texts = d.texts.map((t) => {
       if (t.id !== id) return t;
-      const n = { ...t, text, lines, h: hgt };
+      const n = { ...t, ...bodyStyle, text, lines, h: hgt };
       if (t.aw) n.w = round2(el.offsetWidth + 1); // layout px (the page layer is scaled by CSS)
       if (rich) n.html = html; else delete n.html;
       return n;
     });
     this.doc.pages[pageId] = { ...d, texts };
     this.markDirty(pageId);
-    this.sidebar.invalidate(pageId);
+    this.sidebar.invalidate(pageId, true);
   },
 
   finishTextEdit(blur = false) {
@@ -722,27 +730,18 @@ export const objectsMixin = {
   // ---------- text styling ----------
   goToContents({ pageId, textId, paragraph }) {
     const index = this.pages.findIndex((p) => p.id === pageId);
-    if (index < 0) { this.toast('This contents entry needs updating.'); return; }
     this.finishEditing(true);
     const box = textId && this.pageData(pageId).texts.find((t) => t.id === textId);
+    if (textId && (index < 0 || !box)) { this.toast('This heading was deleted – update the contents page'); return; }
+    if (index < 0) { this.toast('This contents entry needs updating.'); return; }
     this.viewer.scrollToPage(index, box ? box.y : null);
     if (!box) return;
     this.viewer.update();
     const view = this.viewer.view(index);
     const el = view?.el.querySelector(`.textbox[data-id="${CSS.escape(textId)}"]`);
     if (!el) return;
-    const range = document.createRange();
-    const prefix = document.createElement('div');
-    let heading = el;
-    for (const span of el.querySelectorAll('[data-heading]')) {
-      range.setStart(el, 0);
-      range.setEndBefore(span);
-      prefix.replaceChildren(range.cloneContents(), 'x');
-      if (richToPlain(sanitizeHtml(prefix.innerHTML)).split('\n').length - 1 === paragraph) {
-        heading = span;
-        break;
-      }
-    }
+    const heading = headingInParagraph(el, paragraph);
+    if (!heading) { this.toast('This heading was deleted – update the contents page'); return; }
     const pageRect = view.el.getBoundingClientRect(), rect = heading.getBoundingClientRect();
     const zoom = this.viewer.zoom;
     const y = (rect.top - pageRect.top) / zoom;
@@ -751,7 +750,7 @@ export const objectsMixin = {
   },
 
   currentHeading(target, boxes) {
-    if (!boxes.some((box) => box.html?.includes('data-heading'))) return 0;
+    if (!boxes.some((box) => box.html?.includes('data-heading') && !box.contents)) return 0;
     const el = target.editing && this.viewer.viewById(target.pageId)?.el.querySelector(`.textbox[data-id="${target.ids[0]}"]`);
     const selected = el && headingSelection(el);
     return headingLevel(selected ? selected.paras.slice(selected.first, selected.last + 1) : boxes.flatMap(boxParagraphs));
@@ -766,24 +765,36 @@ export const objectsMixin = {
     const palette = dark ? style.dark : style.light;
     const look = level ? { fs: headingSize(style.fs, level), ff: style.ff,
       c: dark && style.marker && level < 3 ? palette.text : palette['h' + level] } : { fs: null, ff: null, c: null };
+    const resetBoxStyle = (box, paras, first, last) => {
+      if (level || box.lay !== 'f' || !headingLevel(paras)) return null;
+      if (paras.some((runs, i) => (i < first || i > last) && runs.some((run) => run.t.trim()))) return null;
+      return { fs: style.fs, b: false, c: palette.text, lh: undefined };
+    };
     const before = this.pageData(pageId);
     if (editing) {
       const box = before.texts.find((t) => t.id === ids[0]);
       const el = this.viewer.viewById(pageId)?.el.querySelector(`.textbox[data-id="${ids[0]}"]`);
-      if (!el || !box || contentsMarker(box)) return;
+      if (!el || !box || box.contents) return;
       const { paras, first, last, offsets } = headingSelection(el) || { paras: boxParagraphs(box), first: 0, last: Infinity };
+      const bodyStyle = resetBoxStyle(box, paras, first, last);
       el.innerHTML = headingHtml(paras, first, last, level, look);
+      if (bodyStyle) Object.assign(el.style, {
+        fontSize: bodyStyle.fs + 'px', fontWeight: '400', color: bodyStyle.c, lineHeight: '', minHeight: '',
+      });
       if (offsets) {
         const r = rangeAt(el, ...offsets);
         if (r) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
       }
-      extensions.renderInline(el, { color: box.c, fontSize: box.fs });
-      this.syncTextFromDom(pageId, box.id, el);
+      const layout = bodyStyle || box;
+      extensions.renderInline(el, { color: layout.c, fontSize: layout.fs });
+      this.syncTextFromDom(pageId, box.id, el, bodyStyle);
       return;
     }
     const texts = before.texts.map((box) => {
-      if (!ids.includes(box.id) || contentsMarker(box)) return box;
-      return { ...box, html: headingHtml(boxParagraphs(box), 0, Infinity, level, look) };
+      if (!ids.includes(box.id) || box.contents) return box;
+      const paras = boxParagraphs(box);
+      const html = headingHtml(paras, 0, Infinity, level, look);
+      return { ...box, ...resetBoxStyle(box, paras, 0, Infinity), html: hasFormatting(html) ? html : undefined };
     });
     this.commit(pageId, before, { ...before, texts });
   },
@@ -1398,7 +1409,7 @@ export const objectsMixin = {
     const ext = extensions.pasteTransform({ html, text, target: 'page' });
     if (text.trim() || ext || (html && this.settings.pasteFormatting)) {
       const ts = this.toolState.text;
-      const rich = ext ? sanitizeHtml(ext.html) : this.settings.pasteFormatting && html ? sanitizeHtml(html, true) : '';
+      const rich = ext ? sanitizeHtml(ext.html, false, { keepHeadings: false }) : this.settings.pasteFormatting && html ? sanitizeHtml(html, true) : '';
       const plain = rich && hasFormatting(rich) ? richToPlain(rich) : text.replace(/\r/g, '').trim();
       const page = this.pages[point.index];
       const w = Math.min(420, page.kind === 'board' ? 420 : page.w - 60);

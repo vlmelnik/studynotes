@@ -312,7 +312,7 @@ export class Editor {
     }
     const v = this.viewer.viewById(pageId);
     if (v && ((texts !== false && prev.texts !== data.texts) || prev.items !== data.items)) this.renderObjects(v);
-    this.sidebar.invalidate(pageId);
+    this.sidebar.invalidate(pageId, prev.texts !== data.texts);
   }
 
   pushUndo(pageId, before, after, fromTextEdit = false) {

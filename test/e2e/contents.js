@@ -103,7 +103,42 @@ async function makePdf(file, count, title, named) {
       JSON.stringify(await multiBox.locator('[data-heading="3"]').allTextContents()) === '["First","Second"]');
     await h3.click();
     await ed(() => window.__app.active.finishEditing(true));
+    await ed(() => {
+      const e = window.__app.active;
+      const pageId = e.pages[1].id;
+      const box = { id: 'ai-heading', x: 70, y: 180, w: 300, fs: 22.5, c: '#1f3f8f', b: true, lay: 'f',
+        text: 'AI heading', html: '<span data-heading="1">AI heading</span>' };
+      e.addText(pageId, box);
+      e.editText(pageId, box.id);
+    });
+    await toolbar.getByRole('button', { name: 'Heading 1', exact: true }).click();
+    check('Removing an AI heading clears its whole-box heading style', await ed(() => {
+      const e = window.__app.active;
+      const box = e.pageData(e.pages[1].id).texts.find((t) => t.id === 'ai-heading');
+      return box.fs === 15 && box.c === '#1c1c1e' && !box.b && !box.html;
+    }));
+    await ed(() => window.__app.active.finishEditing(true));
+    check('External HTML keeps ordinary formatting without importing a heading marker', await ed(async () => {
+      const e = window.__app.active;
+      const original = e.settings.pasteFormatting;
+      try {
+        e.settings.pasteFormatting = true;
+        await e.pasteData({ text: 'External title', html: '<span data-heading="3" data-fs="20"><b>External title</b></span>', files: [] });
+        const box = e.pageData(e.pages[1].id).texts.at(-1);
+        return box.text === 'External title' && box.html?.includes('data-fs="20"') && !box.html.includes('data-heading');
+      } finally { e.settings.pasteFormatting = original; }
+    }));
+
     await addHeading(2, 'Worked Example', 2);
+    // Keep an Enter-created div and a preceding blank paragraph in saved markup.
+    await ed(() => {
+      const editor = window.__app.active;
+      const page = editor.pages[2];
+      const data = editor.pageData(page.id);
+      const box = data.texts.at(-1);
+      box.html = box.html.replace('<br>', '<div><br></div><div>') + '</div>';
+      editor.setPageData(page.id, { ...data, texts: [...data.texts] });
+    });
     const tab = win.getByRole('button', { name: 'Contents', exact: true });
     if (!(await tab.isVisible())) await win.getByRole('button', { name: 'Pages (Ctrl+Shift+B)' }).click();
     await tab.click();
@@ -113,12 +148,30 @@ async function makePdf(file, count, title, named) {
       await row('Chapter One').locator('.contents-number').textContent() === '1' &&
       await row('Worked Example').locator('.contents-number').textContent() === '3' &&
       await win.locator('li[data-level="1"] li[data-level="2"]').count() >= 1);
+    check('An ink-only edit bypasses Contents rebuilding', await ed(async () => {
+      const e = window.__app.active;
+      const pageId = e.pages[2].id;
+      const render = e.sidebar.renderContents;
+      let builds = 0;
+      e.sidebar.renderContents = function () { builds++; return render.call(this); };
+      try {
+        e.addStrokes(pageId, [{ id: 'test-ink', t: 'pen', s: 2, c: '#123456', p: [50, 50, 0.5, 65, 50, 0.5] }]);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return builds === 0;
+      } finally { e.sidebar.renderContents = render; }
+    }));
 
     await row('Chapter One').click();
     await currentPage(0);
     await row('Worked Example').click();
     await currentPage(2);
-    check('Clicking a heading moves to its page and flashes its position', await win.locator('.page .flash').count() > 0);
+    check('Clicking a heading in an Enter-created div flashes that paragraph', await ed(() => {
+      const e = window.__app.active;
+      const view = e.viewer.view(2);
+      const flash = view.el.querySelector('.flash');
+      const heading = view.el.querySelector('[data-heading="2"]');
+      return flash && Math.abs(flash.getBoundingClientRect().top - heading.getBoundingClientRect().top) < 2;
+    }));
     await row('Chapter One').click();
     await currentPage(0);
     await win.getByRole('button', { name: 'Insert contents page' }).click();
@@ -126,6 +179,15 @@ async function makePdf(file, count, title, named) {
     const linked = () => win.locator('.contents-link').filter({ hasText: 'Worked Example' });
     await linked().waitFor();
     check('The inserted page numbers include the new page itself', /\.{4,} 4$/.test(await linked().textContent()));
+    check('Insert is one undo step', await ed(() => {
+      const e = window.__app.active;
+      e.undo();
+      const removed = e.pages.length === 3;
+      e.redo();
+      e.viewer.scrollToPage(1);
+      return removed && e.pages.length === 4;
+    }));
+    await currentPage(1);
     await linked().click();
     await currentPage(3);
     check('A row on the inserted page jumps to the heading', true);
@@ -148,10 +210,46 @@ async function makePdf(file, count, title, named) {
       editor.viewer.scrollToPage(1);
     });
     await currentPage(1);
+    const titleId = await ed(() => {
+      const e = window.__app.active;
+      const page = e.pages[1];
+      const data = e.pageData(page.id);
+      const title = data.texts[0];
+      const own = { id: 'own-note', text: 'Personal notes for this outline', x: 44, y: 550, w: 400, fs: 14, c: '#1c1c1e' };
+      const texts = [{ ...title, b: false }, ...data.texts.slice(1), own];
+      e.commit(page.id, data, { ...data, texts });
+      e.editText(page.id, title.id);
+      return title.id;
+    });
+    const titleBox = win.locator(`.textbox[data-id="${titleId}"]`);
+    check('The contents title is unavailable as a heading but can be made bold',
+      await toolbar.getByRole('button', { name: 'Heading 1', exact: true }).isDisabled());
+    await toolbar.getByRole('button', { name: 'Bold (Ctrl+B)', exact: true }).click();
+    await titleBox.locator('b').waitFor();
+    const prior = await ed(() => {
+      const e = window.__app.active;
+      e.finishEditing(true);
+      return e.pageData(e.pages[1].id).texts.map((t) => t.id);
+    });
     await win.getByRole('button', { name: 'Update contents page' }).click();
     await win.waitForFunction(() => [...document.querySelectorAll('.contents-link')].some((el) => /Worked Example .* 5$/.test(el.textContent)));
     check('Update incorporates a reordered page and the new PDF', /\.{4,} 5$/.test(await linked().textContent()) &&
       await win.locator('.contents-link').filter({ hasText: 'Appendix outline' }).count() === 1);
+    const updated = await ed(() => {
+      const e = window.__app.active;
+      return e.pageData(e.pages[1].id).texts;
+    });
+    check('Update replaces the styled title and generated rows, preserving the user’s notes',
+      updated.filter((t) => t.text === 'Contents').length === 1 && updated.filter((t) => t.contentsLink).length === 6 &&
+      updated.filter((t) => t.id === 'own-note').length === 1 && !updated.some((t) => prior[0] === t.id));
+    check('Update is one undo step and redo restores the regenerated rows', await ed(({ prior, after }) => {
+      const e = window.__app.active;
+      const ids = () => e.pageData(e.pages[1].id).texts.map((t) => t.id).join();
+      e.undo();
+      const restored = ids() === prior.join();
+      e.redo();
+      return restored && ids() === after.join();
+    }, { prior, after: updated.map((t) => t.id) }));
     await win.screenshot({ path: screenshot });
     console.log('Contents screenshot:', screenshot);
 
@@ -188,6 +286,17 @@ async function makePdf(file, count, title, named) {
     await tab.click();
     await row('Appendix outline').waitFor();
     check('Saved headings and PDF outlines survive reopening', await row('Worked Example').locator('.contents-number').textContent() === '5');
+    await ed(() => {
+      const e = window.__app.active;
+      const page = e.pages[4];
+      const before = e.pageData(page.id);
+      e.commit(page.id, before, { ...before, texts: before.texts.filter((box) => !box.text.includes('Worked Example')) });
+      e.viewer.scrollToPage(1);
+    });
+    await currentPage(1);
+    await linked().click();
+    await win.getByText('This heading was deleted – update the contents page', { exact: true }).waitFor();
+    check('A saved link to a deleted heading shows an update message', true);
   } finally {
     if (app) await app.close();
   }

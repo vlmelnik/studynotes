@@ -5,7 +5,7 @@ import { drawStrokes, drawPaper } from './inkrender.js';
 import { isCancel } from './pdfdoc.js';
 import { searchNotebook, normalize, fold } from '../main/search.js';
 import { itemBBox, uid } from './tools.js';
-import { buildContents, contentsMarker, layoutContents, pageRanges, pdfGroups } from '../shared/contents.js';
+import { buildContents, layoutContents, pageHeadings, pageRanges, pdfGroups } from '../shared/contents.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 
 const THUMB_W = 124;
@@ -18,6 +18,7 @@ export class Thumbs {
     this.mode = 'all';
     this.outlines = new Map();
     this.outlineJobs = new Map();
+    this.headingsByTexts = new WeakMap();
     this.contents = h('div', { class: 'contents-panel', hidden: true });
     this.contentsTree = h('div', { class: 'contents-tree' });
     this.insertContents = h('button', { type: 'button', onclick: () => this.writeContents() }, 'Insert contents page');
@@ -117,7 +118,9 @@ export class Thumbs {
 
   async loadOutlines() {
     const ed = this.editor;
-    await Promise.all([...pdfGroups(ed.pages).keys()].map((src) => {
+    const missing = [...pdfGroups(ed.pages).keys()].filter((src) => !this.outlines.has(src));
+    if (!missing.length) return;
+    await Promise.all(missing.map((src) => {
       if (!this.outlineJobs.has(src)) {
         const pdf = ed.pdfFor(src);
         const job = Promise.resolve(pdf || ed.pdfLoading.get(src)).then(() => ed.doc.pdfs.get(src)?.outline())
@@ -131,21 +134,28 @@ export class Thumbs {
 
   entries(pages = this.editor.pages) {
     const ed = this.editor;
-    return buildContents(pages, (id) => ed.pageData(id), ed.doc.nb.sources, this.outlines, 'PDF');
+    const headingsOf = (id) => {
+      const { texts } = ed.pageData(id);
+      if (!texts) return [];
+      if (!this.headingsByTexts.has(texts)) this.headingsByTexts.set(texts, pageHeadings(texts));
+      return this.headingsByTexts.get(texts);
+    };
+    return buildContents(pages, headingsOf, ed.doc.nb.sources, this.outlines, 'PDF');
   }
 
   renderContents() {
+    clearTimeout(this.contentsTimer);
     const entries = this.entries();
     const signature = JSON.stringify(entries);
     this.setContentsActions(this.editor.viewer.currentIndex, entries.length);
     if (signature === this.contentsSignature) return;
     this.contentsSignature = signature;
     const tree = (nodes) => h('ul', {}, nodes.map((entry) => {
-      const label = h('span', { class: 'contents-label no-i18n' }, entry.title);
+      const label = h('span', { class: 'contents-label' }, entry.title);
       const number = entry.pages ? pageRanges(entry.pages) : entry.number;
       const row = entry.pageId ? h('button', {
-        type: 'button', class: 'contents-row', title: entry.title, onclick: () => this.editor.goToContents(entry),
-      }, label, h('span', { class: 'contents-number' }, number)) : h('div', { class: 'contents-row' }, label);
+        type: 'button', class: 'contents-row no-i18n', title: entry.title, onclick: () => this.editor.goToContents(entry),
+      }, label, h('span', { class: 'contents-number' }, number)) : h('div', { class: 'contents-row no-i18n' }, label);
       return h('li', { class: entry.src ? 'contents-source' : '', dataset: { level: entry.level } }, row, entry.items.length ? tree(entry.items) : null);
     }));
     this.contentsTree.replaceChildren(entries.length ? tree(entries) : h('div', { class: 'thumb-empty' }, 'No headings yet.'));
@@ -154,7 +164,7 @@ export class Thumbs {
   setContentsActions(index, hasEntries = !!this.contentsTree.querySelector('li')) {
     const ed = this.editor;
     const page = ed.pages[index];
-    this.updateContents.hidden = !page || !ed.pageData(page.id).texts.some((box) => contentsMarker(box) === 'title');
+    this.updateContents.hidden = !page || !ed.pageData(page.id).texts.some((box) => box.contents);
     this.insertContents.disabled = !hasEntries;
   }
 
@@ -182,7 +192,7 @@ export class Thumbs {
       pages[index] = { ...page, h: height };
       const before = updatePage ? ed.pageData(page.id) : null;
       const after = { ...before, strokes: before?.strokes || [], items: before?.items || [],
-        texts: [...(before?.texts || []).filter((box) => !contentsMarker(box)), ...texts] };
+        texts: [...(before?.texts || []).filter((box) => !box.contents), ...texts] };
       ed.commitPlan({ pages, changes: [{ pageId: page.id, before, after }] });
       ed.viewer.scrollToPage(index);
     } finally { this.writingContents = false; }
@@ -205,11 +215,16 @@ export class Thumbs {
     }
   }
 
-  invalidate(pageId) {
+  invalidate(pageId, textsChanged = false) {
+    if (textsChanged && this.mode === 'contents') {
+      clearTimeout(this.contentsTimer);
+      this.contentsTimer = setTimeout(() => {
+        if (this.mode === 'contents') this.renderContents();
+      }, 300);
+    }
     if (this.pending.has(pageId)) return;
     this.pending.set(pageId, setTimeout(() => {
       this.pending.delete(pageId);
-      if (this.mode === 'contents') this.renderContents();
       const it = this.items.find((x) => x.page.id === pageId);
       if (it && it.visible) this.renderThumb(it);
       else if (it) it.rendered = false;
@@ -266,6 +281,7 @@ export class Thumbs {
 
   destroy() {
     this.io.disconnect();
+    clearTimeout(this.contentsTimer);
     for (const it of this.items) if (it.job) it.job.cancel();
     for (const t of this.pending.values()) clearTimeout(t);
   }
