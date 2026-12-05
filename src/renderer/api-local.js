@@ -5,6 +5,7 @@
 // or clear "not supported" errors matching how the renderer calls each method.
 
 import libraryMod from '../core/library.js';
+import searchMod from '../core/search.js';
 import memoryMod from '../platform/memory.js';
 import paths from '../shared/paths.js';
 import capabilitiesMod from '../shared/capabilities.js';
@@ -16,6 +17,7 @@ import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 
 const { Library } = libraryMod;
+const { searchLibrary } = searchMod;
 const { createMemoryPlatform } = memoryMod;
 const { allOffCapabilities } = capabilitiesMod;
 const { bindingError } = shortcutsMod;
@@ -629,7 +631,7 @@ export async function createLocalApi({
         await fs.removeEmptyDir(TRASH_DIR).catch(() => {});
       });
     },
-    search: () => notSupported('search'),
+    search: (query) => searchLibrary(library, query),
 
     // ---------- Pages & assets ----------
     readPages: async (rel) => {

@@ -53,7 +53,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `move` | `rel`, `destFolderRel` | new `rel` | Moves a folder or notebook into another folder. | needed |
 | `duplicate` | `rel` | `rel` of the copy | Copies a notebook next to the original. | needed |
 | `trash` | `rel` | nothing | Moves a folder or notebook to the Recycle Bin (deletes it if that fails); refuses the library root. | needed |
-| `search` | `query` | list of `{ path, title, hits, titleMatch }` | Searches titles, PDF text and typed text of all notebooks. | needed |
+| `search` | `query` | list of `{ path, title, hits, titleMatch }` | Searches titles, indexed PDF and OCR text, and typed notes across the library on desktop and web. | needed |
 
 ## Pages & assets
 

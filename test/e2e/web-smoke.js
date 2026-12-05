@@ -224,6 +224,13 @@ function makePng(width, height, [r, g, b, a]) {
       textsBefore.length === 1 && textsBefore[0].text.includes('Hello from web build'),
       JSON.stringify(textsBefore.map((t) => t.text))
     );
+    const search = await ed(async () => {
+      await window.__app.active.flush();
+      return window.api.search('BUILD').catch((err) => err.message);
+    });
+    check('search: finds a word typed in the notebook', Array.isArray(search) && search.some((nb) =>
+      nb.path === rel && nb.hits.some((hit) => hit.pageIndex === 0 && hit.source === 'note' && hit.snippet.includes('web build'))
+    ), JSON.stringify(search));
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');
