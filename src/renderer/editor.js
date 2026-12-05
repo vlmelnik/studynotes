@@ -876,7 +876,7 @@ export class Editor {
     const strokes = d.strokes.filter((st) => sel.strokeIds.has(st.id) && st.t === 'pen' && !st.sh);
     if (!strokes.length) return;
     if (this.settings.inkEngine === 'windows' && !this.app.hasCap('windowsInk')) {
-      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text', { timeout: 7000 });
       return;
     }
     const busy = toast('Reading the handwriting…', { timeout: 60000 });

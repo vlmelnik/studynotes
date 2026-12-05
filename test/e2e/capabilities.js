@@ -65,7 +65,7 @@ const DISABLED_IPC_CHANNELS = [
   'app:showLibraryFolder',
 ];
 
-const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text';
+const NO_WIN_INK_NOTE = 'Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text';
 
 function readIpcLog(file) {
   if (!fs.existsSync(file)) return [];
