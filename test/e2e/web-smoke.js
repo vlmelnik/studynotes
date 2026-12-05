@@ -15,6 +15,19 @@ const { PDFDocument } = require('pdf-lib');
 const { check, errors, finish } = require('./harness/report');
 const { at } = require('./harness/page');
 
+async function readDownloadedPdf(download) {
+  if (!download) return { pageCount: 0, text: '' };
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(await download.path())), isEvalSupported: false });
+  try {
+    const pdf = await task.promise;
+    const content = await (await pdf.getPage(1)).getTextContent();
+    return { pageCount: pdf.numPages, text: content.items.map((item) => item.str).join(' ') };
+  } finally {
+    await task.destroy();
+  }
+}
+
 const DIST_WEB = path.resolve(__dirname, '..', '..', 'dist-web');
 
 const MIME = {
@@ -280,11 +293,12 @@ function makePng(width, height, [r, g, b, a]) {
       page.waitForEvent('download', { timeout: 10000 }).catch(() => null),
       ed((r) => window.api.exportPdf(r, null), rel).catch((err) => err.message),
     ]);
-    const exportedPdf = download && await PDFDocument.load(fs.readFileSync(await download.path()));
+    const exportedPdf = await readDownloadedPdf(download);
     check('export: downloads a readable PDF with both notebook pages',
-      exportName === 'Web Smoke.pdf' && download?.suggestedFilename() === exportName && exportedPdf?.getPageCount() === 2,
+      exportName === 'Web Smoke.pdf' && download?.suggestedFilename() === exportName && exportedPdf.pageCount === 2,
       exportName
     );
+    check('export: downloaded PDF contains the typed text', /Hello from web build/.test(exportedPdf.text), exportedPdf.text);
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
     await page.waitForTimeout(300);
@@ -399,7 +413,7 @@ function makePng(width, height, [r, g, b, a]) {
       await e.flush();
     });
     const pdf = await PDFDocument.create();
-    pdf.addPage([300, 400]);
+    pdf.addPage([300, 400]).drawText('Original imported content');
     pdf.addPage([400, 500]);
     // Import the files without running the editor's page preparation step.
     const pdfChooser = page.waitForEvent('filechooser');
@@ -554,12 +568,22 @@ function makePng(width, height, [r, g, b, a]) {
         needsInit: stored.needsInit,
         storedPages: stored.pages.length,
       };
-      if (editor) await app.closeEditor(editor);
       return result;
     }, interrupted);
     check('no-locks: an interrupted import opens with PDF pages prepared in memory',
       JSON.stringify(roPdf.pages) === '[["pdf",1,300,400],["pdf",2,400,500]]' &&
       roPdf.needsInit && roPdf.storedPages === 0, JSON.stringify(roPdf));
+    const [recoveredDownload] = await Promise.all([
+      roPage.waitForEvent('download', { timeout: 10000 }).catch(() => null),
+      roPage.evaluate(async () => {
+        const editor = window.__app.active;
+        await editor.exportPages([editor.pages[0].id]);
+      }),
+    ]);
+    const recoveredPdf = await readDownloadedPdf(recoveredDownload);
+    check('no-locks: exporting a recovered page preserves the original PDF content',
+      recoveredPdf.pageCount === 1 && recoveredPdf.text === 'Original imported content', JSON.stringify(recoveredPdf));
+    await roPage.evaluate(() => window.__app.closeEditor(window.__app.active));
     const unreadablePdf = await roPage.evaluate(async (r) => ({
       opened: !!await window.__app.openNotebook(r),
       messages: [...document.querySelectorAll('.toast.error')].map((el) => el.textContent),

@@ -5,7 +5,7 @@
 
 const { PDFDocument, rgb, BlendMode, degrees, pushGraphicsState, popGraphicsState, moveTo, lineTo, closePath, clipEvenOdd, endPath, concatTransformationMatrix, setGraphicsState, drawObject: doXObject } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
-const { fillForm } = require('./pdf-form');
+const { fillFormInPlace } = require('./pdf-form');
 // Ligatures would be drawn as one glyph that PDF readers can't copy/search ("ti" in "Wichtig" vanished).
 const NO_LIGATURES = { liga: false, clig: false, calt: false, rlig: false, dlig: false };
 const { getOutline, getSizedOutline, outlineToSvgPath, strokeLook, lighten, isClosedShape } = require('../shared/ink');
@@ -516,6 +516,7 @@ function contentBBox(data) {
  * @param {object} args
  * @param {object} args.notebook   notebook.json content
  * @param {(src:string)=>Promise<Uint8Array|null>} args.readSource  bytes of a PDF source ('main' = source.pdf)
+ * @param {(sources:Iterable<string>)=>Promise<void>} [args.checkSources] validates the required sources before reading any
  * @param {(name:string)=>Promise<Uint8Array>} args.readAsset       bytes of an image asset
  * @param {(file:string)=>Promise<Uint8Array>} args.readFont        bytes of a bundled font
  * @param {object} args.pages      map pageId -> { strokes, texts, items }
@@ -558,6 +559,11 @@ async function drawInkText(page, words, map, ctx) {
 
 async function exportNotebook(args) {
   const { notebook, pages, pageIds } = args;
+  const wanted = pageIds ? new Set(pageIds) : null;
+  const list = notebook.pages.filter((p) => !wanted || wanted.has(p.id));
+  if (wanted?.size && list.length !== wanted.size) throw new Error('Some selected pages are unavailable');
+  if (!list.length) throw new Error('No pages to export');
+
   const readSource = args.readSource || (async () => args.pdfBytes);
   const readAsset = args.readAsset || (async () => null);
   const readFont = args.readFont || (async () => args.fontBytes);
@@ -593,8 +599,6 @@ async function exportNotebook(args) {
   } : null;
   const ctx = { fonts, images, inline };
 
-  const wanted = pageIds ? new Set(pageIds) : null;
-  const list = notebook.pages.filter((p) => !wanted || wanted.has(p.id));
   const inkWords = args.inkTextAll ? await recognizeInk(list, pages, args.inkTextAll) : new Map();
   const inkText = async (page, pg, map) => { if (inkWords.has(pg.id)) await drawInkText(page, inkWords.get(pg.id), map, ctx); };
 
@@ -607,18 +611,28 @@ async function exportNotebook(args) {
     if (!bySource.has(src)) bySource.set(src, []);
     bySource.get(src).push(p.pdfPage - 1);
   }
+  if (args.checkSources) await args.checkSources(bySource.keys());
   for (const [src, idxs] of bySource) {
-    let bytes = await readSource(src);
+    const bytes = await readSource(src);
     if (!bytes) throw new Error(`PDF "${src}" is missing`);
-    // Keep saved form values visible when the source pages are copied.
-    if (src === 'main' && notebook.form && Object.keys(notebook.form).length) {
-      try {
-        bytes = await fillForm(bytes, notebook.form, await readFont('LiberationSans-Regular.ttf'), fontkit);
-      } catch (err) {
-        throw new Error('The form fields could not be filled (' + err.message + ')');
+    const fill = src === 'main' && notebook.form && Object.keys(notebook.form).length > 0;
+    let doc;
+    try {
+      doc = await PDFDocument.load(bytes, { ignoreEncryption: !fill, updateMetadata: false });
+      if (fill) {
+        // copyPages flushes the form fonts without serializing the whole source.
+        await fillFormInPlace(doc, notebook.form, await readFont('LiberationSans-Regular.ttf'), fontkit);
+        doc.getForm().updateFieldAppearances();
+      }
+    } catch (err) {
+      if (!fill) throw err;
+      throw new Error('The form fields could not be filled (' + err.message + ')');
+    }
+    for (const index of idxs) {
+      if (!Number.isInteger(index) || index < 0 || index >= doc.getPageCount()) {
+        throw new Error(`PDF page ${index + 1} is unavailable in "${src}"`);
       }
     }
-    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
     const got = await out.copyPages(doc, idxs);
     idxs.forEach((i, k) => {
       const key = `${src}:${i}`;

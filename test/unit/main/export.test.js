@@ -43,6 +43,18 @@ test('wrapText wraps words and breaks long words', () => {
   assert.deepStrictEqual(wrapText('line1\nline2', font, 10, 100), ['line1', 'line2']);
 });
 
+test('export rejects empty and unresolved page selections', async () => {
+  const paper = { id: 'paper', kind: 'paper', w: 300, h: 400 };
+  const notebook = { pages: [paper] };
+  for (const pageIds of [[], ['missing'], ['paper', 'missing']]) {
+    await assert.rejects(exportNotebook({ notebook, pages: {}, pageIds }), /no pages|selected pages.*unavailable/i);
+  }
+  await assert.rejects(exportNotebook({ notebook: { pages: [] }, pages: {} }), /no pages/i);
+  await assert.rejects(exportNotebook({
+    notebook: { pages: [{ id: 'pdf', kind: 'pdf', pdfPage: 5 }] }, pages: {}, pdfBytes: await makeSourcePdf(),
+  }), /page 5.*unavailable/i);
+});
+
 test('export: pdf pages, paper pages, duplicates, ink and unicode text', async () => {
   const pdfBytes = await makeSourcePdf();
   const notebook = {

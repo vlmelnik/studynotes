@@ -3,17 +3,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isBuiltin } = require('node:module');
+const esbuild = require('esbuild');
 
 const core = path.resolve(__dirname, '../../../src/core');
 const shared = path.resolve(core, '../shared');
 const purePackages = new Set(['nspell', 'pdf-lib', '@pdf-lib/fontkit']); // Review dependencies before allowing them here.
 const under = (dir, file) => file.startsWith(dir + path.sep);
+const coreFiles = fs.readdirSync(core, { recursive: true }).filter((f) => /\.(?:[cm]?js)$/.test(f));
 
 test('src/core only depends on core, shared and approved pure-JS packages', () => {
-  const files = fs.readdirSync(core, { recursive: true }).filter((f) => /\.(?:[cm]?js)$/.test(f));
-  assert.ok(files.includes('library.js'));
+  assert.ok(coreFiles.includes('library.js'));
   const bad = [];
-  for (const f of files) {
+  for (const f of coreFiles) {
     const file = path.join(core, f);
     const src = fs.readFileSync(file, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
@@ -29,4 +31,20 @@ test('src/core only depends on core, shared and approved pure-JS packages', () =
     }
   }
   assert.deepStrictEqual(bad, []);
+});
+
+test('every src/core module bundles for browsers with all dependencies resolved', async () => {
+  const { metafile } = await esbuild.build({
+    entryPoints: coreFiles.map((file) => path.join(core, file)),
+    outdir: 'core-browser-check',
+    bundle: true,
+    platform: 'browser',
+    metafile: true,
+    write: false,
+    logLevel: 'silent',
+  });
+  // esbuild can leave a require in try/catch unresolved without failing the build.
+  const builtins = Object.entries(metafile.inputs).flatMap(([file, { imports }]) =>
+    imports.filter((imp) => imp.external && isBuiltin(imp.path)).map((imp) => `${file}: ${imp.path}`));
+  assert.deepEqual(builtins, []);
 });

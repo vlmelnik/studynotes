@@ -34,6 +34,9 @@ const TRASH_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const MAX_CHATS = 300;
 const DEFAULT_MAX_BLOB_ENTRIES = 200;
 const DEFAULT_MAX_BLOB_BYTES = 128 * 1024 * 1024;
+// A 100 MB image-heavy PDF increased browser buffer memory by about 300 MB.
+// Cap source PDFs at half that input size until export can use less memory.
+const MAX_EXPORT_SOURCE_MIB = 50;
 
 const MIME_BY_EXT = {
   png: 'image/png',
@@ -685,19 +688,35 @@ export async function createLocalApi({
     removeBackground: () => notSupported('removeBackground'),
 
     // ---------- Export ----------
-    exportPdf: async (rel, pageIds, inline) => {
+    exportPdf: async (rel, pageIds, inline, editorPages) => {
       const { default: { exportNotebook } } = await import('../core/export.js');
       const notebook = await library.readNotebook(rel);
+      // Read-only editors can recover PDF pages that are absent from notebook.json.
+      if (editorPages) notebook.pages = editorPages;
       const ids = await library.listPageFiles(rel);
       const pages = await library.readPages(rel, ids);
+      const sourcePath = (src) => {
+        const source = notebook.sources && notebook.sources[src];
+        const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
+        const relativeFile = file && paths.normalize(file);
+        return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
+      };
       const bytes = await exportNotebook({
         notebook, pages, pageIds, inline,
+        checkSources: async (sources) => {
+          let total = 0;
+          for (const src of sources) {
+            const file = sourcePath(src);
+            if (!file) continue;
+            total += (await platform.fs.stat(file)).size;
+            if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
+              throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
+            }
+          }
+        },
         readSource: async (src) => {
-          const source = notebook.sources && notebook.sources[src];
-          const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
-          if (!file) return null;
-          const relativeFile = paths.normalize(file);
-          return relativeFile ? platform.fs.readFile(paths.join(normalizeRel(rel), relativeFile)) : null;
+          const file = sourcePath(src);
+          return file ? platform.fs.readFile(file) : null;
         },
         readAsset: (name) => library.readAsset(rel, name),
         readFont: (file) => {

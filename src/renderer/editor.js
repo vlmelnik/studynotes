@@ -1338,7 +1338,10 @@ export class Editor {
     await this.flush();
     const t = toast('Exporting…', { timeout: 60000 });
     try {
-      const file = await window.api.exportPdf(this.rel, ids, await this.inlineImages(ids));
+      const inline = await this.inlineImages(ids);
+      const file = this.app.info.platform === 'web'
+        ? await window.api.exportPdf(this.rel, ids, inline, this.pages)
+        : await window.api.exportPdf(this.rel, ids, inline);
       t.remove();
       if (file) toast('Exported to ' + file);
     } catch (err) {

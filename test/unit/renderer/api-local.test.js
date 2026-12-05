@@ -321,6 +321,44 @@ test('BlobUrlStore revokes by byte budget and when cloudOpenNotebooks closes a n
   }
 });
 
+test('browser export rejects oversized PDF sources before reading any source bytes', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const { PDFDocument } = require('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  const bytes = await pdf.save();
+  const { api, dispose } = await createLocalApi({
+    platform,
+    blobUrlApi: makeFakeBlobApi(),
+    pickFiles: async () => [{ name: 'Scan.pdf', bytes }],
+  });
+  try {
+    const [rel] = await api.importDialog('');
+    const extra = await api.addSourceDialog(rel);
+    const nb = await api.readNotebook(rel);
+    nb.sources[extra.id] = extra;
+    nb.pages = [
+      { id: 'pg1aaaaa', kind: 'pdf', pdfPage: 1, w: 600, h: 800 },
+      { id: 'pg2aaaaa', kind: 'pdf', src: extra.id, pdfPage: 1, w: 600, h: 800 },
+    ];
+    await api.writeNotebook(rel, nb);
+
+    const { stat, readFile } = platform.fs;
+    const sourcePaths = new Set([`${rel}/source.pdf`, `${rel}/${extra.file}`]);
+    const sourceReads = [];
+    platform.fs.stat = async (file) => sourcePaths.has(file) ? { size: 26 * 1024 * 1024 } : stat(file);
+    platform.fs.readFile = (file) => {
+      if (sourcePaths.has(file)) sourceReads.push(file);
+      return readFile(file);
+    };
+    await assert.rejects(api.exportPdf(rel, null), /browser.*50 MiB/i);
+    assert.deepEqual(sourceReads, []);
+  } finally {
+    dispose();
+  }
+});
+
 test('BlobUrlStore pins open notebook PDF and page images against small LRU budget and releases on teardown', async () => {
   const { createLocalApi } = await loadApiLocal();
   const libUrlRenderer = await import('../../../src/renderer/lib-url.js');

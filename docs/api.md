@@ -77,7 +77,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `exportPdf` | `rel`, `pageIds` (or `null` for all), `inline` (optional: extension pictures by key, docs/EXTENSIONS.md) | saved file path on desktop, `null` if cancelled, or download filename on web | Builds the PDF and opens the file manager after saving on desktop. On web, starts a browser download. | needed |
+| `exportPdf` | `rel`, `pageIds` (or `null` for all), `inline` (optional extension pictures by key, docs/EXTENSIONS.md), `editorPages` (optional current page list on web) | saved file path on desktop, `null` if cancelled, or download filename on web | Builds the PDF and opens the file manager after saving on desktop. On web, starts a browser download and accepts up to 50 MiB of source PDFs. | needed |
 | `exportTo` | `rel`, `pageIds`, `outFile`, `inline` (optional) | `outFile` | Builds the PDF at a given path without a dialog; registered only in test mode. | desktop-only |
 | `send` | `rel`, `pageIds`, `via` (`'mail'` or other = Telegram), `label` | `{ file, method, ... }` | Exports a PDF to a temp folder and opens the mail client or Telegram with it. | desktop-only |
 

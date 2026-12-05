@@ -8,6 +8,11 @@ const { PDFDocument, PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup } = r
  */
 async function fillForm(bytes, values, fontBytes, fontkit) {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  await fillFormInPlace(doc, values, fontBytes, fontkit);
+  return doc.save();
+}
+
+async function fillFormInPlace(doc, values, fontBytes, fontkit) {
   doc.registerFontkit(fontkit);
   const form = doc.getForm();
   const font = fontBytes ? await doc.embedFont(fontBytes, { subset: false }) : undefined;
@@ -28,7 +33,6 @@ async function fillForm(bytes, values, fontBytes, fontkit) {
     // a broken widget (no page) stops flattening: the fields keep their
     // filled-in appearance instead, which every PDF reader shows as well
   }
-  return doc.save();
 }
 
-module.exports = { fillForm };
+module.exports = { fillForm, fillFormInPlace };
