@@ -152,6 +152,7 @@ const { chooseDropdown } = require('./harness/page');
   await spCard.click();
   await win.getByRole('button', { name: 'Speech model', exact: true }).click();
   const modelCount = await win.getByRole('menuitemradio').count();
+  await win.keyboard.press('Escape'); // (the open list can cover the next dropdown)
   await win.getByRole('button', { name: 'Language of the recordings', exact: true }).click();
   const selectedLanguage = await win.getByRole('menuitemradio', { checked: true }).getAttribute('data-value');
   check('its page: model, language (from the app language), the model on this computer',
