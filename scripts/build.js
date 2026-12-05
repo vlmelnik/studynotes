@@ -40,8 +40,10 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   };
 
   const entry = web ? path.join(root, 'src', 'renderer', 'web-entry.js') : path.join(root, 'src', 'renderer', 'main.js');
+  const entryPoints = { app: entry };
+  if (web) entryPoints['spell-worker'] = path.join(root, 'src', 'renderer', 'spell-worker.js');
   await esbuild.build({
-    entryPoints: [entry],
+    entryPoints,
     plugins: [extensionsPlugin],
     // CSS imported by extensions (their own, katex) goes to app.css; its fonts next to it
     loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
@@ -49,7 +51,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
     bundle: true,
     format: 'esm',
     target: 'chrome130',
-    outfile: path.join(dist, 'app.js'),
+    outdir: dist,
     sourcemap: true,
     minify,
     define: web ? {
@@ -67,6 +69,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });
+  if (web) fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));
   fs.copyFileSync(path.join(pdfjs, 'build', 'pdf.worker.min.mjs'), path.join(dist, 'pdf.worker.min.mjs'));

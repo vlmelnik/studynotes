@@ -480,7 +480,6 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
       () => api.aiRequest({}, {}),
       () => api.speechTranscribe(new Float32Array(10), {}),
       () => api.stickerPack('pack'),
-      () => api.ocrSpell([]),
       () => api.exportBackup(),
     ]) {
       await assert.rejects(fn, /not supported/i);

@@ -15,6 +15,7 @@ import fontsMod from '../shared/fonts.js';
 import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
+import { createWebSpeller } from './web-spell.js';
 
 const { Library } = libraryMod;
 const { searchLibrary } = searchMod;
@@ -369,6 +370,7 @@ export async function createLocalApi({
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
   const library = new Library(platform);
+  const speller = createWebSpeller();
   if (!platform.readOnly) await library.ensureRoot();
 
   const blobs = new BlobUrlStore(platform.fs, {
@@ -708,7 +710,7 @@ export async function createLocalApi({
     ocrGoogle: () => notSupported('ocrGoogle'),
     readOcr: (rel, src) => library.readOcr(rel, src),
     writeOcr: (rel, data, src) => library.writeOcr(rel, data, src),
-    ocrSpell: () => notSupported('ocrSpell'),
+    ocrSpell: speller.check,
     inkRecognize: () => notSupported('inkRecognize'),
     inkRecognizeLive: () => notSupported('inkRecognizeLive'),
     inkGoogle: () => notSupported('inkGoogle'),
@@ -889,6 +891,7 @@ export async function createLocalApi({
   };
 
   const dispose = () => {
+    speller.dispose();
     setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);

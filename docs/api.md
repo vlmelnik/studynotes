@@ -100,7 +100,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `ocrGoogle` | `images`, `lang` | recognition result | Reads text from images with Google Drive's text recognition (one call at a time). | later |
 | `readOcr` | `rel`, `src` | stored recognition data or `null` | Reads the saved text recognition result of one source. | later |
 | `writeOcr` | `rel`, `data`, `src` | nothing | Stores the text recognition result of one source. | later |
-| `ocrSpell` | `lines` | corrected lines | Checks and corrects recognized lines in a separate process that ends after 2 idle minutes. | later |
+| `ocrSpell` | `lines` | `{ lines }` with corrected text and words | Corrects recognized lines with bundled dictionaries in a desktop subprocess or a web worker. | later |
 | `inkRecognize` | `strokes`, `recognizer` | `{ words, text }` | Recognizes handwriting with the Windows recognizer through PowerShell. | desktop-only |
 | `inkRecognizeLive` | `strokes`, `recognizer` | `{ words, text }` | Like `inkRecognize` through one PowerShell that stays open (live handwriting to text). | desktop-only |
 | `inkGoogle` | strokes `[[x, y, …]]`, `{ lang, pre }` | `{ text }` | Live handwriting read by Google from the strokes (online, fast). | desktop-only |

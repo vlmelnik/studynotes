@@ -231,6 +231,12 @@ function makePng(width, height, [r, g, b, a]) {
     check('search: finds a word typed in the notebook', Array.isArray(search) && search.some((nb) =>
       nb.path === rel && nb.hits.some((hit) => hit.pageIndex === 0 && hit.source === 'note' && hit.snippet.includes('web build'))
     ), JSON.stringify(search));
+    const spelling = await ed(() => window.api.ocrSpell([{
+      text: 'fhe tenant pays',
+      words: [{ text: 'fhe' }, { text: 'tenant' }, { text: 'pays' }],
+    }]).catch((err) => err.message));
+    check('spell: corrects OCR text and its word entries', spelling.lines?.[0]?.text === 'the tenant pays'
+      && spelling.lines[0].words[0].text === 'the', JSON.stringify(spelling));
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');
