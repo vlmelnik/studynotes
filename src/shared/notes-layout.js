@@ -194,6 +194,7 @@ function checkBlocks(input) {
 }
 
 const HEAD = { 1: 1.5, 2: 1.25, 3: 1.1 };
+const headingSize = (fs, level) => Math.round(fs * HEAD[level] * 2) / 2;
 
 /**
  * Lays out blocks from page `start` (index) on.
@@ -286,7 +287,7 @@ function layoutNotes(blocks, start, ctx) {
     row += lines * k;
   };
   // a paragraph (rich text) cut into pieces that fit the rest of each page
-  const flow = (html, { size, color, bold, ix = 0, box = null, keep = 0, fit = false }) => {
+  const flow = (html, { size, color, bold, ix = 0, box = null, keep = 0, fit = false, heading }) => {
     const base = { b: !!bold, fs: size, c: color, ff: style.ff };
     const k = rowsPerLine(size);
     const pad = box ? 12 : 0;
@@ -303,7 +304,8 @@ function layoutNotes(blocks, start, ctx) {
       for (const ln of piece) out.push(runsHtml(ln.runs, base).replace(/\s+$/, ''));
       // fit: a box only as wide as its one line (a marker behind a heading)
       const w = fit && lines.length === 1 ? lines[0].width / 0.97 + pad + 8 : 0;
-      put(out.join(' ').trim() || '&nbsp;', { size, color, bold, lines: n, k, box, ix, w });
+      const pieceHtml = out.join(' ').trim() || '&nbsp;';
+      put(heading && i === 0 ? `<span data-heading="${heading}">${pieceHtml}</span>` : pieceHtml, { size, color, bold, lines: n, k, box, ix, w });
       i += n;
     }
   };
@@ -314,9 +316,9 @@ function layoutNotes(blocks, start, ctx) {
     if (b.type === 'pagebreak') { nextPage(); return; }
     if (b.type === 'heading') {
       if (!first && row > 0) blank();
-      const size = Math.round(fs * HEAD[b.level] * 2) / 2;
+      const size = headingSize(fs, b.level);
       const bg = style.marker && b.level < 3 && colors['h' + b.level + 'Bg'];
-      flow(inlineHtml(b.text), { size, color: colors['h' + b.level], bold: true, keep: 2, box: bg ? { bg, br: 10 } : null, fit: !!bg });
+      flow(inlineHtml(b.text), { size, color: colors['h' + b.level], bold: true, keep: 2, box: bg ? { bg, br: 10 } : null, fit: !!bg, heading: b.level });
       return;
     }
     const prev = blocks[bi - 1];
@@ -386,4 +388,4 @@ function pageSummary(page, data) {
   return parts.join(', ');
 }
 
-module.exports = { DEFAULT_STYLE, PRESETS, notesStyle, isDarkPage, pageRows, contentBottom, contentBoxes, inlineHtml, checkBlocks, layoutNotes, pageSummary, BLOCKS };
+module.exports = { DEFAULT_STYLE, PRESETS, notesStyle, headingSize, isDarkPage, pageRows, contentBottom, contentBoxes, inlineHtml, checkBlocks, layoutNotes, pageSummary, BLOCKS };

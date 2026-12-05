@@ -4,7 +4,9 @@ import { h, toast, modal, encodeRel, promptDialog, parseRange } from './ui.js';
 import { uid, textBBox, itemBBox } from './tools.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
-import { richToPlain } from '../shared/richtext.js';
+import { parseRich, richToPlain, plainToHtml } from '../shared/richtext.js';
+import { headingSize, notesStyle } from '../shared/notes-layout.js';
+import { contentsMarker, contentsTarget } from '../shared/contents.js';
 import { LINE_H, escHtml } from '../shared/util.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { stacked } from '../shared/stacking.js';
@@ -63,27 +65,29 @@ export function flattenSpans(root) {
     changed = false;
     for (const sp of root.querySelectorAll('span')) {
       const kids = [...sp.childNodes].filter((n) => !(n.nodeType === 3 && n.nodeValue === ''));
-      if (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'SPAN') {
+      if (sp.dataset.x || sp.dataset.contents) continue;
+      if (kids.length === 1 && kids[0].nodeType === 1 && kids[0].tagName === 'SPAN' && !kids[0].dataset.x && !kids[0].dataset.contents) {
         const inner = kids[0];
-        for (const k of ['fs', 'ff', 'c']) if (inner.dataset[k]) sp.dataset[k] = inner.dataset[k];
+        for (const k of ['fs', 'ff', 'c', 'heading']) if (inner.dataset[k]) sp.dataset[k] = inner.dataset[k];
         inner.replaceWith(...inner.childNodes);
         changed = true;
         break;
       }
-      if (!sp.dataset.fs && !sp.dataset.ff && !sp.dataset.c) { sp.replaceWith(...sp.childNodes); changed = true; break; }
+      if (!sp.dataset.fs && !sp.dataset.ff && !sp.dataset.c && !sp.dataset.heading) { sp.replaceWith(...sp.childNodes); changed = true; break; }
     }
   }
 }
 
 // <span data-…> with the matching inline style so the browser shows it.
-export function spanOpen({ fs, ff, c }) {
+export function spanOpen({ fs, ff, c, heading }) {
   const attrs = [], css = [];
   const n = parseFloat(fs);
   if (n > 0 && n < 1000) { attrs.push(`data-fs="${round2(n)}"`); css.push(`font-size:${round2(n)}px`); }
   if (ff && FONTS[ff]) { attrs.push(`data-ff="${ff}"`); css.push(`font-family:${fontCss(ff).replace(/"/g, "'")}`); }
   if (c && /^#[0-9a-f]{6}$/i.test(c)) { attrs.push(`data-c="${c.toLowerCase()}"`); css.push(`color:${c.toLowerCase()}`); }
+  if (/^[123]$/.test(heading || '')) attrs.push(`data-heading="${heading}"`);
   if (!attrs.length) return '';
-  return `<span ${attrs.join(' ')} style="${css.join(';')}">`;
+  return `<span ${attrs.join(' ')}${css.length ? ` style="${css.join(';')}"` : ''}>`;
 }
 
 // HTML stored in page files can come from another PC (Drive sync) or be
@@ -186,7 +190,8 @@ export function sanitizeHtml(html, external = false) {
     const block = BLOCK.has(tag);
     // Our own per-word size / font / colour (see shared/richtext.js).
     const ds = node.dataset || {};
-    const span = tag === 'span' && (ds.fs || ds.ff || ds.c) ? spanOpen(ds) : '';
+    const contents = !external && (ds.contents === 'title' || contentsTarget(ds.contents));
+    const span = tag === 'span' ? (contents ? `<span data-contents="${ds.contents}">` : spanOpen(ds)) : '';
     if (block) out.push('<div>');
     if (tag === 'li') out.push('• ');
     if (span) out.push(span);
@@ -288,6 +293,70 @@ function setBoxHtml(el, t) {
   else el.textContent = t.text;
 }
 
+// Insert selection markers in a clone so the sanitizer and rich-text parser
+// count Enter, Shift+Enter and inline formulas the same way as they do on save.
+function headingSelection(el) {
+  const selection = window.getSelection();
+  const range = selection.rangeCount && selection.getRangeAt(0);
+  if (!range || !el.contains(range.commonAncestorContainer)) return null;
+  const copy = el.cloneNode(true);
+  const counterpart = (node) => {
+    const indexes = [];
+    for (let n = node; n !== el; n = n.parentNode) indexes.push([...n.parentNode.childNodes].indexOf(n));
+    return indexes.reverse().reduce((n, i) => n.childNodes[i], copy);
+  };
+  const insert = (node, offset, token) => {
+    const point = document.createRange();
+    point.setStart(node, offset);
+    point.insertNode(document.createTextNode(token));
+  };
+  const start = counterpart(range.startContainer), end = counterpart(range.endContainer);
+  const a = crypto.randomUUID(), b = range.collapsed ? '' : crypto.randomUUID();
+  if (b) insert(end, range.endOffset, b);
+  insert(start, range.startOffset, a);
+  const paras = parseRich(sanitizeHtml(copy.innerHTML));
+  const positions = new Map();
+  let offset = 0;
+  paras.forEach((runs, index) => {
+    let column = 0;
+    for (const r of runs) {
+      for (const token of (b ? [a, b] : [a])) {
+        const at = r.t.indexOf(token);
+        if (at < 0) continue;
+        positions.set(token, { index, column: column + at, offset: offset + column + at });
+        r.t = r.t.replace(token, '');
+      }
+      column += r.t.length;
+    }
+    offset += column + 1;
+  });
+  const from = positions.get(a), to = b ? positions.get(b) : from;
+  if (!from || !to) return null;
+  return { paras, first: from.index, last: to.index - (to.column === 0 && to.index > from.index ? 1 : 0), offsets: [from.offset, to.offset] };
+}
+
+function boxParagraphs(box) {
+  return parseRich(box.html ? safeHtml(box.html) : plainToHtml(box.text || ''));
+}
+
+function headingLevel(paras) {
+  const levels = new Set(paras.flat().filter((r) => r.t.trim()).map((r) => r.heading || 0));
+  return levels.size === 1 ? [...levels][0] : 0;
+}
+
+function headingHtml(paras, first, last, level, style) {
+  return paras.map((runs, index) => runs.filter((r) => r.t || r.ix).map((run) => {
+    const r = index >= first && index <= last ? { ...run, ...style, heading: level, b: !!level } : run;
+    let html = escHtml(r.t);
+    if (r.ix) html = `<span data-x="${r.ix}" data-v="${escHtml(r.iv).replace(/"/g, '&quot;')}"${r.disp ? ' data-display="1"' : ''}>${html}</span>`;
+    if (r.u) html = `<u>${html}</u>`;
+    if (r.i) html = `<i>${html}</i>`;
+    if (r.b) html = `<b>${html}</b>`;
+    const tag = spanOpen(r);
+    return tag ? tag + html + '</span>' : html;
+  }).join('')).join('<br>');
+}
+
 export const objectsMixin = {
   // ---------- text boxes ----------
   addText(pageId, t) {
@@ -367,6 +436,18 @@ export const objectsMixin = {
     const wrap = h('div', { class: 'textbox-wrap', dataset: { id: t.id }, style: { left: t.x + 'px', top: t.y + 'px', width: t.w + 'px' } }, el, grip, resizeL, resize);
     this.applyBoxLook(el, wrap, t, view.page);
     el._tb = { pageId: view.page.id, id: t.id };
+    const target = contentsTarget(contentsMarker(t));
+    const link = target && el.querySelector('[data-contents]');
+    if (link) {
+      link.classList.add('contents-link');
+      link.setAttribute('role', 'link');
+      link.tabIndex = 0;
+      link.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+      link.addEventListener('click', () => this.goToContents(target));
+      link.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); this.goToContents(target); }
+      });
+    }
     this.textResizeObserver().observe(el);
     this.setTextEditable(el);
     this.bindTextbox(view, t.id, el, grip, resize, wrap, resizeL);
@@ -639,6 +720,74 @@ export const objectsMixin = {
   },
 
   // ---------- text styling ----------
+  goToContents({ pageId, textId, paragraph }) {
+    const index = this.pages.findIndex((p) => p.id === pageId);
+    if (index < 0) { this.toast('This contents entry needs updating.'); return; }
+    this.finishEditing(true);
+    const box = textId && this.pageData(pageId).texts.find((t) => t.id === textId);
+    this.viewer.scrollToPage(index, box ? box.y : null);
+    if (!box) return;
+    this.viewer.update();
+    const view = this.viewer.view(index);
+    const el = view?.el.querySelector(`.textbox[data-id="${CSS.escape(textId)}"]`);
+    if (!el) return;
+    const range = document.createRange();
+    const prefix = document.createElement('div');
+    let heading = el;
+    for (const span of el.querySelectorAll('[data-heading]')) {
+      range.setStart(el, 0);
+      range.setEndBefore(span);
+      prefix.replaceChildren(range.cloneContents(), 'x');
+      if (richToPlain(sanitizeHtml(prefix.innerHTML)).split('\n').length - 1 === paragraph) {
+        heading = span;
+        break;
+      }
+    }
+    const pageRect = view.el.getBoundingClientRect(), rect = heading.getBoundingClientRect();
+    const zoom = this.viewer.zoom;
+    const y = (rect.top - pageRect.top) / zoom;
+    this.viewer.scrollToPage(index, y);
+    this.viewer.flash(index, [[(rect.left - pageRect.left) / zoom, y, rect.width / zoom, rect.height / zoom]]);
+  },
+
+  currentHeading(target, boxes) {
+    if (!boxes.some((box) => box.html?.includes('data-heading'))) return 0;
+    const el = target.editing && this.viewer.viewById(target.pageId)?.el.querySelector(`.textbox[data-id="${target.ids[0]}"]`);
+    const selected = el && headingSelection(el);
+    return headingLevel(selected ? selected.paras.slice(selected.first, selected.last + 1) : boxes.flatMap(boxParagraphs));
+  },
+
+  applyHeading(target, level) {
+    const { pageId, ids, editing } = target;
+    const page = this.pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const style = notesStyle(this.settings.notesStyle, this.doc.nb.notesStyle);
+    const dark = darkPaper(page);
+    const palette = dark ? style.dark : style.light;
+    const look = level ? { fs: headingSize(style.fs, level), ff: style.ff,
+      c: dark && style.marker && level < 3 ? palette.text : palette['h' + level] } : { fs: null, ff: null, c: null };
+    const before = this.pageData(pageId);
+    if (editing) {
+      const box = before.texts.find((t) => t.id === ids[0]);
+      const el = this.viewer.viewById(pageId)?.el.querySelector(`.textbox[data-id="${ids[0]}"]`);
+      if (!el || !box || contentsMarker(box)) return;
+      const { paras, first, last, offsets } = headingSelection(el) || { paras: boxParagraphs(box), first: 0, last: Infinity };
+      el.innerHTML = headingHtml(paras, first, last, level, look);
+      if (offsets) {
+        const r = rangeAt(el, ...offsets);
+        if (r) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+      }
+      extensions.renderInline(el, { color: box.c, fontSize: box.fs });
+      this.syncTextFromDom(pageId, box.id, el);
+      return;
+    }
+    const texts = before.texts.map((box) => {
+      if (!ids.includes(box.id) || contentsMarker(box)) return box;
+      return { ...box, html: headingHtml(boxParagraphs(box), 0, Infinity, level, look) };
+    });
+    this.commit(pageId, before, { ...before, texts });
+  },
+
   // change: { ff, size, color, b, i, u, al, list, box: { bg, bc, br } | null }
   // Applies to (1) the selected words while editing, (2) the whole box being
   // edited when nothing is selected, or (3) every selected text box. The text

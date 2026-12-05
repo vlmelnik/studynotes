@@ -1,9 +1,12 @@
 // Page thumbnails sidebar and the in-notebook search panel.
 import { h, iconButton, debounce } from './ui.js';
+import { t } from './i18n.js';
 import { drawStrokes, drawPaper } from './inkrender.js';
 import { isCancel } from './pdfdoc.js';
 import { searchNotebook, normalize, fold } from '../main/search.js';
-import { itemBBox } from './tools.js';
+import { itemBBox, uid } from './tools.js';
+import { buildContents, contentsMarker, layoutContents, pageRanges, pdfGroups } from '../shared/contents.js';
+import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 
 const THUMB_W = 124;
 
@@ -12,13 +15,21 @@ export class Thumbs {
     this.editor = editor;
     this.el = h('div', { class: 'sidebar' });
     this.list = h('div', { class: 'thumb-list' });
-    // All pages / only bookmarked pages
-    this.onlyBm = false;
+    this.mode = 'all';
+    this.outlines = new Map();
+    this.outlineJobs = new Map();
+    this.contents = h('div', { class: 'contents-panel', hidden: true });
+    this.contentsTree = h('div', { class: 'contents-tree' });
+    this.insertContents = h('button', { type: 'button', onclick: () => this.writeContents() }, 'Insert contents page');
+    this.updateContents = h('button', { type: 'button', hidden: true, onclick: () => this.writeContents(this.editor.pages[this.editor.viewer.currentIndex]) }, 'Update contents page');
+    const addPdf = !editor.isExternal && h('button', { type: 'button', onclick: () => editor.insertPdfDialog() }, 'Add a PDF…');
+    this.contents.append(this.contentsTree, h('div', { class: 'contents-actions' }, this.insertContents, this.updateContents, addPdf));
     this.filter = h('div', { class: 'thumb-filter' },
-      h('button', { class: 'active', dataset: { f: 'all' }, onclick: () => this.setFilter(false) }, 'All pages'),
-      h('button', { dataset: { f: 'bm' }, onclick: () => this.setFilter(true) }, h('span', { class: 'bm-ic', html: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>' }), 'Bookmarks'));
+      h('button', { class: 'active', 'aria-pressed': 'true', dataset: { f: 'all' }, onclick: () => this.setFilter('all') }, 'All pages'),
+      h('button', { 'aria-pressed': 'false', dataset: { f: 'bm' }, onclick: () => this.setFilter('bm') }, h('span', { class: 'bm-ic', html: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>' }), 'Bookmarks'),
+      h('button', { 'aria-pressed': 'false', dataset: { f: 'contents' }, onclick: () => this.setFilter('contents') }, 'Contents'));
     this.emptyBm = h('div', { class: 'thumb-empty' }, 'No bookmarks yet. Right-click a page → Bookmark page.');
-    this.el.append(this.filter, this.list);
+    this.el.append(this.filter, this.list, this.contents);
     this.items = [];
     this.pending = new Map(); // pageId -> timer
     this.io = new IntersectionObserver((entries) => {
@@ -76,20 +87,105 @@ export class Thumbs {
     this.applyFilter();
   }
 
-  setFilter(onlyBm) {
-    this.onlyBm = onlyBm;
-    this.filter.querySelectorAll('button').forEach((b) => b.classList.toggle('active', (b.dataset.f === 'bm') === onlyBm));
+  setFilter(mode) {
+    this.mode = mode;
+    for (const button of this.filter.querySelectorAll('button')) {
+      button.classList.toggle('active', button.dataset.f === mode);
+      button.setAttribute('aria-pressed', String(button.dataset.f === mode));
+    }
     this.applyFilter();
+    this.el.scrollTop = 0;
   }
 
   applyFilter() {
+    this.list.hidden = this.mode === 'contents';
+    this.contents.hidden = !this.list.hidden;
+    if (this.mode === 'contents') {
+      this.renderContents();
+      this.loadOutlines();
+      return;
+    }
+    const onlyBm = this.mode === 'bm';
     let shown = 0;
     for (const it of this.items) {
-      const show = !this.onlyBm || !!it.page.bm;
+      const show = !onlyBm || !!it.page.bm;
       it.el.style.display = show ? '' : 'none';
       if (show) shown++;
     }
-    if (this.onlyBm && !shown) this.list.append(this.emptyBm); else this.emptyBm.remove();
+    if (onlyBm && !shown) this.list.append(this.emptyBm); else this.emptyBm.remove();
+  }
+
+  async loadOutlines() {
+    const ed = this.editor;
+    await Promise.all([...pdfGroups(ed.pages).keys()].map((src) => {
+      if (!this.outlineJobs.has(src)) {
+        const pdf = ed.pdfFor(src);
+        const job = Promise.resolve(pdf || ed.pdfLoading.get(src)).then(() => ed.doc.pdfs.get(src)?.outline())
+          .then((items) => this.outlines.set(src, items || []), () => this.outlines.set(src, []));
+        this.outlineJobs.set(src, job);
+      }
+      return this.outlineJobs.get(src);
+    }));
+    if (!ed.destroyed && this.mode === 'contents') this.renderContents();
+  }
+
+  entries(pages = this.editor.pages) {
+    const ed = this.editor;
+    return buildContents(pages, (id) => ed.pageData(id), ed.doc.nb.sources, this.outlines, 'PDF');
+  }
+
+  renderContents() {
+    const entries = this.entries();
+    const signature = JSON.stringify(entries);
+    this.setContentsActions(this.editor.viewer.currentIndex, entries.length);
+    if (signature === this.contentsSignature) return;
+    this.contentsSignature = signature;
+    const tree = (nodes) => h('ul', {}, nodes.map((entry) => {
+      const label = h('span', { class: 'contents-label no-i18n' }, entry.title);
+      const number = entry.pages ? pageRanges(entry.pages) : entry.number;
+      const row = entry.pageId ? h('button', {
+        type: 'button', class: 'contents-row', title: entry.title, onclick: () => this.editor.goToContents(entry),
+      }, label, h('span', { class: 'contents-number' }, number)) : h('div', { class: 'contents-row' }, label);
+      return h('li', { class: entry.src ? 'contents-source' : '', dataset: { level: entry.level } }, row, entry.items.length ? tree(entry.items) : null);
+    }));
+    this.contentsTree.replaceChildren(entries.length ? tree(entries) : h('div', { class: 'thumb-empty' }, 'No headings yet.'));
+  }
+
+  setContentsActions(index, hasEntries = !!this.contentsTree.querySelector('li')) {
+    const ed = this.editor;
+    const page = ed.pages[index];
+    this.updateContents.hidden = !page || !ed.pageData(page.id).texts.some((box) => contentsMarker(box) === 'title');
+    this.insertContents.disabled = !hasEntries;
+  }
+
+  async writeContents(updatePage) {
+    if (this.writingContents) return;
+    this.writingContents = true;
+    const ed = this.editor;
+    try {
+      await this.loadOutlines();
+      if (ed.destroyed) return;
+      ed.finishEditing(true);
+      const pages = [...ed.pages];
+      const index = updatePage ? pages.findIndex((p) => p.id === updatePage.id) : ed.viewer.currentIndex + 1;
+      if (index < 0) return;
+      const page = updatePage ? pages[index] : { id: uid(), kind: 'paper', paper: 'blank', pc: 'white', w: 595.28, h: 841.89 };
+      if (!updatePage) pages.splice(index, 0, page);
+      const entries = this.entries(pages);
+      const ctx = document.createElement('canvas').getContext('2d');
+      const ff = DEFAULT_FONT;
+      const measure = (str, size) => {
+        ctx.font = `${size}px "${FONTS[ff].css}"`;
+        return ctx.measureText(str).width;
+      };
+      const { texts, height } = layoutContents(entries, page, t('Contents'), { measure, newId: uid, ff });
+      pages[index] = { ...page, h: height };
+      const before = updatePage ? ed.pageData(page.id) : null;
+      const after = { ...before, strokes: before?.strokes || [], items: before?.items || [],
+        texts: [...(before?.texts || []).filter((box) => !contentsMarker(box)), ...texts] };
+      ed.commitPlan({ pages, changes: [{ pageId: page.id, before, after }] });
+      ed.viewer.scrollToPage(index);
+    } finally { this.writingContents = false; }
   }
 
   clearDrop() {
@@ -102,6 +198,7 @@ export class Thumbs {
     const it = this.items[i];
     if (!it) return;
     it.el.classList.add('active');
+    if (this.mode === 'contents') { this.setContentsActions(i); return; }
     if (!this.editor.el.classList.contains('no-sidebar')) {
       const r = it.el.getBoundingClientRect(), sr = this.el.getBoundingClientRect();
       if (r.top < sr.top || r.bottom > sr.bottom) it.el.scrollIntoView({ block: 'nearest' });
@@ -112,6 +209,7 @@ export class Thumbs {
     if (this.pending.has(pageId)) return;
     this.pending.set(pageId, setTimeout(() => {
       this.pending.delete(pageId);
+      if (this.mode === 'contents') this.renderContents();
       const it = this.items.find((x) => x.page.id === pageId);
       if (it && it.visible) this.renderThumb(it);
       else if (it) it.rendered = false;

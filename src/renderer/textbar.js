@@ -101,7 +101,7 @@ export class TextBar {
     if (!t) { this.el.classList.remove('show'); return; }
     const texts = this.editor.pageData(t.pageId).texts.filter((x) => t.ids.includes(x.id));
     if (!texts.length) { this.el.classList.remove('show'); return; }
-    this.render(texts[0], t);
+    this.render(texts, t);
     this.el.classList.add('show');
     this.position();
   }
@@ -128,9 +128,11 @@ export class TextBar {
     return out;
   }
 
-  render(t) {
+  render(boxes, target) {
     const ed = this.editor;
+    const [t] = boxes;
     const v = this.displayed(t);
+    const level = ed.currentHeading(target, boxes);
     const apply = (change) => { ed.applyTextStyle(change); this.update(); };
     const btn = (ic, title, fn, active = false, cls = '') => h('button', {
       class: `tb-btn${active ? ' active' : ''} ${cls}`, title, 'aria-label': title,
@@ -155,6 +157,11 @@ export class TextBar {
       btn('<b>B</b>', 'Bold (Ctrl+B)', () => apply({ b: !v.b }), v.b, 'fmt'),
       btn('<i>I</i>', 'Italic (Ctrl+I)', () => apply({ i: !v.i }), v.i, 'fmt'),
       btn('<u>U</u>', 'Underline (Ctrl+U)', () => apply({ u: !v.u }), v.u, 'fmt'),
+      ...[1, 2, 3].map((n) => h('button', {
+        class: 'tb-btn heading-btn' + (level === n ? ' active' : ''), title: `Heading ${n}`,
+        'aria-label': `Heading ${n}`, 'aria-pressed': String(level === n),
+        onclick: () => { ed.applyHeading(target, level === n ? 0 : n); this.update(); },
+      }, `H${n}`)),
       btn(ALIGN_ICON[v.al], `Alignment: ${v.al}`, () => apply({ al: ALIGN_NEXT[v.al] })),
       btn('list', 'Bullet list', () => apply({ list: !String(t.text || '').startsWith('• ') }), String(t.text || '').startsWith('• ')),
       btn('formatPaint', 'Format painter: copy this style, then select other text', () => {
