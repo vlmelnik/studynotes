@@ -220,20 +220,16 @@ async function pngBlob(c) {
 // (an enlarged copy for reading stays below this many pixels)
 const MAX_READ_PIXELS = 20e6;
 const MIN_BAND = 500; // px: a band read by its own reader is at least this tall
+const MAX_BANDS = 8;
 
-
-// how many readers the app runs side by side (asked once)
-let readers = null;
 /**
- * The bands a picture is read in: cut between its lines when it is tall and
- * more than one reader is there ([[0, height]] otherwise).
+ * Cut tall pictures between lines. Keep cuts independent of the reader pool:
+ * cropping changes the context Tesseract uses to recognize text.
  */
-async function bandsOf(cv) {
-  if (readers === null) readers = window.api.ocrStatus().then((st) => st.workers || 1, () => 1);
-  const n = await readers;
-  if (n < 2 || cv.height < MIN_BAND * 2) return [[0, cv.height]];
+function bandsOf(cv) {
+  if (cv.height < MIN_BAND * 2) return [[0, cv.height]];
   const im = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height);
-  return bandCuts(im, n, { minBand: MIN_BAND });
+  return bandCuts(im, MAX_BANDS, { minBand: MIN_BAND });
 }
 
 /**
@@ -243,11 +239,11 @@ async function bandsOf(cv) {
  */
 export async function recognizeSized(canvas, blob, langs = LANGS, { blocks = false } = {}) {
   // one picture → lines (in its own pixels). A tall picture is cut between
-  // its lines and the bands are read at the same time, one reader each.
+  // its lines and the pool reads as many bands in parallel as it can.
   const readPicture = async (cv, bl) => {
     const t0 = performance.now();
     const ocr = async (b) => window.api.ocrRecognize(new Uint8Array(await b.arrayBuffer()), langs);
-    const bands = await bandsOf(cv);
+    const bands = bandsOf(cv);
     let got;
     if (bands.length < 2) got = await ocr(bl || await pngBlob(cv));
     else {
