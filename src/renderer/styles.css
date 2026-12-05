@@ -51,6 +51,7 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--panel-2); }
+body.read-only .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover, .btn.primary:hover { background: #284f85; }
 .btn-danger.btn-primary, .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
@@ -166,12 +167,21 @@ select.input { padding-right: 4px; }
 .tb-left .nb-title { min-width: 0; flex: 0 1 auto; } /* (shrinks with an ellipsis in a narrow window) */
 .tb-left > *:not(.nb-title) { flex: none; }
 .nb-title:hover:where(:not(.alt-held *)) { background: rgba(0, 0, 0, .05); }
+.nb-title:disabled { cursor: default; opacity: .85; }
+.nb-title:disabled:hover { background: transparent; }
+.readonly-pill {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-left: 4px;
+  border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em;
+  background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; white-space: nowrap;
+}
 .save-dot { width: 8px; height: 8px; border-radius: 50%; background: #7cbf8e; flex: none; margin-left: 2px; transition: background .2s; }
 .save-dot[data-state="dirty"], .save-dot[data-state="saving"] { background: #e8b54a; }
 .save-dot[data-state="error"] { background: var(--danger); }
 .tool-group { display: flex; gap: 2px; background: #f1eee8; padding: 3px; border-radius: 11px; }
 .tool-btn { display: grid; place-items: center; width: 42px; height: 38px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; color: #4a4844; }
 .tool-btn:hover:where(:not(.alt-held *)) { background: rgba(255, 255, 255, .8); }
+.tool-btn:disabled { opacity: .35; cursor: not-allowed; }
+.tool-btn:disabled:hover { background: transparent; }
 .tool-btn.active { background: var(--panel); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
 .tb-sep { width: 1px; height: 24px; background: var(--line); margin: 0 6px; }
 
