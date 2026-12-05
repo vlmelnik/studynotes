@@ -69,10 +69,10 @@ function studyBar() {
     h('span', { class: 'sb-sep' }), mic,
     h('button', { class: 'btn btn-primary small sb-finish', onclick: () => window.api.studyFinish(false) }, 'Finish'),
     h('button', { class: 'icon-btn sb-btn', title: 'Stop without filing', 'aria-label': 'Stop without filing', html: icon('close', 15), onclick: () => window.api.studyFinish(true) }));
-  bar.title = 'Select text or copy a picture · Ctrl + drag: a region · Alt + click: a window · Alt+S: the screen · Ctrl+E: pause';
   root.replaceChildren(bar, msg);
   const draw = () => {
     if (!st) return;
+    bar.title = `Select text or copy a picture · Ctrl + drag: a region · Alt + click: a window · Alt+S: the screen · ${st.toggleKey}: pause`;
     count.textContent = String(st.items.length);
     count.title = Object.entries(st.summary.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${KIND_LABEL[k]}`).join(', ') || 'Nothing yet';
   };

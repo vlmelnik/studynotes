@@ -1,5 +1,5 @@
 // "Handwriting becomes text" (live) with the fake recognizer (every stroke is
-// a word "wordN"): off by default, Ctrl+Shift+H / ⋯ menu switch it on; after
+// a word "wordN"): off by default, Ctrl+Space / ⋯ menu switch it on; after
 // a pause the ink turns into text on the first free ruled line, later words
 // continue the same paragraph, one Ctrl+Z brings the ink back, off = ink stays.
 // usage: xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e/live-ink.js
@@ -18,7 +18,15 @@ const { launch } = require('./harness/app');
   await ed(() => window.__app.active.setTool('pen'));
   check('off by default', await ed(() => !window.__app.settings.liveInk));
   await win.keyboard.press('Control+Shift+H');
-  check('Ctrl+Shift+H switches it on', await ed(() => window.__app.settings.liveInk === true));
+  check('Ctrl+Shift+H no longer switches it on', await ed(() => !window.__app.settings.liveInk));
+  await win.keyboard.down('Control');
+  await win.keyboard.down('Space');
+  check('Ctrl+Space switches it on without starting a pan', await ed(() => window.__app.settings.liveInk === true && !window.__app.active.tools.spaceHeld));
+  await win.keyboard.up('Space');
+  await win.keyboard.up('Control');
+  await win.keyboard.down('Space');
+  check('holding Space alone still pans', await ed(() => window.__app.active.tools.spaceHeld));
+  await win.keyboard.up('Space');
 
   const box = await win.locator('.page').first().boundingBox();
   const stroke = async (x, y, w, hh) => {

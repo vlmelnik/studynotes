@@ -1,7 +1,7 @@
 // Notebook editor: toolbar, options bar, page sidebar, viewer, tools,
 // undo/redo, autosave. Text boxes, pictures, tables, paste and insert live in
 // editor-objects.js; thumbnails and search in editor-panels.js.
-import { h, iconButton, showMenu, closeMenu, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, sameKey, fitBar } from './ui.js';
+import { h, iconButton, showMenu, closeMenu, promptDialog, confirmDialog, toast, errorText, debounce, parseRange, shortcutKey, shortcutBinding, sameKey, fitBar } from './ui.js';
 import { icon } from './icons.js';
 import { Viewer, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import { Tools, uid, textBBox, itemBBox } from './tools.js';
@@ -29,6 +29,7 @@ import { sinkUnder } from '../shared/stacking.js';
 import { readerMenuItems, openPdfWindow } from './reader-dock.js';
 import { startStudy } from './study.js';
 import { pageRows, contentBottom } from '../shared/notes-layout.js';
+import { commands, toolBindings, binding } from '../shared/shortcuts.js';
 
 const EMPTY = Object.freeze({ strokes: Object.freeze([]), texts: Object.freeze([]), items: Object.freeze([]) });
 const UNDO_LIMIT = 300;
@@ -558,14 +559,14 @@ export class Editor {
       onclick: () => this.setTool(tool),
     });
     this.toolButtons = [
-      toolBtn('select', 'select', 'Select & move (V)'),
-      toolBtn('lasso', 'lasso', 'Lasso (L)'),
-      toolBtn('pen', 'pen', 'Pen (P)'),
-      toolBtn('hl', 'highlighter', 'Highlighter (H)'),
-      toolBtn('eraser', 'eraser', 'Eraser (E)'),
-      toolBtn('text', 'text', 'Text (T)'),
-      toolBtn('shape', 'shapes', 'Shapes (S)'),
-      toolBtn('laser', 'laser', 'Laser pointer (K)'),
+      toolBtn('select', 'select'),
+      toolBtn('lasso', 'lasso'),
+      toolBtn('pen', 'pen'),
+      toolBtn('hl', 'highlighter'),
+      toolBtn('eraser', 'eraser'),
+      toolBtn('text', 'text'),
+      toolBtn('shape', 'shapes'),
+      toolBtn('laser', 'laser'),
       toolBtn('hand', 'hand', 'Hand / pan (Space)'),
     ];
     const imageBtn = h('button', { class: 'tool-btn', title: 'Insert picture', 'aria-label': 'Insert picture', html: icon('image', 24), onclick: () => this.insertPictureDialog() });
@@ -590,18 +591,31 @@ export class Editor {
         h('button', { class: 'bar-btn split-arrow', title: 'Choose page style / position', html: icon('chevronDown', 14), onclick: (e) => this.addPageMenu(e.currentTarget) })), 4, 'Add a page…', 'addPage', () => this.addPageMenu(this.moreBtn)),
       this.isBoard ? null : opt(this.micBtn, 1.5, 'Dictate', 'mic', () => this.micBtn.click()),
       opt(this.stickerBtn, 1.4, 'Stickers', 'sticker', () => stickerPanel(this, this.moreBtn || this.stickerBtn)),
-      this.isBoard ? null : opt(iconButton('ai', 'AI assistant (Ctrl+J)', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
+      this.isBoard ? null : opt(this.aiBtn = iconButton('ai', 'AI assistant', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
       this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex)),
       this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex)),
       opt(iconButton('send', 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, 'Send…', 'send', () => this.sendMenu(this.moreBtn)),
       opt(iconButton('export', 'Export PDF', (e) => this.exportMenu(e.currentTarget), 'bar-btn'), 6, 'Export…', 'export', () => this.exportMenu(this.moreBtn)),
       this.moreBtn);
     tb.append(left, center, right);
+    this.updateShortcutLabels();
     this.toolbarRO = new ResizeObserver(() => { this.fitToolbarButtons(); this.fitOptions(); if (this.tools && this.tools.sel) this.tools.fitSelBar(); });
     this.toolbarRO.observe(tb);
 
     this.optionsBar = h('div', { class: 'tool-options' });
     this.updateUndoButtons();
+  }
+
+  updateShortcutLabels() {
+    const set = (button, command) => {
+      const title = `${commands[command][1]} (${binding(this.settings.keys, command)})`;
+      button.title = title;
+      button.setAttribute('aria-label', title);
+    };
+    for (const button of this.toolButtons) {
+      if (Object.hasOwn(commands, button.dataset.tool)) set(button, button.dataset.tool);
+    }
+    if (this.aiBtn) set(this.aiBtn, 'ai');
   }
 
   // Half a screen wide: the right-hand buttons ran over the tools in the
@@ -1166,7 +1180,7 @@ export class Editor {
       { label: 'Table…', icon: 'table', onClick: () => this.insertTableDialog() },
       { label: 'Signature…', icon: 'signature', onClick: () => signatureDialog(this) },
       { label: 'Telegram stickers…', icon: 'sticker', onClick: () => stickerPanel(this, this.stickerBtn.isConnected && this.stickerBtn.offsetParent ? this.stickerBtn : anchor) },
-      { label: 'PDF window…', icon: 'pageLandscape', shortcut: 'Ctrl+D', onClick: () => openPdfWindow(this) },
+      { label: 'PDF window…', icon: 'pageLandscape', shortcut: binding(this.settings.keys, 'pdf'), onClick: () => openPdfWindow(this) },
       { label: 'Pages from a PDF…', icon: 'importPdf', onClick: () => this.insertPdfDialog() },
       'sep',
       { label: 'Paste (Ctrl+V)', icon: 'copy', onClick: () => this.pasteFromSystem() },
@@ -1285,12 +1299,12 @@ export class Editor {
       })()),
       { label: s.mouseDraws ? 'Mouse draws: on' : 'Mouse draws: off', icon: 'pen', checked: s.mouseDraws, onClick: () => { s.mouseDraws = !s.mouseDraws; this.app.saveSettings(); toast(s.mouseDraws ? 'Mouse can draw' : 'Mouse scrolls, only the pen draws'); } },
       { label: s.pasteFormatting ? 'Paste keeps formatting: on' : 'Paste keeps formatting: off', icon: 'text', checked: s.pasteFormatting, onClick: () => { s.pasteFormatting = !s.pasteFormatting; this.app.saveSettings(); toast(s.pasteFormatting ? 'Pasted text keeps bold / italic / lists' : 'Text is pasted as plain text'); } },
-      ...(this.isBoard ? [] : [{ label: s.liveInk ? 'Handwriting becomes text: on' : 'Handwriting becomes text: off', icon: 'pen', checked: !!s.liveInk, onClick: () => this.liveInk.toggle(), shortcut: 'Ctrl+Shift+H' }]),
+      ...(this.isBoard ? [] : [{ label: s.liveInk ? 'Handwriting becomes text: on' : 'Handwriting becomes text: off', icon: 'pen', checked: !!s.liveInk, onClick: () => this.liveInk.toggle(), shortcut: binding(s.keys, 'liveInk') }]),
       { label: document.documentElement.dataset.theme === 'dark' ? 'Dark mode: on' : 'Dark mode: off', icon: 'moon', checked: document.documentElement.dataset.theme === 'dark', onClick: () => this.app.toggleDark() },
       ...extensions.menuItems('view', Object.freeze({ notebook: this.rel, pageIndex: this.viewer.currentIndex }), this),
       'sep',
       ...(this.isBoard ? [] : readerMenuItems(this)),
-      ...(this.isBoard ? [] : [{ label: 'Study session…', icon: 'ai', onClick: () => startStudy(this) }]),
+      ...(this.isBoard ? [] : [{ label: 'Study session…', icon: 'ai', shortcut: binding(s.keys, 'study'), onClick: () => startStudy(this) }]),
       'sep',
       { label: 'Keyboard shortcuts', icon: 'more', onClick: () => this.app.showShortcuts() },
       { label: 'Settings', icon: 'settings', onClick: () => this.app.showSettings() },
@@ -1480,6 +1494,17 @@ export class Editor {
     const tk = this.settings.tabletKeys || {};
     if (sameKey(e, tk.undo)) return this.undo(), true; // tablet buttons (Settings)
     if (sameKey(e, tk.redo)) return this.redo(), true;
+    const keys = this.settings.keys;
+    const stroke = shortcutBinding(e);
+    const command = Object.keys(commands).find((id) => binding(keys, id) === stroke);
+    if (Object.hasOwn(toolBindings, command)) return this.setTool(command), true;
+    if (!this.isBoard && command) {
+      if (e.repeat) return true;
+      if (command === 'pdf') return openPdfWindow(this), true;
+      if (command === 'study') return startStudy(this), true;
+      if (command === 'ai') return this.aiPanel.toggle(), true;
+      if (command === 'liveInk') return this.liveInk.toggle(), true;
+    }
     if (ctrl && !e.shiftKey && k === 'z') return this.undo(), true;
     if (ctrl && (k === 'y' || (e.shiftKey && k === 'z'))) return this.redo(), true;
     if (ctrl && k === 'f') return this.searchPanel.open(), true;
@@ -1500,11 +1525,7 @@ export class Editor {
     if (ctrl && k === 'c') { if (!this.tools.textSel.copy()) this.tools.copyAndDeselect(); return true; }
     if (ctrl && k === 'x') { this.tools.cut(); return true; }
     if (ctrl && e.shiftKey && k === 'd') return this.tools.duplicate(), true;
-    if (ctrl && k === 'd' && !this.isBoard) return openPdfWindow(this), true;
-    if (ctrl && k === 'e' && !this.isBoard) return startStudy(this), true;
     if (ctrl && k === 'g') { if (this.tools.sel) this.tools.group(!e.shiftKey); return true; }
-    if (ctrl && k === 'j' && !this.isBoard) { this.aiPanel.toggle(); return true; }
-    if (ctrl && e.shiftKey && k === 'h' && !this.isBoard) { this.liveInk.toggle(); return true; }
     if (ctrl && k === 'a') return this.selectAll(), true;
     if (ctrl && (k === '=' || k === '+')) return this.viewer.zoomTo(this.viewer.zoomTarget() * 1.25), true;
     if (ctrl && k === '-') return this.viewer.zoomTo(this.viewer.zoomTarget() / 1.25), true;
@@ -1514,8 +1535,6 @@ export class Editor {
     if (k === 'escape' && this.picking) return this.stopPicking(), true;
     if (k === 'escape') { this.tools.clearSelection(); this.searchPanel.close(); this.textBar.update(); return true; }
     if (!ctrl && !e.altKey && k === 'i') return this.startPicking(), true; // eyedropper (next click)
-    const map = { v: 'select', p: 'pen', h: 'hl', e: 'eraser', l: 'lasso', s: 'shape', t: 'text', k: 'laser' };
-    if (map[k]) return this.setTool(map[k]), true;
     if (this.isBoard) return false;
     if (k === 'pagedown' || (k === 'arrowright' && !e.shiftKey)) return this.viewer.scrollToPage(this.viewer.currentIndex + 1), true;
     if (k === 'pageup' || (k === 'arrowleft' && !e.shiftKey)) return this.viewer.scrollToPage(this.viewer.currentIndex - 1), true;

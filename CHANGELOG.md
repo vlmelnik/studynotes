@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Keyboard shortcuts: Ctrl+Space toggles live handwriting to text. Reassign or reset the study session, PDF window, AI assistant, handwriting, and tool keys in Settings → General. StudyNotes-specific shortcuts have a badge, and used combinations are refused.
 - Speech to text: choose between five local Whisper models – Base (~80 MB), Small (~250 MB), Medium (~990 MB), Large v3 Turbo (~1.1 GB, strongest multilingual for Russian, German, English and more) and Distil Small (~175 MB, fast, English only) – with download sizes shown in Settings and one-click removal of downloaded models to free space.
 - Handwriting becomes text: a scribble, a zigzag or a box stays ink (it used to come back as loose letters like "a . ly d e"); at the start of a page look-alike capitals (КТО / KTO) follow the app language. The text caret is light on dark paper. Chat settings show the models of the engine in use (Gemini: the models of your plan).
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
@@ -28,7 +29,7 @@
 - Study session details: StudyNotes steps aside and a small bar stays on top of every app. Everything you copy with Ctrl+C (text or pictures) is collected, plus regions (Ctrl+Shift+1), windows (Ctrl+Shift+2), the whole screen (Ctrl+Shift+3) and your own notes. Finish: check what was collected, then Claude writes nicely laid-out notes from it (pictures included) – or StudyNotes lays it out without AI.
 
 **Dictation, stickers, handwriting**
-- Handwriting becomes text, live (⋯ menu or Ctrl+Shift+H, off by default): write anywhere and as big as you like; after a short pause the words move into the text line on the ruled paper, in the notes style. One Ctrl+Z brings the ink back.
+- Handwriting becomes text, live (⋯ menu or Ctrl+Space, off by default): write anywhere and as big as you like; after a short pause the words move into the text line on the ruled paper, in the notes style. One Ctrl+Z brings the ink back.
 - A microphone in the toolbar and in the AI chat: talk, and the text appears phrase by phrase (Whisper on this computer, with punctuation). The first click asks for the language and the model.
 - Telegram stickers: a sticker button on the bar opens a panel like Telegram's – recently used stickers, every pack, and a strip of pack icons to jump between them (the wheel scrolls it sideways); "+" adds a pack by its link, right-click removes one. Packs are kept on this computer.
 - What you insert last (sticker, picture, text) lies on top of what was there.

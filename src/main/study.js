@@ -2,11 +2,12 @@
 // Study session: StudyNotes steps aside, a small bar stays on top of every
 // app, and the user collects material from the whole screen – selected or
 // copied text and pictures, Ctrl + drag (a region), Alt + click (a window),
-// Alt+S (the whole screen) and spoken notes. Ctrl+E pauses it (what was
+// Alt+S (the whole screen) and spoken notes. The study shortcut pauses it (what was
 // collected goes into the notebook's chat) and goes on with the same session;
 // Finish hands everything to the main window to file it into the notebook.
 const electron = require('electron');
 const { BrowserWindow, globalShortcut, desktopCapturer, screen, nativeImage } = electron;
+const { binding } = require('../shared/shortcuts');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -72,7 +73,7 @@ function startHook(onLine, env = {}) {
   return ps;
 }
 
-// only while a session runs (not paused); Ctrl+E is registered by main.js for the whole app
+// only while a session runs (not paused); main.js owns the study shortcut
 const KEYS = { page: 'Alt+S' };
 
 class Study {
@@ -81,7 +82,7 @@ class Study {
 
   get active() { return !!this.s && !this.paused; }
 
-  /** Ctrl+E: start (or go on with the paused session), or pause. */
+  /** Start, pause, or resume a study session. */
   async toggle(opts = {}) {
     if (this.active) return this.pause();
     if (this.s) return this.resume();
@@ -152,7 +153,7 @@ class Study {
     return this.state();
   }
 
-  /** Ctrl+E while collecting: everything stops but the session stays; what is new goes into the chat. */
+  /** While paused, new material waits in the notebook's chat. */
   pause() {
     if (!this.active) return this.state();
     this.paused = true;
@@ -177,8 +178,8 @@ class Study {
 
   state() {
     if (!this.s) return null;
-    const sp = ((this.o.settings && this.o.settings()) || {}).speech || {};
-    return { id: this.s.id, topic: this.s.topic, prompt: this.s.prompt, items: this.s.items, summary: summary(this.s, Date.now()), keys: KEYS, paused: this.paused, startedAt: this.s.startedAt, speech: sp };
+    const settings = this.o.settings?.() || {};
+    return { id: this.s.id, topic: this.s.topic, prompt: this.s.prompt, items: this.s.items, summary: summary(this.s, Date.now()), keys: KEYS, toggleKey: binding(settings.keys, 'study'), paused: this.paused, startedAt: this.s.startedAt, speech: settings.speech || {} };
   }
 
   push() { if (this.bar && !this.bar.isDestroyed()) this.bar.webContents.send('study:state', this.state()); }
