@@ -20,6 +20,7 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
+import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -821,7 +822,7 @@ class App {
     // text recognition: built in
     const ocrState = h('small', { class: 'addon-state' }, '');
     window.api.ocrStatus().then((st) => {
-      ocrState.textContent = st.installed ? 'Built in · English, German, Russian' : 'Language data missing – please reinstall StudyNotes';
+      ocrState.textContent = st.installed ? 'Built in · English, German, Russian' : OCR_DATA_ERROR;
     }, () => {});
 
     // handwriting to text: Windows (offline) or Google (online)

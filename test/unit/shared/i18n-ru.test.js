@@ -13,3 +13,10 @@ test('Russian dictionary: patterns and plurals', () => {
   assert.strictEqual(tr('Could not save: disk full'), 'Не удалось сохранить: disk full');
   assert.strictEqual(tr('My own notebook title'), 'My own notebook title');
 });
+
+test('Russian dictionary covers both OCR startup messages by exact text', () => {
+  const ru = require('../../../src/shared/i18n-ru');
+  const { OCR_DATA_ERROR } = require('../../../src/shared/ocr-errors');
+  assert.match(ru.words[OCR_DATA_ERROR], /переустановите StudyNotes/);
+  assert.match(ru.words['Text recognition did not answer – please try again'], /попробуйте ещё раз/);
+});
