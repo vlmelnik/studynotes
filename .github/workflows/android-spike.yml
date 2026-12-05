@@ -1,0 +1,39 @@
+# Phase 5b: builds the pen / PDF measurement app (spikes/android-ink) as a
+# debug APK. Download it from the run's artifacts and install it on the tablet.
+name: Android ink test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android/5b-ink-spike]
+    paths: ['spikes/android-ink/**', '.github/workflows/android-spike.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spikes/android-ink
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci --no-audit --no-fund
+      - run: node build.js
+      - run: npx cap add android && npx cap sync android
+      - name: Build the debug APK
+        run: cd android && ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studynotes-ink-test-apk
+          path: spikes/android-ink/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
