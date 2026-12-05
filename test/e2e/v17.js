@@ -650,6 +650,19 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     check('L: scanned PDF: text recognised into the search index, the page itself unchanged', /Kaution/.test(txt) && /Monatsende/.test(txt) && st.ocr === 1 && st.texts === 0, JSON.stringify(st));
     const rects = await ed(() => window.__app.active.findTextRects(0, 'Kaution'));
     check('L: the recognised word can be found on the page (search highlight / selection)', Array.isArray(rects) && rects.length >= 1, JSON.stringify(rects));
+    const failed = await ed(async () => {
+      const e = window.__app.active;
+      delete e.doc.ocr.main.pages[1];
+      e.doc.textIndexes.main.pages[1] = '';
+      window.__testApi.stub('ocr:recognize', () => { throw new Error('Text recognition data is missing or damaged – please reinstall StudyNotes'); });
+      try {
+        await e.runOcr('main');
+        return { showedError: [...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('please reinstall StudyNotes')), saved: !!e.doc.ocr.main.pages[1] };
+      } finally {
+        window.__testApi.unstub('ocr:recognize');
+      }
+    });
+    check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
   }
 
   // ===================================================================== Z. (local only) a real screenshot

@@ -6,15 +6,21 @@
 
 const fs = require('fs');
 const fsp = fs.promises;
+const { createHash } = require('crypto');
 const os = require('os');
 const path = require('path');
+const { OCR_DATA_ERROR } = require('../shared/ocr-errors');
 
 // tessdata "best_int" models (LSTM), gzip-compressed
 const FILES = [
-  { lang: 'eng', name: 'English', file: 'eng.traineddata.gz', size: 2952873 },
-  { lang: 'deu', name: 'Deutsch', file: 'deu.traineddata.gz', size: 1333102 },
-  { lang: 'rus', name: 'Русский', file: 'rus.traineddata.gz', size: 2679598 },
+  { lang: 'eng', name: 'English', file: 'eng.traineddata.gz', size: 2952873,
+    sha256: '45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91' },
+  { lang: 'deu', name: 'Deutsch', file: 'deu.traineddata.gz', size: 1333102,
+    sha256: '306c4280d0cbed46fbff727486bd43b92730181bae80f56941a091f363bdf28b' },
+  { lang: 'rus', name: 'Русский', file: 'rus.traineddata.gz', size: 2679598,
+    sha256: 'f51f5edc992249ff9b70a227b22f242dfa47b2b1bbc7ae0ea74908640c101f6a' },
 ];
+const STARTUP_TIMEOUT_MS = 30_000;
 
 // One reader with the three languages holds 100–140 MB (measured: 176 MB
 // for the process with one, 268 with two, 441 with four).
@@ -44,6 +50,7 @@ class Ocr {
     // as many as this computer carries – see readerCount
     this.max = maxWorkers ? Math.max(1, Math.min(MAX_READERS, maxWorkers)) : readerCount(os.availableParallelism ? os.availableParallelism() : os.cpus().length, os.freemem());
     this.make = createWorker || null; // (tests: a stand-in for the real reader)
+    this.verified = null;
     this.workers = []; // [{ w, busy }]
     this.starting = 0;
     this.langsKey = '';
@@ -52,14 +59,13 @@ class Ocr {
     this.idle = null;
   }
 
-  /** The languages whose data is there (all three in a complete install). */
-  async installed() {
-    const out = [];
-    for (const f of FILES) {
-      const st = await fsp.stat(path.join(this.bundledDir, f.file)).catch(() => null);
-      if (st && st.size === f.size) out.push(f.lang);
-    }
-    return out;
+  /** Verify the bundled data once and share the result with concurrent calls. */
+  installed() {
+    this.verified ??= Promise.all(FILES.map(async (f) => {
+      const data = await fsp.readFile(path.join(this.bundledDir, f.file)).catch(() => null);
+      return data && data.length === f.size && createHash('sha256').update(data).digest('hex') === f.sha256 ? f.lang : null;
+    })).then((langs) => langs.filter(Boolean));
+    return this.verified;
   }
 
   async status() {
@@ -75,6 +81,7 @@ class Ocr {
     if (path.resolve(this.dir) === path.resolve(this.bundledDir)) return; // (never the app's own data)
     for (const f of FILES) await fsp.rm(path.join(this.dir, f.file + '.part'), { force: true }).catch(() => {});
     for (const f of FILES) await fsp.rm(path.join(this.dir, f.file), { force: true }).catch(() => {});
+    await fsp.rm(path.join(this.dir, 'cache'), { recursive: true, force: true }).catch(() => {});
   }
 
   async newWorker(langs) {
@@ -82,10 +89,26 @@ class Ocr {
     const { createWorker } = require('tesseract.js');
     // The models ship locally. A shared unpacked cache lets one worker read
     // a file another is writing, and Tesseract can silently skip that language.
-    return createWorker(langs, 1 /* LSTM */, {
-      langPath: this.bundledDir, cacheMethod: 'none', gzip: true,
-      logger: () => {}, errorHandler: () => {},
+    // Tesseract 7 reports language and initialization errors to errorHandler
+    // without settling createWorker.
+    let onStartupError, timer, pending;
+    const failure = new Promise((_, reject) => {
+      onStartupError = reject;
+      timer = setTimeout(() => reject(new Error('OCR worker start timed out')), STARTUP_TIMEOUT_MS);
     });
+    try {
+      pending = createWorker(langs, 1 /* LSTM */, {
+        langPath: this.bundledDir, cacheMethod: 'none', gzip: true,
+        logger: () => {}, errorHandler: (err) => onStartupError?.(err),
+      });
+      return await Promise.race([pending, failure]);
+    } catch (cause) {
+      pending?.then((worker) => worker.terminate()).catch(() => {});
+      throw new Error(OCR_DATA_ERROR, { cause });
+    } finally {
+      clearTimeout(timer);
+      onStartupError = null;
+    }
   }
 
   /** Ends all readers (their memory is freed); waiting jobs are kept. */
@@ -105,8 +128,8 @@ class Ocr {
   recognize(image, langs) {
     // (queued in the order of the calls, whatever the file checks take)
     const queued = this.order.then(() => this.installed()).then((have) => {
-      const use = (langs && langs.length ? langs : have).filter((l) => have.includes(l));
-      if (!use.length) throw new Error('The text recognition data is missing – please reinstall StudyNotes');
+      const use = langs && langs.length ? [...langs] : FILES.map((f) => f.lang);
+      if (use.some((lang) => !have.includes(lang))) throw new Error(OCR_DATA_ERROR);
       let resolve, reject;
       const result = new Promise((a, b) => { resolve = a; reject = b; });
       this.jobs.push({ image, use, key: use.join('+'), resolve, reject });

@@ -11,6 +11,7 @@ import { TextBar, sizeControl, TEXT_SIZES } from './textbar.js';
 import { loadFormFields, signatureDialog, fillBar } from './fill-sign.js';
 import { PdfDoc, isCancel, Util } from './pdfdoc.js';
 import { recognizePage, ensureOcr, layoutFromOcr } from './ocr.js';
+import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 import { forgetLayouts } from './pdf-text.js';
 import { normalize, fold } from '../main/search.js';
 import { round2, BOX_SHAPES, LINE_SHAPES, mapCuts, strokeHit } from '../shared/geometry.js';
@@ -1656,6 +1657,11 @@ export class Editor {
           forgetLayouts(this.pages.filter((p) => p.kind === 'pdf' && (p.src || 'main') === src && p.pdfPage === n));
         } catch (err) {
           if (isCancel(err)) break;
+          if (errorText(err) === OCR_DATA_ERROR) {
+            failed++;
+            toast(OCR_DATA_ERROR, { error: true, timeout: 7000 });
+            break;
+          }
           console.error('OCR failed on page', n, err);
           if (++failed >= 3 && !found) { if (!auto) toast('Text recognition is not available: ' + (err.message || err), { error: true, timeout: 7000 }); break; }
         }

@@ -3,6 +3,7 @@
 // lines come back as normal text boxes in the closest font, size and colour.
 // Works for a lasso area or the whole page.
 import { googleLine } from '../shared/ocr-text.js';
+import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 import { splitColumns, justifiedLines, graphicMarks, besideMark, underlinedWords } from '../shared/scan-layout.js';
 import { toast, confirmDialog, errorText } from './ui.js';
 import { uid } from './tools.js';
@@ -41,7 +42,7 @@ export async function ensureEditable() {
 export async function ensureOcr() {
   const st = await window.api.ocrStatus();
   if (st.installed) return true;
-  toast('The text recognition data is missing – please reinstall StudyNotes', { error: true, timeout: 7000 });
+  toast(OCR_DATA_ERROR, { error: true, timeout: 7000 });
   return false;
 }
 

@@ -5,23 +5,94 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-test('1.7: text recognition data comes with the app (complete, no download)', async () => {
+test('1.7: text recognition data comes with the app (complete, no download)', async (t) => {
   const { Ocr, FILES } = require('../../../src/main/ocr');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ocr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ocr = new Ocr({ dir, bundledDir: path.join(__dirname, '..', '..', '..', 'assets', 'ocr') });
   const st = await ocr.status();
   assert.strictEqual(st.installed, true);
   assert.deepStrictEqual(st.langs, FILES.map((f) => f.lang));
   // language data an early 1.7 build downloaded into the app data is removed
   for (const f of FILES) fs.writeFileSync(path.join(dir, f.file), 'old');
+  fs.mkdirSync(path.join(dir, 'cache'));
+  fs.writeFileSync(path.join(dir, 'cache', 'deu.traineddata'), 'old');
   await ocr.forgetDownloaded();
   assert.deepStrictEqual(fs.readdirSync(dir), []);
   // a damaged install says so instead of failing somewhere later
   const broken = new Ocr({ dir, bundledDir: path.join(dir, 'missing') });
   assert.strictEqual((await broken.status()).installed, false);
   await assert.rejects(() => broken.recognize(Buffer.alloc(1), ['eng']), /reinstall/);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
+
+for (const [label, langs] of [['requested', ['deu', 'eng', 'rus']], ['default', undefined]]) {
+  test(`OCR rejects when a ${label} language is missing`, async (t) => {
+    const { ocr, st } = fakePool(1);
+    t.after(() => ocr.stop());
+    ocr.installed = async () => ['eng', 'rus'];
+    await assert.rejects(ocr.recognize(Buffer.alloc(1), langs), /reinstall StudyNotes/);
+    assert.deepStrictEqual(st.made, []);
+    assert.strictEqual((await ocr.recognize(Buffer.alloc(1), ['eng']))[0].text, 'job 0 by 0');
+  });
+}
+
+test('OCR rejects a same-size corrupt bundled model', async (t) => {
+  const { Ocr, FILES } = require('../../../src/main/ocr');
+  const bundledDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ocr-corrupt-'));
+  t.after(() => fs.rmSync(bundledDir, { recursive: true, force: true }));
+  for (const f of FILES) {
+    const model = path.join(bundledDir, f.file);
+    if (f.lang === 'deu') fs.writeFileSync(model, Buffer.alloc(f.size));
+    else fs.copyFileSync(path.join(__dirname, '../../../assets/ocr', f.file), model);
+  }
+  const ocr = new Ocr({ bundledDir });
+  const st = await ocr.status();
+  assert.strictEqual(st.installed, false);
+  assert.deepStrictEqual(st.langs, ['eng', 'rus']);
+  fs.copyFileSync(path.join(__dirname, '../../../assets/ocr/deu.traineddata.gz'), path.join(bundledDir, 'deu.traineddata.gz'));
+  await assert.rejects(ocr.recognize(Buffer.alloc(1), ['eng', 'deu']), /reinstall StudyNotes/);
+  assert.strictEqual((await new Ocr({ bundledDir }).status()).installed, true);
+});
+
+for (const failure of ['Tesseract error', 'timeout']) {
+  test(`OCR rejects a worker start on ${failure} and terminates a late worker`, async (t) => {
+    const { ocr } = fakePool(1);
+    t.after(() => ocr.stop());
+    ocr.make = null;
+    if (failure === 'timeout') t.mock.timers.enable({ apis: ['setTimeout'] });
+
+    let started, finishStart;
+    const starting = new Promise((resolve) => { started = resolve; });
+    t.mock.method(require('tesseract.js'), 'createWorker', (langs, _mode, options) => {
+      if (langs[0] === 'eng') {
+        started(options);
+        return new Promise((resolve) => { finishStart = resolve; });
+      }
+      return Promise.resolve({
+        recognize: async () => ({ data: { blocks: [] } }),
+        terminate: async () => {},
+      });
+    });
+
+    const first = ocr.recognize(Buffer.alloc(1), ['eng']);
+    const rejected = assert.rejects(first, /reinstall StudyNotes/);
+    const queued = ocr.recognize(Buffer.alloc(1), ['rus']);
+    const options = await starting;
+    if (failure === 'timeout') t.mock.timers.tick(30_000);
+    else options.errorHandler('Could not initialize Tesseract');
+    await Promise.race([
+      Promise.all([rejected, queued]),
+      new Promise((_, reject) => setImmediate(() => reject(new Error('Worker start left recognition pending')))),
+    ]);
+
+    let ended = false;
+    finishStart({ terminate: async () => { ended = true; } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(ended, true);
+
+    assert.deepStrictEqual(await queued, []);
+  });
+}
 
 test('OCR readers use the same bundled languages even with an incomplete cache', async (t) => {
   const { Ocr } = require('../../../src/main/ocr');
