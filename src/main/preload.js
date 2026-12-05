@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   ocrSpell: invoke('ocr:spell'),
   setTheme: invoke('app:setTheme'),
   onBeforeClose: (fn) => ipcRenderer.on('app:before-close', () => fn()),
+  setProKey: invoke('licence:set'),
   listFonts: invoke('fonts:list'),
   addFonts: invoke('fonts:add'),
   removeFont: invoke('fonts:remove'),

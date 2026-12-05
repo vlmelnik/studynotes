@@ -7,7 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
-import { setLang } from './i18n.js';
+import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
@@ -19,6 +19,32 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 
 class App {
+  /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
+  hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
+
+  // Settings → General: the StudyNotes Pro key and what it unlocks
+  proField() {
+    const st = h('small', { class: 'hint wrap' });
+    const show = (p) => {
+      p = p || {};
+      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
+        : p.pro ? tr('StudyNotes Pro is on') + (p.name ? ' – ' + p.name : '') + (p.expires ? ` (${tr('until')} ${p.expires})` : '')
+          : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}: ${tr(p.reason)}. ${tr('Free features only.')}`
+            : tr('Without a key: the free features. ');
+    };
+    show(this.info.pro);
+    const input = h('input', { type: 'text', class: 'ai-base no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', 'aria-label': 'StudyNotes Pro key', spellcheck: 'false' });
+    const apply = async () => {
+      const p = await window.api.setProKey(input.value);
+      this.settings.proKey = input.value.replace(/\s+/g, '');
+      this.info.pro = p;
+      show(p);
+      if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
+    };
+    return h('div', { class: 'field' }, h('span', {}, 'StudyNotes Pro'),
+      h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
+  }
+
   async init() {
     this.info = await window.api.info();
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
@@ -52,7 +78,7 @@ class App {
       if (running) window.api.studyToggle().catch((err) => toast(errorText(err), { error: true }));
       else startStudy(this.active && !this.active.isBoard ? this.active : null);
     });
-    if (this.settings.mcp) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
+    if (this.settings.mcp && this.hasPro()) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
     this.opening = new Set(); // rels being loaded right now
     this.active = null; // null = library
     this.loading = new Map();
@@ -457,6 +483,7 @@ class App {
     // Sections on the left, one shown at a time (built when first opened).
     const sections = [
       ['general', 'General', 'settings', () => [
+        this.proField(),
         h('div', { class: 'field' }, h('span', {}, 'Language'),
           h('div', { class: 'row' }, ...[['en', 'English'], ['ru', 'Русский']].map(([v, label]) => h('button', {
             class: `chip no-i18n${(s.lang || 'en') === v ? ' active' : ''}`, dataset: { lang: v },
@@ -564,7 +591,7 @@ class App {
         line(r.bridge === 'ok' && r.tools > 0, r.bridge === 'ok' ? `The bridge answers: ${r.tools} tools` : `The bridge: ${r.error || 'no answer'}`));
     };
     const claudeBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
+      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.hasPro()) { toast(tr('Part of StudyNotes Pro')); return; } this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
       h('ol', { class: 'steps' },
         h('li', {}, 'Switch it on (above).'),
         h('li', {}, 'Click "Connect Claude Desktop".'),
@@ -695,6 +722,7 @@ class App {
     for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => pick(key) }, h('b', {}, title), h('small', {}, sub)));
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
+      this.hasPro() ? null : h('div', { class: 'pro-note' }, h('b', {}, 'Part of StudyNotes Pro'), ' – ', h('span', {}, 'the AI assistant, the chat and "Claude writes the notes" need a Pro key (Settings → General).')),
       h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => { ai.enabled = v; save(); }, 'AI assistant'),
         h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
       status,
