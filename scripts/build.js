@@ -7,7 +7,17 @@ const root = path.join(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
 const pdfjs = path.join(root, 'node_modules', 'pdfjs-dist');
 
-async function build({ web = false, minify = false } = {}) {
+function rewriteWebIndexHtml(html) {
+  let replaced = false;
+  const out = String(html).replace(/(font-src\s+[^;"]+)/, (match) => {
+    replaced = true;
+    return /\bblob:/.test(match) ? match : `${match.trimEnd()} blob:`;
+  });
+  if (!replaced) throw new Error('Expected font-src CSP directive in src/renderer/index.html');
+  return out;
+}
+
+async function build({ web = false, minify = false, proOpen = false } = {}) {
   const outName = web ? 'dist-web' : 'dist';
   const dist = path.join(root, outName);
 
@@ -42,12 +52,18 @@ async function build({ web = false, minify = false } = {}) {
     outfile: path.join(dist, 'app.js'),
     sourcemap: true,
     minify,
-    define: web ? { __STUDYNOTES_VERSION__: JSON.stringify(pkg.version) } : undefined,
+    define: web ? {
+      __STUDYNOTES_VERSION__: JSON.stringify(pkg.version),
+      __STUDYNOTES_PRO_OPEN__: JSON.stringify(Boolean(proOpen)),
+    } : undefined,
     logLevel: 'warning',
   });
 
   if (!fs.existsSync(path.join(dist, 'app.css'))) fs.writeFileSync(path.join(dist, 'app.css'), '');
-  fs.copyFileSync(path.join(root, 'src', 'renderer', 'index.html'), path.join(dist, 'index.html'));
+  const indexSrc = path.join(root, 'src', 'renderer', 'index.html');
+  const indexDst = path.join(dist, 'index.html');
+  if (web) fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8')));
+  else fs.copyFileSync(indexSrc, indexDst);
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });
@@ -61,11 +77,12 @@ async function build({ web = false, minify = false } = {}) {
   console.log(`built ${outName}/`);
 }
 
-module.exports = { build };
+module.exports = { build, rewriteWebIndexHtml };
 
 if (require.main === module) {
   build({
     web: process.argv.includes('--web'),
     minify: process.argv.includes('--minify'),
+    proOpen: process.argv.includes('--pro-open') || process.env.STUDYNOTES_WEB_PRO_OPEN === '1',
   }).catch((err) => { console.error(err); process.exit(1); });
 }

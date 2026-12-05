@@ -58,6 +58,7 @@ export class LibraryView {
           this.cloudLabel = h('span', { class: 'cloud-label' }),
           this.cloudBtn = h('button', { class: 'icon-btn cloud-btn', title: 'Google Drive sync', html: icon('cloud', 20), onclick: () => this.app.cloudClick() }),
         ] : []),
+        ...(this.hasLocalTrash() ? [iconButton('trash', 'Trash', () => this.showTrash())] : []),
         iconButton('moon', 'Dark mode on / off', () => this.app.toggleDark()),
         iconButton('settings', 'Settings', () => this.app.showSettings())));
     this.grid = h('div', { class: 'lib-grid' });
@@ -347,12 +348,70 @@ export class LibraryView {
     } catch (err) { toast('Export failed: ' + err.message, { error: true }); }
   }
 
+  hasLocalTrash() {
+    return typeof window.api.listTrash === 'function';
+  }
+
   async remove(rel, name, isFolder) {
-    const ok = await confirmDialog(isFolder ? 'Delete folder' : 'Delete notebook',
-      `"${name}"${isFolder ? ' and everything in it' : ''} will be moved to the Recycle Bin.`, { okLabel: 'Delete', danger: true });
+    const msg = this.hasLocalTrash()
+      ? `"${name}"${isFolder ? ' and everything in it' : ''} will be moved to Trash. You can restore it from Trash later.`
+      : `"${name}"${isFolder ? ' and everything in it' : ''} will be moved to the Recycle Bin.`;
+    const ok = await confirmDialog(isFolder ? 'Delete folder' : 'Delete notebook', msg, { okLabel: 'Delete', danger: true });
     if (!ok) return;
     await this.app.closeNotebooksUnder(rel);
     try { await window.api.trash(rel); this.load(); } catch (err) { toast(err.message, { error: true }); }
+  }
+
+  async showTrash() {
+    if (!this.hasLocalTrash()) return;
+    const body = h('div', { class: 'trash-list' });
+    const render = async () => {
+      const items = await window.api.listTrash().catch(() => []);
+      body.replaceChildren();
+      if (!items.length) {
+        body.append(h('p', { class: 'hint' }, 'Trash is empty.'));
+        return;
+      }
+      for (const it of items) {
+        const where = it.originalPath && it.originalPath.includes('/') ? it.originalPath.slice(0, it.originalPath.lastIndexOf('/')) : 'Library';
+        const row = h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', gap: '12px' } },
+          h('div', { style: { minWidth: 0, flex: '1' } },
+            h('div', { style: { fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, it.title || it.name),
+            h('small', { class: 'hint' }, `${it.isFolder ? 'Folder' : 'Notebook'} · ${where}${it.deletedAt ? ' · ' + formatDate(it.deletedAt) : ''}`)),
+          h('div', { class: 'row', style: { gap: '6px', flexShrink: '0' } },
+            h('button', { class: 'btn small', onclick: async () => {
+              try {
+                await window.api.restoreTrash(it.id);
+                toast(`Restored "${it.title || it.name}"`);
+                this.load();
+                await render();
+              } catch (err) { toast(err.message, { error: true }); }
+            } }, 'Restore'),
+            h('button', { class: 'btn small btn-danger', onclick: async () => {
+              const ok = await confirmDialog('Delete permanently', `"${it.title || it.name}" will be deleted permanently and cannot be recovered.`, { okLabel: 'Delete permanently', danger: true });
+              if (!ok) return;
+              try { await window.api.deleteTrashItem(it.id); await render(); } catch (err) { toast(err.message, { error: true }); }
+            } }, 'Delete')));
+        body.append(row);
+      }
+    };
+    await render();
+    modal({
+      title: 'Trash',
+      body,
+      actions: [
+        { label: 'Empty Trash', danger: true, result: 'empty' },
+        { label: 'Close', primary: true, result: null },
+      ],
+      onClose: async (v) => {
+        if (v !== 'empty') return;
+        const items = await window.api.listTrash().catch(() => []);
+        if (!items.length) return;
+        const ok = await confirmDialog('Empty Trash', `Permanently delete ${items.length} item${items.length === 1 ? '' : 's'} in Trash? This cannot be undone.`, { okLabel: 'Empty Trash', danger: true });
+        if (!ok) return;
+        try { await window.api.emptyTrash(); toast('Trash emptied'); } catch (err) { toast(err.message, { error: true }); }
+      },
+    });
   }
 
   async runSearch() {

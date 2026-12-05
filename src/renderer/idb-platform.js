@@ -3,15 +3,136 @@
 // Keeps src/platform/memory.js pure (zero DOM/IDB dependencies) and inherits
 // its full PlatformFs contract (path normalization, error codes, atomic writes,
 // MD5/SHA hashing). On start-up, all stored files and folders are hydrated into
-// memory; every mutating fs call runs on the memory store first and commits the
-// exact key diff in a single IndexedDB readwrite transaction before resolving.
+// memory; every mutating fs call stages its changes against a shadow copy,
+// commits the exact key diff in a single IndexedDB readwrite transaction, and
+// publishes to live memory only after the transaction commits.
 
 import memoryMod from '../platform/memory.js';
-import paths from '../shared/paths.js';
 
 const { createMemoryPlatform } = memoryMod;
 const FILES_STORE = 'files';
 const DIRS_STORE = 'dirs';
+
+// Fallback in-context registry of active writers per IndexedDB instance when
+// navigator.locks is unavailable (e.g. non-secure HTTP origins or Node tests).
+const activeWritersByIdb = new WeakMap();
+
+function readOnlyError() {
+  const err = new Error('StudyNotes is open in another tab. This tab is read-only.');
+  err.code = 'EROFS';
+  return err;
+}
+
+function closedError() {
+  const err = new Error('IndexedDB platform is closed.');
+  err.code = 'ECLOSED';
+  return err;
+}
+
+async function acquireWriterLock(indexedDB, dbName, locks, BroadcastChannelCtor) {
+  const lockName = `studynotes-writer:${dbName}`;
+  if (locks && typeof locks.request === 'function') {
+    // Allow any synchronous close() in the same turn to finish releasing its lock.
+    await Promise.resolve();
+    return new Promise((resolve, reject) => {
+      let releaseHold = null;
+      let settled = false;
+      const reqPromise = locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+        if (!lock) {
+          if (!settled) {
+            settled = true;
+            resolve({ acquired: false, release: () => Promise.resolve() });
+          }
+          return;
+        }
+        return new Promise((releaseLock) => {
+          releaseHold = releaseLock;
+          if (!settled) {
+            settled = true;
+            resolve({
+              acquired: true,
+              release: () => {
+                if (releaseHold) {
+                  const fn = releaseHold;
+                  releaseHold = null;
+                  fn();
+                }
+                return Promise.resolve(reqPromise).catch(() => {});
+              },
+            });
+          }
+        });
+      });
+      Promise.resolve(reqPromise).catch((err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+    });
+  }
+
+  let writers = activeWritersByIdb.get(indexedDB);
+  if (!writers) {
+    writers = new Set();
+    activeWritersByIdb.set(indexedDB, writers);
+  }
+  if (writers.has(dbName)) {
+    return { acquired: false, release: () => {} };
+  }
+  writers.add(dbName);
+
+  let channel = null;
+  if (typeof BroadcastChannelCtor === 'function') {
+    const myId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      channel = new BroadcastChannelCtor(lockName);
+      const otherAlive = await new Promise((resolve) => {
+        let done = false;
+        const finish = (alive) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(alive);
+        };
+        const timer = setTimeout(() => finish(false), 80);
+        channel.onmessage = (ev) => {
+          const msg = ev && ev.data;
+          if (!msg || msg.id === myId) return;
+          if (msg.type === 'pong') finish(true);
+        };
+        channel.postMessage({ type: 'ping', id: myId });
+      });
+      if (otherAlive) {
+        try { channel.close(); } catch { /* ignore */ }
+        writers.delete(dbName);
+        return { acquired: false, release: () => {} };
+      }
+      channel.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (msg && msg.type === 'ping' && msg.id !== myId) {
+          try { channel.postMessage({ type: 'pong', id: myId }); } catch { /* ignore */ }
+        }
+      };
+    } catch {
+      if (channel) { try { channel.close(); } catch { /* ignore */ } channel = null; }
+    }
+  }
+
+  let released = false;
+  return {
+    acquired: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      writers.delete(dbName);
+      if (channel) {
+        try { channel.close(); } catch { /* ignore */ }
+        channel = null;
+      }
+    },
+  };
+}
 
 function toUint8Array(data) {
   if (data instanceof Uint8Array) return data;
@@ -39,15 +160,32 @@ function readAllStore(db, storeName) {
     const store = tx.objectStore(storeName);
     let keys = null;
     let vals = null;
+    let settled = false;
+    let reqError = null;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     const keysReq = store.getAllKeys();
     const valsReq = store.getAll();
     keysReq.onsuccess = () => { keys = keysReq.result; };
-    keysReq.onerror = () => reject(keysReq.error || new Error(`Failed to read keys from ${storeName}`));
+    keysReq.onerror = () => {
+      if (!reqError && keysReq.error) reqError = keysReq.error;
+      fail(keysReq.error || new Error(`Failed to read keys from ${storeName}`));
+    };
     valsReq.onsuccess = () => { vals = valsReq.result; };
-    valsReq.onerror = () => reject(valsReq.error || new Error(`Failed to read values from ${storeName}`));
-    tx.oncomplete = () => resolve([keys || [], vals || []]);
-    tx.onerror = () => reject(tx.error || new Error(`IndexedDB read transaction failed on ${storeName}`));
-    tx.onabort = () => reject(tx.error || new Error(`IndexedDB read transaction aborted on ${storeName}`));
+    valsReq.onerror = () => {
+      if (!reqError && valsReq.error) reqError = valsReq.error;
+      fail(valsReq.error || new Error(`Failed to read values from ${storeName}`));
+    };
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve([keys || [], vals || []]);
+    };
+    tx.onerror = () => fail(tx.error || reqError || new Error(`IndexedDB read transaction failed on ${storeName}`));
+    tx.onabort = () => fail(tx.error || reqError || new Error(`IndexedDB read transaction aborted on ${storeName}`));
   });
 }
 
@@ -57,60 +195,107 @@ function commitDiff(db, { putFiles = [], delFiles = [], putDirs = [], delDirs = 
     const tx = db.transaction([FILES_STORE, DIRS_STORE], 'readwrite');
     const fStore = tx.objectStore(FILES_STORE);
     const dStore = tx.objectStore(DIRS_STORE);
-    for (const key of delFiles) fStore.delete(key);
-    for (const [key, val] of putFiles) fStore.put({ data: val.data, mtimeMs: val.mtimeMs }, key);
-    for (const key of delDirs) dStore.delete(key);
-    for (const [key, val] of putDirs) dStore.put({ mtimeMs: val.mtimeMs }, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('IndexedDB write transaction failed'));
-    tx.onabort = () => reject(tx.error || new Error('IndexedDB write transaction aborted'));
+    let settled = false;
+    let reqError = null;
+    const watch = (req) => {
+      if (req && typeof req === 'object') {
+        req.onerror = () => { if (!reqError && req.error) reqError = req.error; };
+      }
+    };
+    for (const key of delFiles) watch(fStore.delete(key));
+    for (const [key, val] of putFiles) watch(fStore.put({ data: val.data, mtimeMs: val.mtimeMs }, key));
+    for (const key of delDirs) watch(dStore.delete(key));
+    for (const [key, val] of putDirs) watch(dStore.put({ mtimeMs: val.mtimeMs }, key));
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    tx.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(tx.error || reqError || new Error('IndexedDB write transaction failed'));
+    };
+    tx.onabort = () => {
+      if (settled) return;
+      settled = true;
+      reject(tx.error || reqError || new Error('IndexedDB write transaction aborted'));
+    };
   });
 }
 
-function ancestorDirs(dirPath) {
-  if (!dirPath) return [];
-  const segs = dirPath.split('/');
-  const out = [];
-  for (let i = 1; i <= segs.length; i++) out.push(segs.slice(0, i).join('/'));
-  return out;
+function computeDiff(live, staged) {
+  const delFiles = [];
+  const putFiles = [];
+  const delDirs = [];
+  const putDirs = [];
+  for (const k of live._files.keys()) {
+    if (!staged._files.has(k)) delFiles.push(k);
+  }
+  for (const [k, v] of staged._files.entries()) {
+    if (!live._files.has(k) || live._files.get(k) !== v) putFiles.push([k, v]);
+  }
+  for (const k of live._dirs.keys()) {
+    if (!staged._dirs.has(k)) delDirs.push(k);
+  }
+  for (const [k, v] of staged._dirs.entries()) {
+    if (!live._dirs.has(k) || live._dirs.get(k) !== v) putDirs.push([k, v]);
+  }
+  return { putFiles, delFiles, putDirs, delDirs };
 }
 
-function keysUnder(map, prefix) {
-  const out = [];
-  for (const k of map.keys()) {
-    if (k === prefix || k.startsWith(prefix + '/')) out.push(k);
-  }
-  return out;
+function applyDiff(live, { putFiles, delFiles, putDirs, delDirs }) {
+  for (const k of delFiles) live._files.delete(k);
+  for (const [k, v] of putFiles) live._files.set(k, v);
+  for (const k of delDirs) live._dirs.delete(k);
+  for (const [k, v] of putDirs) live._dirs.set(k, v);
 }
 
 /**
  * Open an IndexedDB-backed Platform adapter layered over createMemoryPlatform.
+ * Enforces a single active writer per database for the whole session via the
+ * Web Locks API (with BroadcastChannel + in-context fallback). A second adapter
+ * on the same database opens read-only (`readOnly: true`) and rejects writes.
  * Falls back to an unpersisted memory platform if IndexedDB is unavailable.
  */
 export async function openIndexedDbPlatform({
   dbName = 'studynotes-library',
   indexedDB = globalThis.indexedDB,
+  locks = globalThis.navigator && globalThis.navigator.locks,
+  BroadcastChannel: BroadcastChannelCtor = globalThis.BroadcastChannel,
   now,
   uuid,
 } = {}) {
   const mem = createMemoryPlatform({ now, uuid });
-  if (!indexedDB) return { ...mem, close: () => {} };
+  if (!indexedDB) return { ...mem, readOnly: false, close: () => {} };
 
-  const db = await openDatabase(indexedDB, dbName);
-  const [[dirKeys, dirVals], [fileKeys, fileVals]] = await Promise.all([
-    readAllStore(db, DIRS_STORE),
-    readAllStore(db, FILES_STORE),
-  ]);
-  for (let i = 0; i < dirKeys.length; i++) {
-    const val = dirVals[i];
-    if (typeof dirKeys[i] === 'string' && val) mem._dirs.set(dirKeys[i], { mtimeMs: Number(val.mtimeMs) || 0 });
-  }
-  for (let i = 0; i < fileKeys.length; i++) {
-    const val = fileVals[i];
-    if (typeof fileKeys[i] === 'string' && val) {
-      mem._files.set(fileKeys[i], { data: toUint8Array(val.data), mtimeMs: Number(val.mtimeMs) || 0 });
+  const writerLock = await acquireWriterLock(indexedDB, dbName, locks, BroadcastChannelCtor);
+  const readOnly = !writerLock.acquired;
+
+  let db;
+  try {
+    db = await openDatabase(indexedDB, dbName);
+    const [[dirKeys, dirVals], [fileKeys, fileVals]] = await Promise.all([
+      readAllStore(db, DIRS_STORE),
+      readAllStore(db, FILES_STORE),
+    ]);
+    for (let i = 0; i < dirKeys.length; i++) {
+      const val = dirVals[i];
+      if (typeof dirKeys[i] === 'string' && val) mem._dirs.set(dirKeys[i], { mtimeMs: Number(val.mtimeMs) || 0 });
     }
+    for (let i = 0; i < fileKeys.length; i++) {
+      const val = fileVals[i];
+      if (typeof fileKeys[i] === 'string' && val) {
+        mem._files.set(fileKeys[i], { data: toUint8Array(val.data), mtimeMs: Number(val.mtimeMs) || 0 });
+      }
+    }
+  } catch (err) {
+    if (db) { try { db.close(); } catch { /* ignore */ } }
+    writerLock.release();
+    throw err;
   }
+
+  let closed = false;
 
   // Serialize mutating ops so memory state and IndexedDB transactions stay in strict lockstep.
   let queue = Promise.resolve();
@@ -120,13 +305,20 @@ export async function openIndexedDbPlatform({
     return run;
   };
 
-  const newAncestors = (dirPath, existingDirs) => {
-    const added = [];
-    for (const d of ancestorDirs(dirPath)) {
-      if (!existingDirs.has(d) && mem._dirs.has(d)) added.push([d, mem._dirs.get(d)]);
-    }
-    return added;
-  };
+  // Stage mutations against a shadow copy of mem, commit the net diff to
+  // IndexedDB in one transaction, and publish to live memory only on commit.
+  const stageAndCommit = (fn) => enqueue(async () => {
+    if (readOnly) throw readOnlyError();
+    if (closed) throw closedError();
+    const staged = createMemoryPlatform({ now: mem.now, uuid: mem.uuid });
+    for (const [k, v] of mem._files.entries()) staged._files.set(k, v);
+    for (const [k, v] of mem._dirs.entries()) staged._dirs.set(k, v);
+    const result = await fn(staged.fs);
+    const diff = computeDiff(mem, staged);
+    await commitDiff(db, diff);
+    applyDiff(mem, diff);
+    return result;
+  });
 
   const fs = {
     readFile: (p) => mem.fs.readFile(p),
@@ -135,91 +327,26 @@ export async function openIndexedDbPlatform({
     stat: (p) => mem.fs.stat(p),
     md5File: (p) => mem.fs.md5File(p),
 
-    writeAtomic: (p, data) => enqueue(async () => {
-      const n = paths.normalize(p);
-      const parent = n ? paths.dirname(n) : '';
-      const beforeDirs = new Set(ancestorDirs(parent).filter((d) => mem._dirs.has(d)));
-      await mem.fs.writeAtomic(p, data);
-      await commitDiff(db, {
-        putFiles: [[n, mem._files.get(n)]],
-        putDirs: newAncestors(parent, beforeDirs),
-      });
-    }),
-
-    mkdirp: (p) => enqueue(async () => {
-      const n = paths.normalize(p);
-      const beforeDirs = new Set(ancestorDirs(n).filter((d) => mem._dirs.has(d)));
-      await mem.fs.mkdirp(p);
-      await commitDiff(db, { putDirs: newAncestors(n, beforeDirs) });
-    }),
-
-    mkdir: (p) => enqueue(async () => {
-      const n = paths.normalize(p);
-      await mem.fs.mkdir(p);
-      await commitDiff(db, { putDirs: [[n, mem._dirs.get(n)]] });
-    }),
-
-    removeFile: (p) => enqueue(async () => {
-      const n = paths.normalize(p);
-      const existed = mem._files.has(n);
-      await mem.fs.removeFile(p);
-      if (existed) await commitDiff(db, { delFiles: [n] });
-    }),
-
-    removeEmptyDir: (p) => enqueue(async () => {
-      const n = paths.normalize(p);
-      await mem.fs.removeEmptyDir(p);
-      await commitDiff(db, { delDirs: [n] });
-    }),
-
-    remove: (p) => enqueue(async () => {
-      const n = paths.normalize(p);
-      const oldFiles = n ? keysUnder(mem._files, n) : [];
-      const oldDirs = n ? keysUnder(mem._dirs, n) : [];
-      await mem.fs.remove(p);
-      await commitDiff(db, { delFiles: oldFiles, delDirs: oldDirs });
-    }),
-
-    rename: (from, to) => enqueue(async () => {
-      const a = paths.normalize(from);
-      const b = paths.normalize(to);
-      const oldFiles = a ? keysUnder(mem._files, a) : [];
-      const oldDirs = a ? keysUnder(mem._dirs, a) : [];
-      const parentB = b ? paths.dirname(b) : '';
-      const beforeParentDirs = new Set(ancestorDirs(parentB).filter((d) => mem._dirs.has(d)));
-      await mem.fs.rename(from, to);
-      const newFileKeys = new Set(keysUnder(mem._files, b));
-      const newDirKeys = new Set(keysUnder(mem._dirs, b));
-      const putFiles = [...newFileKeys].map((k) => [k, mem._files.get(k)]);
-      const putDirs = [
-        ...newAncestors(parentB, beforeParentDirs),
-        ...[...newDirKeys].map((k) => [k, mem._dirs.get(k)]),
-      ];
-      await commitDiff(db, {
-        delFiles: oldFiles.filter((k) => !newFileKeys.has(k)),
-        delDirs: oldDirs.filter((k) => !newDirKeys.has(k)),
-        putFiles,
-        putDirs,
-      });
-    }),
-
-    copy: (from, to) => enqueue(async () => {
-      const b = paths.normalize(to);
-      const parentB = b ? paths.dirname(b) : '';
-      const beforeParentDirs = new Set(ancestorDirs(parentB).filter((d) => mem._dirs.has(d)));
-      await mem.fs.copy(from, to);
-      const putFiles = keysUnder(mem._files, b).map((k) => [k, mem._files.get(k)]);
-      const putDirs = [
-        ...newAncestors(parentB, beforeParentDirs),
-        ...keysUnder(mem._dirs, b).map((k) => [k, mem._dirs.get(k)]),
-      ];
-      await commitDiff(db, { putFiles, putDirs });
-    }),
+    writeAtomic: (p, data) => stageAndCommit((txFs) => txFs.writeAtomic(p, data)),
+    mkdirp: (p) => stageAndCommit((txFs) => txFs.mkdirp(p)),
+    mkdir: (p) => stageAndCommit((txFs) => txFs.mkdir(p)),
+    removeFile: (p) => stageAndCommit((txFs) => txFs.removeFile(p)),
+    removeEmptyDir: (p) => stageAndCommit((txFs) => txFs.removeEmptyDir(p)),
+    remove: (p) => stageAndCommit((txFs) => txFs.remove(p)),
+    rename: (from, to) => stageAndCommit((txFs) => txFs.rename(from, to)),
+    copy: (from, to) => stageAndCommit((txFs) => txFs.copy(from, to)),
+    batch: (fn) => stageAndCommit(fn),
   };
 
   return {
     ...mem,
     fs,
-    close: () => db.close(),
+    readOnly,
+    close: () => {
+      if (closed) return Promise.resolve();
+      closed = true;
+      try { db.close(); } catch { /* ignore */ }
+      return Promise.resolve(writerLock.release());
+    },
   };
 }

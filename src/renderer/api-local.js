@@ -11,7 +11,8 @@ import capabilitiesMod from '../shared/capabilities.js';
 import shortcutsMod from '../shared/shortcuts.js';
 import speechModelsMod from '../shared/speech-models.js';
 import fontsMod from '../shared/fonts.js';
-import { setLibUrlResolver } from './lib-url.js';
+import licenceMod from '../shared/licence.js';
+import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform } from './idb-platform.js';
 
 const { Library } = libraryMod;
@@ -20,9 +21,12 @@ const { allOffCapabilities } = capabilitiesMod;
 const { bindingError } = shortcutsMod;
 const { speechInfoPayload } = speechModelsMod;
 const { USER_FILE } = fontsMod;
+const { licenceState } = licenceMod;
 
 const SETTINGS_FILE = 'settings.json';
 const CHATS_FILE = 'chats.json';
+const TRASH_DIR = '.trash';
+const TRASH_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const MAX_CHATS = 300;
 const DEFAULT_MAX_BLOB_ENTRIES = 200;
 const DEFAULT_MAX_BLOB_BYTES = 128 * 1024 * 1024;
@@ -92,7 +96,38 @@ export class BlobUrlStore {
     this.maxEntries = Math.max(1, maxEntries);
     this.maxBytes = Math.max(1, maxBytes);
     this.entries = new Map(); // normalized library path -> { url, size, mtimeMs, kind }
+    this.pinnedPrefixes = new Set(); // normalized notebook paths whose URLs cannot be evicted while open
     this.totalBytes = 0;
+  }
+
+  isPinned(fullPath) {
+    if (!fullPath || !this.pinnedPrefixes.size) return false;
+    for (const prefix of this.pinnedPrefixes) {
+      if (fullPath === prefix || fullPath.startsWith(prefix + '/')) return true;
+    }
+    return false;
+  }
+
+  setPinnedPrefixes(prefixes) {
+    const next = new Set();
+    for (const p of prefixes || []) {
+      const n = normalizeRel(p);
+      if (n) next.add(n);
+    }
+    const removed = [];
+    for (const prev of this.pinnedPrefixes) {
+      if (!next.has(prev)) removed.push(prev);
+    }
+    this.pinnedPrefixes = next;
+    for (const prev of removed) {
+      const slash = prev + '/';
+      for (const [k, entry] of [...this.entries.entries()]) {
+        if (entry.kind !== 'cover' && !this.isPinned(k) && (k === prev || k.startsWith(slash))) {
+          this._revokeEntry(k, entry);
+        }
+      }
+    }
+    this._evict(null);
   }
 
   get(fullPath) {
@@ -173,6 +208,14 @@ export class BlobUrlStore {
       if (prev) this._revokeEntry(k, prev);
       this.entries.set(k, entry);
     }
+    if (this.pinnedPrefixes.size) {
+      const nextPinned = new Set();
+      for (const p of this.pinnedPrefixes) {
+        if (p === oldPrefix || p.startsWith(slash)) nextPinned.add(newPrefix + p.slice(oldPrefix.length));
+        else nextPinned.add(p);
+      }
+      this.pinnedPrefixes = nextPinned;
+    }
   }
 
   pruneKind(kind, keepPaths) {
@@ -182,6 +225,7 @@ export class BlobUrlStore {
   }
 
   dispose() {
+    this.pinnedPrefixes.clear();
     for (const [k, entry] of [...this.entries.entries()]) this._revokeEntry(k, entry);
   }
 
@@ -194,7 +238,7 @@ export class BlobUrlStore {
   _evict(keepKey) {
     for (const [k, entry] of [...this.entries.entries()]) {
       if (this.entries.size <= this.maxEntries && this.totalBytes <= this.maxBytes) break;
-      if (k === keepKey) continue;
+      if (k === keepKey || this.isPinned(k)) continue;
       this._revokeEntry(k, entry);
     }
   }
@@ -253,6 +297,39 @@ async function readJsonFile(fs, file, fallback) {
   }
 }
 
+function runFsBatch(fs, fn) {
+  return typeof fs.batch === 'function' ? fs.batch(fn) : fn(fs);
+}
+
+async function uniquePathInDir(fs, dir, name) {
+  const base = String(name || 'Untitled').trim() || 'Untitled';
+  let candidate = base;
+  let i = 2;
+  while (await fs.stat(paths.join(dir, candidate)).catch(() => null)) {
+    candidate = `${base} (${i++})`;
+  }
+  return paths.join(dir, candidate);
+}
+
+async function canRestoreIntoParent(fs, parent) {
+  if (!parent) return true;
+  const segs = parent.split('/');
+  for (let i = 1; i <= segs.length; i++) {
+    const p = segs.slice(0, i).join('/');
+    const st = await fs.stat(p).catch(() => null);
+    if (!st) continue;
+    if (!st.dir) return false;
+    if (await fs.stat(paths.join(p, 'notebook.json')).catch(() => null)) return false;
+  }
+  return true;
+}
+
+function assertTrashId(id) {
+  const s = String(id || '');
+  if (!TRASH_ID.test(s)) throw new Error('Invalid trash id');
+  return s;
+}
+
 // ---------- Local API factory ----------
 
 /**
@@ -266,7 +343,8 @@ export async function createLocalApi({
   platformName = 'web',
   libraryLabel = 'Browser storage',
   capabilities = null,
-  pro = { pro: true, reason: 'test build' },
+  pro = null,
+  proOpen = false,
   test = false,
   agreementTest = false,
   blobUrlApi = globalThis.URL,
@@ -278,14 +356,18 @@ export async function createLocalApi({
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
   const library = new Library(platform);
-  await library.ensureRoot();
+  if (!platform.readOnly) await library.ensureRoot();
 
   const blobs = new BlobUrlStore(platform.fs, {
     blobUrlApi,
     maxEntries: maxBlobEntries,
     maxBytes: maxBlobBytes,
   });
+  const updateOpenNotebooks = (list) => {
+    blobs.setPinnedPrefixes(Array.isArray(list) ? list : []);
+  };
   setLibUrlResolver((rel, file) => blobs.get(resolveLibPath(rel, file)));
+  setOpenLibNotebooksHandler(updateOpenNotebooks);
 
   // Settings (persisted in stateFs, separate from the library folder).
   let settings = await readJsonFile(appStateFs, SETTINGS_FILE, {});
@@ -337,7 +419,12 @@ export async function createLocalApi({
   const noopListener = () => {};
 
   const caps = { ...allOffCapabilities(), ...(capabilities || {}) };
-  let openNotebooks = new Set();
+  const stableVersion = String(version || '0.0.0').replace(/-.*$/, '') || '0.0.0';
+  const proState = () => {
+    if (pro && typeof pro === 'object') return { ...pro };
+    if (proOpen) return { pro: true, reason: 'test build' };
+    return licenceState({ version: stableVersion, key: settings.proKey || '', verified: false });
+  };
 
   async function warmNotebookSources(rel, nb) {
     const files = new Set();
@@ -368,7 +455,7 @@ export async function createLocalApi({
       capabilities: { ...caps },
       test: !!test,
       agreementTest: !!agreementTest,
-      pro: { ...pro },
+      pro: proState(),
     }),
     setSettings: (partial) => updateSettings(partial),
     setTheme: async (pref) => {
@@ -439,9 +526,80 @@ export async function createLocalApi({
     },
     duplicate: (rel) => library.duplicateNotebook(rel),
     trash: async (rel) => {
+      if (library.isRoot(rel)) throw new Error('Cannot delete the library root');
       const norm = normalizeRel(rel);
-      await library.remove(rel);
+      await runFsBatch(platform.fs, async (fs) => {
+        const st = await fs.stat(norm);
+        if (!st) return;
+        const nbFile = paths.join(norm, 'notebook.json');
+        const isNb = !!(await fs.stat(nbFile).catch(() => null));
+        let title = paths.basename(norm);
+        if (isNb) {
+          const nb = await readJsonFile(fs, nbFile, null);
+          if (nb && nb.title) title = nb.title;
+        }
+        const id = `${platform.now()}-${platform.randomHex(6)}`;
+        const entryDir = paths.join(TRASH_DIR, id);
+        await fs.rename(norm, paths.join(entryDir, 'item'));
+        await fs.writeAtomic(paths.join(entryDir, 'meta.json'), JSON.stringify({
+          id,
+          originalPath: norm,
+          name: paths.basename(norm),
+          title,
+          isFolder: !isNb,
+          deletedAt: platform.now(),
+        }));
+      });
+      if (typeof library._invalidateCacheUnder === 'function') library._invalidateCacheUnder(norm);
       blobs.revokePrefix(norm);
+    },
+    listTrash: async () => {
+      const entries = await platform.fs.list(TRASH_DIR).catch(() => []);
+      const out = [];
+      for (const e of entries) {
+        if (!e.dir || !TRASH_ID.test(e.name)) continue;
+        const entryDir = paths.join(TRASH_DIR, e.name);
+        const itemStat = await platform.fs.stat(paths.join(entryDir, 'item')).catch(() => null);
+        if (!itemStat) continue;
+        const meta = await readJsonFile(platform.fs, paths.join(entryDir, 'meta.json'), null);
+        if (!meta || typeof meta !== 'object') continue;
+        out.push({
+          id: e.name,
+          originalPath: String(meta.originalPath || meta.name || e.name),
+          name: String(meta.name || paths.basename(String(meta.originalPath || e.name))),
+          title: String(meta.title || meta.name || e.name),
+          isFolder: !!meta.isFolder,
+          deletedAt: Number(meta.deletedAt) || 0,
+        });
+      }
+      out.sort((a, b) => b.deletedAt - a.deletedAt);
+      return out;
+    },
+    restoreTrash: async (id) => {
+      const safeId = assertTrashId(id);
+      return runFsBatch(platform.fs, async (fs) => {
+        const entryDir = paths.join(TRASH_DIR, safeId);
+        const itemPath = paths.join(entryDir, 'item');
+        const itemStat = await fs.stat(itemPath);
+        if (!itemStat) throw Object.assign(new Error('Trash item not found'), { code: 'ENOENT' });
+        const meta = await readJsonFile(fs, paths.join(entryDir, 'meta.json'), {});
+        const orig = meta && meta.originalPath ? normalizeRel(meta.originalPath) : '';
+        const origParent = orig ? paths.dirname(orig) : '';
+        const parent = (await canRestoreIntoParent(fs, origParent)) ? origParent : '';
+        if (parent) await fs.mkdirp(parent);
+        const name = (meta && meta.name) || (orig ? paths.basename(orig) : 'Restored');
+        const target = await uniquePathInDir(fs, parent, name);
+        await fs.rename(itemPath, target);
+        await fs.remove(entryDir);
+        return target;
+      });
+    },
+    deleteTrashItem: async (id) => {
+      const safeId = assertTrashId(id);
+      await platform.fs.remove(paths.join(TRASH_DIR, safeId));
+    },
+    emptyTrash: async () => {
+      await platform.fs.remove(TRASH_DIR);
     },
     search: () => notSupported('search'),
 
@@ -511,17 +669,7 @@ export async function createLocalApi({
     cloudSignOut: () => notSupported('cloudSignOut'),
     cloudSync: () => notSupported('cloudSync'),
     cloudOpenNotebooks: async (list) => {
-      const next = new Set(Array.isArray(list) ? list.map(normalizeRel).filter(Boolean) : []);
-      for (const prev of openNotebooks) {
-        if (!next.has(prev)) {
-          // Revoke non-cover blob URLs for notebooks that were closed.
-          const slash = prev + '/';
-          for (const [k, entry] of [...blobs.entries.entries()]) {
-            if (entry.kind !== 'cover' && (k === prev || k.startsWith(slash))) blobs.revoke(k);
-          }
-        }
-      }
-      openNotebooks = next;
+      updateOpenNotebooks(list);
     },
 
     // ---------- Recognition (OCR, handwriting, spelling) ----------
@@ -590,7 +738,13 @@ export async function createLocalApi({
       }
     },
     pathForFile: () => '',
-    setProKey: async () => ({ ...pro }),
+    setProKey: async (key) => {
+      if (!pro && !proOpen) {
+        const cleaned = String(key || '').replace(/\s+/g, '');
+        await updateSettings({ proKey: cleaned });
+      }
+      return proState();
+    },
     listFonts: async () => {
       const entries = await platform.fs.list('.fonts').catch(() => []);
       const files = entries
@@ -705,6 +859,7 @@ export async function createLocalApi({
   };
 
   const dispose = () => {
+    setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);
     for (const set of Object.values(listeners)) set.clear();
@@ -719,9 +874,22 @@ export async function createLocalApi({
  */
 export async function installWebApi(opts = {}) {
   const [platform, statePlatform] = await Promise.all([
-    openIndexedDbPlatform({ dbName: opts.libraryDbName || 'studynotes-library' }),
-    openIndexedDbPlatform({ dbName: opts.stateDbName || 'studynotes-state' }),
+    openIndexedDbPlatform({
+      dbName: opts.libraryDbName || 'studynotes-library',
+      indexedDB: opts.indexedDB,
+      locks: opts.locks,
+    }),
+    openIndexedDbPlatform({
+      dbName: opts.stateDbName || 'studynotes-state',
+      indexedDB: opts.indexedDB,
+      locks: opts.locks,
+    }),
   ]);
+  if (platform.readOnly || statePlatform.readOnly) {
+    platform.close();
+    statePlatform.close();
+    return { readOnly: true, api: null, platform: null, statePlatform: null, dispose: () => {} };
+  }
   const local = await createLocalApi({
     ...opts,
     platform,
@@ -736,5 +904,5 @@ export async function installWebApi(opts = {}) {
   if (typeof globalThis.window.addEventListener === 'function') {
     globalThis.window.addEventListener('pagehide', cleanup, { once: true });
   }
-  return { ...local, platform, statePlatform, dispose: cleanup };
+  return { ...local, readOnly: false, platform, statePlatform, dispose: cleanup };
 }

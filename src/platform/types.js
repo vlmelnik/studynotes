@@ -69,6 +69,11 @@
  *   Copies a file (replacing an existing file at `to`, never leaving a
  *   half-written copy) or a folder with its contents (merged into `to`).
  *   Creates parent folders. The copy's mtime is not specified.
+ * @property {(<T>(fn: (fs: PlatformFs) => Promise<T>) => Promise<T>)} [batch]
+ *   Optional (implemented by transactional adapters such as IndexedDB).
+ *   Runs a multi-step sequence of reads/writes against a staged fs and commits
+ *   the net diff in a single atomic transaction; if `fn` throws or the commit
+ *   fails, nothing is published.
  */
 
 /**

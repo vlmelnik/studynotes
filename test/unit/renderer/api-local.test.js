@@ -106,8 +106,7 @@ test('info() reports all desktop capabilities off and keeps Pro and agreement fi
     assert.equal(info.platform, 'web');
     assert.deepEqual(info.capabilities, allOffCapabilities());
     for (const k of CAPABILITY_KEYS) assert.equal(info.capabilities[k], false);
-    assert.equal(info.pro.pro, true);
-    assert.equal(info.pro.reason, 'test build');
+    assert.deepEqual(info.pro, { pro: false, reason: 'no key' });
     assert.equal(info.test, false);
     assert.equal(info.agreementTest, false);
     assert.deepEqual(info.settings, {});
@@ -322,6 +321,97 @@ test('BlobUrlStore revokes by byte budget and when cloudOpenNotebooks closes a n
   }
 });
 
+test('BlobUrlStore pins open notebook PDF and page images against small LRU budget and releases on teardown', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const libUrlRenderer = await import('../../../src/renderer/lib-url.js');
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const pdfBytes = new Uint8Array(48).fill(7);
+  const { api, dispose } = await createLocalApi({
+    platform,
+    blobUrlApi: blobs,
+    maxBlobEntries: 2,
+    maxBlobBytes: 64,
+    pickFiles: async () => [{ name: 'Scan.pdf', bytes: pdfBytes }],
+  });
+  try {
+    // Another notebook with a cover (unpinned)
+    const otherNb = await api.createNotebook('', { title: 'Other', paper: 'blank', pageCount: 1 });
+    await api.writeCover(otherNb, new Uint8Array(32).fill(9));
+    const otherCover = libUrl(otherNb, 'cover.png', { v: 1 });
+    assert.match(otherCover, /^blob:test\//);
+
+    // Import PDF notebook and attach two large page images that exceed maxBlobBytes & maxBlobEntries.
+    const [pdfRel] = await api.importDialog('');
+    const nb = await api.readNotebook(pdfRel);
+    nb.pages = [{ id: 'pg1aaaaa', kind: 'pdf', pdfPage: 1, w: 600, h: 800 }];
+    await api.writeNotebook(pdfRel, nb);
+    const img1 = await api.writeAsset(pdfRel, new Uint8Array(40).fill(1), 'png');
+    const img2 = await api.writeAsset(pdfRel, new Uint8Array(40).fill(2), 'png');
+    await api.writePage(pdfRel, 'pg1aaaaa', {
+      strokes: [],
+      texts: [],
+      items: [
+        { id: 'i1', type: 'img', x: 0, y: 0, w: 100, h: 100, src: img1 },
+        { id: 'i2', type: 'img', x: 0, y: 120, w: 100, h: 100, src: img2 },
+      ],
+    });
+
+    // Clear existing entries via a fresh session over the same platform (simulating reload).
+    dispose();
+    const blobs2 = makeFakeBlobApi();
+    const { api: api2, dispose: dispose2 } = await createLocalApi({
+      platform,
+      blobUrlApi: blobs2,
+      maxBlobEntries: 2,
+      maxBlobBytes: 64,
+    });
+    try {
+      // Unpinned cover from another notebook is loaded first.
+      await api2.list('');
+      const coverUrl = libUrl(otherNb, 'cover.png', { v: 1 });
+      assert.match(coverUrl, /^blob:test\//);
+
+      // Platform-independent open hook pins the notebook before loadDoc warms PDF + page images.
+      assert.equal(typeof libUrlRenderer.setOpenLibNotebooks, 'function', 'lib-url.js must export setOpenLibNotebooks');
+      libUrlRenderer.setOpenLibNotebooks([pdfRel]);
+
+      await api2.readNotebook(pdfRel);
+      const pdfUrl = libUrl(pdfRel, 'source.pdf');
+      assert.match(pdfUrl, /^blob:test\//);
+
+      // Warming page images exceeds both maxBlobEntries (2) and maxBlobBytes (64).
+      await api2.readPages(pdfRel);
+      const img1Url = libUrl(pdfRel, img1, { rawFile: true });
+      const img2Url = libUrl(pdfRel, img2, { rawFile: true });
+
+      // Pinned PDF and page image URLs must survive LRU eviction.
+      assert.equal(libUrl(pdfRel, 'source.pdf'), pdfUrl, 'open PDF blob URL must not be evicted before pdf.js opens it');
+      assert.equal(blobs2.created.get(pdfUrl).revoked, false, 'open PDF blob URL must not be revoked');
+      assert.equal(blobs2.created.get(img1Url).revoked, false, 'open notebook image 1 must stay pinned');
+      assert.equal(blobs2.created.get(img2Url).revoked, false, 'open notebook image 2 must stay pinned');
+      // Unpinned cover from another notebook is evicted normally.
+      assert.equal(blobs2.created.get(coverUrl).revoked, true, 'unpinned cover should be evicted under budget pressure');
+
+      // Renaming while open keeps URLs pinned under the new path.
+      const renamedRel = await api2.rename(pdfRel, 'Scan Renamed');
+      libUrlRenderer.setOpenLibNotebooks([renamedRel]);
+      assert.equal(libUrl(renamedRel, 'source.pdf'), pdfUrl);
+      assert.equal(blobs2.created.get(pdfUrl).revoked, false);
+
+      // Editor teardown unpins and revokes the closed notebook's PDF and asset URLs.
+      libUrlRenderer.setOpenLibNotebooks([]);
+      assert.equal(blobs2.created.get(pdfUrl).revoked, true, 'PDF URL must be revoked on editor teardown');
+      assert.equal(blobs2.created.get(img1Url).revoked, true, 'image 1 URL must be revoked on editor teardown');
+      assert.equal(blobs2.created.get(img2Url).revoked, true, 'image 2 URL must be revoked on editor teardown');
+    } finally {
+      dispose2();
+    }
+  } finally {
+    dispose();
+  }
+});
+
 test('stubbed desktop-only, later and gap methods behave safely as renderer expects', async () => {
   const { createLocalApi } = await loadApiLocal();
   const platform = createMemoryPlatform();
@@ -399,4 +489,126 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
   } finally {
     dispose();
   }
+});
+
+test('web trash moves notebooks and folders into hidden .trash/, supports restore with collision avoidance and emptying', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: blobs });
+  try {
+    assert.equal(typeof api.listTrash, 'function', 'api-local must expose listTrash');
+    assert.equal(typeof api.restoreTrash, 'function', 'api-local must expose restoreTrash');
+    assert.equal(typeof api.deleteTrashItem, 'function', 'api-local must expose deleteTrashItem');
+    assert.equal(typeof api.emptyTrash, 'function', 'api-local must expose emptyTrash');
+
+    const folder = await api.createFolder('', 'Math');
+    const nbRel = await api.createNotebook(folder, { title: 'Algebra', paper: 'lined', pageCount: 1 });
+    const nb = await api.readNotebook(nbRel);
+    const pid = nb.pages[0].id;
+    const asset = await api.writeAsset(nbRel, new Uint8Array([1, 2, 3, 4]), 'png');
+    await api.writePage(nbRel, pid, {
+      strokes: [],
+      texts: [{ id: 't1', x: 10, y: 10, w: 100, fs: 14, c: '#000', text: 'Keep me' }],
+      items: [{ id: 'i1', type: 'img', x: 0, y: 0, w: 20, h: 20, src: asset }],
+    });
+
+    // Move notebook to hidden .trash/
+    await api.trash(nbRel);
+    assert.deepEqual((await api.list('Math')).notebooks, []);
+    assert.equal((await api.list('')).folders.some((f) => f.name.startsWith('.')), false, '.trash must stay hidden from library listing');
+    assert.equal((await api.allFolders()).some((f) => f.path.includes('.trash')), false, '.trash must stay hidden from allFolders');
+
+    const trashed = await api.listTrash();
+    assert.equal(trashed.length, 1);
+    assert.equal(trashed[0].originalPath, 'Math/Algebra');
+    assert.equal(trashed[0].title, 'Algebra');
+    assert.equal(trashed[0].isFolder, false);
+
+    // Create a replacement notebook at the same path to verify restore avoids overwriting it.
+    await api.createNotebook(folder, { title: 'Algebra', paper: 'blank', pageCount: 1 });
+    const restoredPath = await api.restoreTrash(trashed[0].id);
+    assert.equal(restoredPath, 'Math/Algebra (2)');
+    assert.deepEqual(await api.listTrash(), []);
+    const restoredPages = await api.readPages(restoredPath);
+    assert.equal(restoredPages[pid].texts[0].text, 'Keep me');
+    assert.deepEqual(await platform.fs.readFile(`${restoredPath}/${asset}`), new Uint8Array([1, 2, 3, 4]));
+
+    // Trash an entire folder, delete a single item or emptyTrash permanently.
+    await api.trash('Math');
+    const trashedFolder = await api.listTrash();
+    assert.equal(trashedFolder.length, 1);
+    assert.equal(trashedFolder[0].isFolder, true);
+    assert.equal(trashedFolder[0].originalPath, 'Math');
+
+    // Restore the folder back to its exact original path.
+    const restoredFolder = await api.restoreTrash(trashedFolder[0].id);
+    assert.equal(restoredFolder, 'Math');
+    assert.equal((await api.list('Math')).notebooks.length, 2);
+
+    // Trash two items, permanently delete one, then empty the rest.
+    await api.trash('Math/Algebra');
+    await api.trash('Math/Algebra (2)');
+    const two = await api.listTrash();
+    assert.equal(two.length, 2);
+    await api.deleteTrashItem(two[0].id);
+    assert.equal((await api.listTrash()).length, 1);
+    await api.emptyTrash();
+    assert.deepEqual(await api.listTrash(), []);
+    assert.equal(await platform.fs.stat('.trash'), null);
+
+    // Reject path traversal in trash IDs and rejecting trashing root.
+    await assert.rejects(() => api.trash(''), /root/i);
+    await assert.rejects(() => api.restoreTrash('../evil'), /Invalid trash/i);
+    await assert.rejects(() => api.deleteTrashItem('../evil'), /Invalid trash/i);
+  } finally {
+    dispose();
+  }
+});
+
+test('web Pro is locked by default (like stable build without a key) and opt-in via proOpen', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const blobs = makeFakeBlobApi();
+
+  // Default (no proOpen): locked even if version looks like a prerelease.
+  const locked = await createLocalApi({
+    platform: createMemoryPlatform(),
+    version: '1.9.0-beta.1',
+    blobUrlApi: blobs,
+  });
+  try {
+    assert.deepEqual((await locked.api.info()).pro, { pro: false, reason: 'no key' });
+    assert.deepEqual(await locked.api.setProKey('bad-key'), { pro: false, reason: 'not a StudyNotes Pro key' });
+    assert.deepEqual(await locked.api.setProKey(''), { pro: false, reason: 'no key' });
+  } finally {
+    locked.dispose();
+  }
+
+  // Opt-in test build flag opens Pro.
+  const open = await createLocalApi({
+    platform: createMemoryPlatform(),
+    version: '1.8.0',
+    proOpen: true,
+    blobUrlApi: blobs,
+  });
+  try {
+    assert.deepEqual((await open.api.info()).pro, { pro: true, reason: 'test build' });
+    assert.deepEqual(await open.api.setProKey(''), { pro: true, reason: 'test build' });
+  } finally {
+    open.dispose();
+  }
+});
+
+test('desktop index.html keeps font-src without blob:, and web build scopes font-src blob: at build time', () => {
+  const { rewriteWebIndexHtml } = require('../../../scripts/build');
+  assert.equal(typeof rewriteWebIndexHtml, 'function', 'scripts/build.js must export rewriteWebIndexHtml');
+  const desktopHtml = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'renderer', 'index.html'), 'utf8');
+  const desktopFontSrc = /font-src\s+[^;"]+/.exec(desktopHtml);
+  assert.ok(desktopFontSrc, 'desktop index.html must declare font-src');
+  assert.equal(desktopFontSrc[0].includes('blob:'), false, `desktop font-src must not include blob: (${desktopFontSrc[0]})`);
+
+  const webHtml = rewriteWebIndexHtml(desktopHtml);
+  const webFontSrc = /font-src\s+[^;"]+/.exec(webHtml);
+  assert.ok(webFontSrc, 'web index.html must declare font-src');
+  assert.equal(webFontSrc[0].includes('blob:'), true, `web font-src must include blob: (${webFontSrc[0]})`);
 });

@@ -20,6 +20,7 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
+import { setOpenLibNotebooks } from './lib-url.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -115,6 +116,7 @@ class App {
     });
     if (this.settings.mcp && this.hasPro()) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
     this.opening = new Set(); // rels being loaded right now
+    this.preparing = new Set(); // rels being prepared in the background (page sizes/cover)
     this.active = null; // null = library
     this.loading = new Map();
 
@@ -273,6 +275,8 @@ class App {
   updateTabs() {
     this.libTab.classList.toggle('active', !this.active);
     for (const t of this.editors) t.tabEl.classList.toggle('active', t.editor === this.active);
+    // Pin blob URLs for open/opening notebooks on platforms with a custom URL resolver (no-op on desktop).
+    setOpenLibNotebooks(this.pinnedRels());
     // Drive sync leaves notebooks that are open alone until they are closed.
     if (this.hasCap('driveSync')) window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
   }
@@ -280,6 +284,11 @@ class App {
   // Notebooks Drive sync must not write into: open ones and ones being opened.
   openRels() {
     return [...this.editors.map((t) => t.editor.rel), ...this.opening];
+  }
+
+  // Notebooks whose local asset/PDF URLs must remain pinned (open, loading, or preparing).
+  pinnedRels() {
+    return [...this.editors.map((t) => t.editor.rel), ...this.opening, ...this.preparing];
   }
 
   makeTab(editor) {
@@ -314,10 +323,10 @@ class App {
     if (i < 0) return;
     const [t] = this.editors.splice(i, 1);
     t.tabEl.remove();
-    this.updateTabs(); // tell Drive sync this notebook is no longer open
     const wasActive = this.active === editor;
     editor.destroy();
     for (const pdf of editor.doc.pdfs.values()) pdf.destroy();
+    this.updateTabs(); // release pinned URLs & tell Drive sync after editor teardown
     if (wasActive) {
       this.active = null;
       const next = this.editors[Math.min(i, this.editors.length - 1)];
@@ -374,8 +383,9 @@ class App {
     document.body.append(overlay);
     const setText = (t) => { overlay.lastChild.textContent = t; };
     let doc;
-    // Tell Drive sync first, so it doesn't write into this notebook while it loads.
+    // Pin asset/PDF URLs and tell Drive sync before loading so nothing evicts or writes into this notebook.
     this.opening.add(rel);
+    setOpenLibNotebooks(this.pinnedRels());
     if (this.hasCap('driveSync')) await window.api.cloudOpenNotebooks(this.openRels()).catch(() => {});
     try {
       doc = await this.loadDoc(rel, setText);
@@ -442,18 +452,25 @@ class App {
 
   // Page list + cover for a freshly imported PDF without opening it.
   async prepareNotebook(rel) {
-    const nb = await window.api.readNotebook(rel);
-    if (!nb.hasPdf || !nb.needsInit) return;
-    const pdf = await PdfDoc.open(rel);
+    this.preparing.add(rel);
+    setOpenLibNotebooks(this.pinnedRels());
     try {
-      const sizes = await pdf.pageSizes();
-      nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
-      nb.pdfPageCount = pdf.numPages;
-      delete nb.needsInit;
-      await this.makeCover(rel, pdf).then(() => { nb.coverVersion = 2; }).catch(() => {});
-      await window.api.writeNotebook(rel, nb);
+      const nb = await window.api.readNotebook(rel);
+      if (!nb.hasPdf || !nb.needsInit) return;
+      const pdf = await PdfDoc.open(rel);
+      try {
+        const sizes = await pdf.pageSizes();
+        nb.pages = sizes.map((s, i) => ({ id: uid(), kind: 'pdf', pdfPage: i + 1, w: s.w, h: s.h }));
+        nb.pdfPageCount = pdf.numPages;
+        delete nb.needsInit;
+        await this.makeCover(rel, pdf).then(() => { nb.coverVersion = 2; }).catch(() => {});
+        await window.api.writeNotebook(rel, nb);
+      } finally {
+        pdf.destroy();
+      }
     } finally {
-      pdf.destroy();
+      this.preparing.delete(rel);
+      setOpenLibNotebooks(this.pinnedRels());
     }
   }
 

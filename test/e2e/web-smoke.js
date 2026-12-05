@@ -170,10 +170,10 @@ function makePng(width, height, [r, g, b, a]) {
       platform: window.__app.info.platform,
     }));
     check(
-      'boot: capabilities are all off and Pro is open in test build',
+      'boot: capabilities are all off and Pro defaults to locked (no key)',
       bootInfo.platform === 'web'
         && Object.values(bootInfo.caps).every((v) => v === false)
-        && bootInfo.pro && bootInfo.pro.pro === true,
+        && bootInfo.pro && bootInfo.pro.pro === false && bootInfo.pro.reason === 'no key',
       JSON.stringify(bootInfo)
     );
 
@@ -311,7 +311,44 @@ function makePng(width, height, [r, g, b, a]) {
       JSON.stringify(after.imgInfo)
     );
 
-    // ---------- 7. No console errors (page errors checked by finish(errors)) ----------
+    // ---------- 7. Multi-tab lock: second tab shows notice and never writes ----------
+    const page2 = await context.newPage();
+    page2.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
+    await page2.goto(url + '/index.html', { waitUntil: 'load' });
+    await page2.waitForSelector('.web-lock-notice', { timeout: 10000 });
+    const lockInfo = await page2.evaluate(() => ({
+      text: document.body.textContent || '',
+      hasApp: !!window.__app,
+      hasApi: !!window.api,
+    }));
+    check(
+      'multi-tab: second tab shows "StudyNotes is open in another tab" and never writes',
+      /StudyNotes is open in another tab/i.test(lockInfo.text) && !lockInfo.hasApp && !lockInfo.hasApi,
+      JSON.stringify(lockInfo)
+    );
+    await page2.close();
+
+    // ---------- 8. Recoverable Trash: trash and restore ----------
+    const trashRoundTrip = await ed(async (r) => {
+      await window.__app.closeNotebooksUnder(r);
+      await window.api.trash(r);
+      const listedWhileTrashed = (await window.api.list('')).notebooks.map((n) => n.path);
+      const items = await window.api.listTrash();
+      if (items.length !== 1) return { listedWhileTrashed, items };
+      const restored = await window.api.restoreTrash(items[0].id);
+      const listedAfterRestore = (await window.api.list('')).notebooks.map((n) => n.path);
+      return { listedWhileTrashed, items, restored, listedAfterRestore };
+    }, rel);
+    check(
+      'trash: notebook moves to hidden .trash/ and restores cleanly',
+      !trashRoundTrip.listedWhileTrashed.includes(rel)
+        && trashRoundTrip.items.length === 1
+        && trashRoundTrip.restored === rel
+        && trashRoundTrip.listedAfterRestore.includes(rel),
+      JSON.stringify(trashRoundTrip)
+    );
+
+    // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
   } finally {
     if (browser) await browser.close().catch(() => {});
