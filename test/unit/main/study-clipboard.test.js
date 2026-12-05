@@ -196,6 +196,92 @@ for (const fixture of [
   });
 }
 
+for (const delay of [1100, 3000]) {
+  test(`native PNG that takes ${delay} ms still beats the clipboard deadline`, async () => {
+    const image = { isEmpty: () => false };
+    electron.nativeImage.createFromBuffer = () => image;
+    let reads = 0;
+    electron.clipboard = {
+      readText: async () => '',
+      read: async () => [{
+        types: ['image/png'],
+        async getType() {
+          reads++;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          return new Blob(['pixels']);
+        },
+      }],
+    };
+    const snapshot = await session(undefined, { readTimeout: 5000 }).clipboardSnapshot();
+    assert.strictEqual(snapshot.image, image);
+    assert.strictEqual(reads, 1);
+  });
+}
+
+for (const htmlSucceeds of [true, false]) {
+  test(`a hung PNG and ${htmlSucceeds ? 'valid' : 'failed'} HTML share one clipboard deadline`, async () => {
+    const image = { isEmpty: () => false };
+    electron.nativeImage.createFromDataURL = () => image;
+    let htmlRead = false;
+    electron.clipboard = {
+      readText: async () => 'copied text',
+      read: async () => [{
+        types: ['image/png', 'text/html'],
+        async getType(type) {
+          if (type === 'image/png') return new Promise(() => {});
+          htmlRead = true;
+          if (!htmlSucceeds) throw new Error('clipboard owner failed');
+          return new Blob(['<img src="data:image/png;base64,aHVuZyBQTkc=">']);
+        },
+      }],
+    };
+    const deadline = performance.now() + 400;
+    const result = await session().clip.readImage(deadline);
+    assert.ok(htmlRead);
+    if (htmlSucceeds) {
+      assert.strictEqual(result.image, image);
+      assert.ok(performance.now() < deadline);
+    } else {
+      assert.strictEqual(result.image, undefined);
+      assert.strictEqual(result.unresolved, true);
+      assert.ok(performance.now() >= deadline - 5, 'a pending native read can still succeed when HTML fails');
+    }
+  });
+}
+
+test('native wins when it is ready alongside the HTML fallback', async () => {
+  const native = { isEmpty: () => false };
+  const html = { isEmpty: () => false };
+  electron.nativeImage.createFromBuffer = () => native;
+  electron.nativeImage.createFromDataURL = () => html;
+  let releaseNative;
+  const png = new Promise((resolve) => { releaseNative = resolve; });
+  electron.clipboard = {
+    read: async () => [{
+      types: ['image/png', 'text/html'],
+      async getType(type) {
+        if (type === 'image/png') return png;
+        releaseNative(new Blob(['pixels']));
+        return new Blob(['<img src="data:image/png;base64,bmF0aXZlIHRpZQ==">']);
+      },
+    }],
+  };
+  const result = await session().clip.readImage(performance.now() + 500);
+  assert.strictEqual(result.image, native);
+});
+
+test('a new drag replaces a preview whose end was dropped from the hook backlog', () => {
+  const st = session();
+  const veil = new FakeWindow(display.bounds);
+  st.veil = () => veil;
+  st.veilWin = veil;
+  st.veilReady = true;
+  st.liveStart({ x: -1100, y: 120 });
+  st.liveStart({ x: -1000, y: 180 });
+  st.liveMove({ x: -950, y: 210 });
+  assert.deepStrictEqual(veil.messages.at(-1), ['snip:rect', { x: 200, y: 100, width: 50, height: 30 }]);
+});
+
 test('a drag before the live overlay loads draws the latest rectangle on the selected display', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sn-veil-test-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

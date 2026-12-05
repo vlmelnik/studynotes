@@ -51,6 +51,7 @@ public static class StudyHookCases {
 
     CheckRightButton();
     CheckOutput();
+    CheckOutputBacklog();
     CheckWarmup();
   }
 
@@ -77,6 +78,36 @@ public static class StudyHookCases {
     var retried = new RightClick(new IntPtr(10), new IntPtr(20), 30, new Point(50, 50), new Point(25, 25), 0);
     Expect(!retried.Replay((hwnd, msg, keys, xy) => msg == 0x204), "temporary post failure after down");
     Expect(retried.Replay((hwnd, msg, keys, xy) => msg == 0x205), "retry posts only the missing up");
+
+    Expect(!StudyHook.CanPost(30, 0x2000, _ => 0x3000), "elevated browser keeps the physical click");
+    Expect(!StudyHook.CanPost(30, 0x2000, _ => -1), "unknown browser integrity keeps the physical click");
+    Expect(!StudyHook.CanPost(30, -1, _ => 0x2000), "unknown hook integrity keeps the physical click");
+    Expect(StudyHook.CanPost(30, 0x2000, _ => 0x2000), "same integrity permits normal interception");
+    var injections = 0;
+    Func<RightClick, bool> inject = click => {
+      injections++;
+      Expect(click.ScreenPoint == b.ScreenPoint, "fallback uses the saved screen coordinates");
+      return true;
+    };
+    Expect(b.Replay((hwnd, msg, keys, xy) => false, () => 5, inject) == "right replay injected",
+        "failed post falls back to one normal right-click");
+    Expect(injections == 1, "one fallback for the pair");
+    Expect(b.Replay((hwnd, msg, keys, xy) => false, () => 1816, inject) == null && injections == 1,
+        "full destination queue gets one retry");
+    Expect(b.Replay((hwnd, msg, keys, xy) => false, () => 1816, inject) == "right replay injected" && injections == 2,
+        "persistently full destination queue falls back");
+
+    var desktop = new Rect(-1200, 0, 2400, 900);
+    var input = StudyHook.ReplayInput(new Point(-1199, 2), new Point(1199, 899), desktop);
+    Expect(Marshal.SizeOf(typeof(StudyHook.INPUT)) == (IntPtr.Size == 8 ? 40 : 28), "native INPUT stride for both mouse and keyboard");
+    Expect(input.Length == 4 && input[0].data.mi.dx == 40 && input[0].data.mi.dy == 182 &&
+        input[3].data.mi.dx == 65522 && input[3].data.mi.dy == 65499, "absolute moves address pixels on the virtual desktop");
+    Expect(input[0].data.mi.flags == 0xc001 && input[1].data.mi.flags == 8 &&
+        input[2].data.mi.flags == 16 && input[3].data.mi.flags == 0xc001, "move, down, up, restore");
+    foreach (var e in input)
+      Expect(!StudyHook.IsPhysicalMouse(0, e.data.mi.extra), "the replay marker bypasses interception");
+    Expect(!StudyHook.IsPhysicalMouse(1, IntPtr.Zero) && StudyHook.IsPhysicalMouse(0, IntPtr.Zero),
+        "other injected input passes through and real input is still classified");
 
     Expect(button.Press(a) && button.Release(out released) && released == a, "fast ordinary click A");
     Expect(button.Press(b) && button.Release(out released) && released == b, "fast ordinary click B");
@@ -107,12 +138,12 @@ public static class StudyHookCases {
 
   static void CheckOutput() {
     var output = new HookOutput();
-    output.Add("snip-start 0 0");
+    output.Start("snip-start 0 0");
     string line;
     Expect(output.TryRead(out line) && line == "snip-start 0 0", "writer takes the start before blocking");
     for (int i = 0; i < 1000; i++) output.Move("snip-move " + i);
     output.End("snip-end 1000");
-    output.Add("snip-start 10 10");
+    output.Start("snip-start 10 10");
     output.Move("snip-move 20");
     Expect(output.TryRead(out line) && line == "snip-move 999", "blocked writer sees only the latest pending position");
     Expect(output.TryRead(out line) && line == "snip-end 1000", "end stays after the move");
@@ -123,14 +154,67 @@ public static class StudyHookCases {
     Expect(!output.TryRead(out line), "no stale moves");
   }
 
+  static void CheckOutputBacklog() {
+    var output = new HookOutput();
+    for (int i = 0; i < 256; i++) output.Add("uia detail " + i);
+    output.Add("clip 1");
+    output.Start("snip-start 10 10");
+    output.Move("snip-move 20 20");
+    output.End("snip-end 30 30");
+    var lines = ReadOutput(output);
+    Expect(lines.Count == 257 && lines.Contains("clip 1") && lines.Contains("snip-start 10 10") &&
+        lines.Contains("snip-move 20 20") && lines.Contains("snip-end 30 30") &&
+        lines[256] == "hook output dropped 4 lines", "reserve capacity for useful events and report dropped diagnostics once drained");
+
+    for (int i = 0; i < 256; i++) output.Add("clip " + i);
+    output.Add("clip 256");
+    lines = ReadOutput(output);
+    Expect(string.Join(",", lines) == "clip 256,hook output dropped 256 lines", "overflow coalesces clipboard sequence numbers");
+
+    output.Start("snip-start 0 0");
+    string first;
+    Expect(output.TryRead(out first) && first == "snip-start 0 0", "the old drag can already be visible");
+    for (int i = 0; i < 120; i++) {
+      output.Move("snip-move " + i);
+      output.End("snip-end " + i);
+      output.Start("snip-start " + (i + 1));
+    }
+    output.Move("snip-move 120");
+    output.End("snip-end 120");
+    lines = ReadOutput(output);
+    Expect(lines.Count == 4 && lines[0] == "snip-start 120" && lines[1] == "snip-move 120" &&
+        lines[2] == "snip-end 120" && lines[3] == "hook output dropped 359 lines",
+        "a stalled reader gets the latest complete drag");
+  }
+
+  static List<string> ReadOutput(HookOutput output) {
+    var lines = new List<string>();
+    string line;
+    while (output.TryRead(out line)) lines.Add(line);
+    return lines;
+  }
+
   static void CheckWarmup() {
     var warmup = new BrowserWarmup();
     var a = new IntPtr(1);
     var b = new IntPtr(2);
-    Expect(!warmup.ShouldWarm(a, 100, "electron"), "skip non-browser Chromium apps");
-    Expect(warmup.ShouldWarm(a, 100, "chrome"), "warm a Chromium window");
-    Expect(warmup.ShouldWarm(b, 100, "chrome"), "warm another window in the same process");
-    Expect(!warmup.ShouldWarm(a, 100, "chrome"), "switching back does not repeat UIA warm-up");
-    Expect(warmup.ShouldWarm(a, 200, "msedge"), "reused handle with another PID is a new window");
+    int delay;
+    warmup.Request(a, 100, "electron");
+    Expect(warmup.Next(0, out delay) == null, "skip non-browser Chromium apps");
+    warmup.Request(a, 100, "chrome");
+    Expect(warmup.Next(0, out delay).Window == a, "warm a Chromium window");
+    warmup.Request(b, 100, "chrome");
+    warmup.Request(new IntPtr(3), 101, "msedge");
+    Expect(warmup.Next(0, out delay) == null, "only one warm-up can run");
+    warmup.Complete(false, 10);
+    Expect(warmup.Next(10, out delay).Window == new IntPtr(3), "warm the latest queued foreground window");
+    warmup.Complete(true, 20);
+    Expect(warmup.Next(20, out delay) == null && delay == 0, "a completed warm-up is cached");
+    warmup.Request(a, 100, "chrome");
+    Expect(warmup.Next(20, out delay) == null && delay > 0, "failed warm-up waits before retrying");
+    Expect(warmup.Next(20 + delay, out delay).Window == a, "failure can retry without a new foreground event");
+    warmup.Complete(true, 1200);
+    warmup.Request(a, 200, "msedge");
+    Expect(warmup.Next(1200, out delay).Pid == 200, "reused handle with another PID is a new window");
   }
 }

@@ -22,6 +22,14 @@ function within(promise, deadline) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function firstImage(reads) {
+  return Promise.any(reads.map(async (read) => {
+    const image = await read;
+    if (!image) throw new Error('No clipboard image');
+    return image;
+  })).catch(() => null);
+}
+
 // the clipboard (tests: a JSON file { text, image } – reading the X clipboard of a
 // virtual display can block). Electron 44+ only has the async ClipboardItem API.
 const fakeClip = process.env.STUDYNOTES_STUDY_FAKE_CLIPBOARD;
@@ -39,36 +47,45 @@ const clip = fakeClip ? {
       const types = items.flatMap((item) => item.types).join(',');
       // On Windows Electron exposes both native PNG and CF_DIB as image/png.
       const formats = items.flatMap((item) => item.types.filter((type) => /^image\//.test(type)).map((type) => ({ item, type })));
-      let unresolved = formats.length > 0;
-      // Reserve most of the time for HTML, even if a native format never renders.
-      const now = performance.now();
-      const nativeDeadline = now + Math.min(900, (deadline - now) / 3);
-      for (const [index, { item, type }] of formats.entries()) {
-        const start = performance.now();
-        if (start >= nativeDeadline) break;
-        const formatDeadline = start + (nativeDeadline - start) / (formats.length - index);
+      let unresolved = formats.length > 0, finished = false, nativeCandidate;
+      const native = firstImage(formats.map(async ({ item, type }) => {
         try {
-          const bytes = await within(item.getType(type).then((blob) => blob.arrayBuffer()), formatDeadline);
-          if (bytes) {
-            const image = nativeImage.createFromBuffer(Buffer.from(bytes));
-            if (!image.isEmpty()) return { image };
-          }
+          const blob = await item.getType(type);
+          if (finished || performance.now() >= deadline) return null;
+          const bytes = await blob.arrayBuffer();
+          if (finished || performance.now() >= deadline) return null;
+          const image = nativeImage.createFromBuffer(Buffer.from(bytes));
+          if (!image.isEmpty()) return nativeCandidate ||= image;
         } catch { /* another representation may still be readable */ }
-      }
-      for (const item of items.filter((i) => i.types.includes('text/html'))) {
-        if (performance.now() >= deadline) { unresolved = true; break; }
-        try {
-          const html = await within(item.getType('text/html').then((blob) => blob.text()), deadline);
-          if (html === null) { unresolved = true; continue; }
-          const src = /<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>\x60]+))/i.exec(html);
-          if (src) {
-            unresolved = true;
-            const image = await within(fetchImage((src[1] || src[2] || src[3]).replace(/&amp;/g, '&')), deadline);
-            if (image && !image.isEmpty()) return { image };
-          }
-        } catch { unresolved = true; }
-      }
-      return { unresolved, types };
+        return null;
+      }));
+      const htmlItems = items.filter((item) => item.types.includes('text/html'));
+      const html = async () => {
+        if (!htmlItems.length) return null;
+        // Give native a head start, then open the HTML path while native is still in flight.
+        const now = performance.now();
+        if (await within(native, now + Math.min(900, (deadline - now) / 3))) return null;
+        for (const item of htmlItems) {
+          if (finished || performance.now() >= deadline) break;
+          try {
+            const blob = await item.getType('text/html');
+            if (finished || performance.now() >= deadline) break;
+            const content = await blob.text();
+            if (finished || performance.now() >= deadline) break;
+            const src = /<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>\x60]+))/i.exec(content);
+            if (src) {
+              unresolved = true;
+              const image = await fetchImage((src[1] || src[2] || src[3]).replace(/&amp;/g, '&'));
+              if (!finished && performance.now() < deadline && image && !image.isEmpty()) return image;
+            }
+          } catch { unresolved = true; }
+        }
+        return null;
+      };
+      const result = await within(firstImage([native, html()]).then((image) => ({ image })), deadline);
+      finished = true;
+      if (result?.image) return { image: nativeCandidate || result.image };
+      return { unresolved: !result || unresolved, types };
     } catch { return { unresolved: true }; }
   },
 };
@@ -358,7 +375,7 @@ class Study {
   }
 
   liveStart(pt) {
-    if (!this.active || this.live) return;
+    if (!this.active) return;
     const d = screen.getDisplayNearestPoint(pt);
     this.live = { d, a: pt };
     const w = this.veil(d);

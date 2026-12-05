@@ -6,6 +6,10 @@
 #   drag to select / double-click     -> StudyNotes presses Ctrl+C for you, so
 #                                        the selection is collected (not in
 #                                        terminals, where Ctrl+C stops a program)
+# Known limits:
+#   Slack, VS Code and Discord handle right-clicks natively. Use their Copy menu
+#   to collect pictures through the clipboard.
+#   An aria-hidden click-through overlay can still fool the UI Automation image hit.
 # Lines on stdout:  ready | snip-start x y | snip-move x y | snip-end x y |
 #                   window x y w h | image x y w h | copied | clip sequence
 #                   (physical screen pixels;
@@ -82,7 +86,7 @@ internal sealed class RightClick {
   internal readonly Point ScreenPoint;
   readonly IntPtr coords;
   readonly int keys;
-  bool postedDown;
+  bool postedDown, retried;
 
   internal RightClick(IntPtr target, IntPtr window, uint pid, Point screen, Point client, int keys) {
     Target = target; Window = window; Pid = pid; ScreenPoint = screen; this.keys = keys;
@@ -98,6 +102,12 @@ internal sealed class RightClick {
   internal bool Replay(Func<IntPtr, int, IntPtr, IntPtr, bool> post) {
     if (!postedDown) postedDown = post(Target, 0x204, new IntPtr(keys | 2), coords);
     return postedDown && post(Target, 0x205, new IntPtr(keys), coords);
+  }
+
+  internal string Replay(Func<IntPtr, int, IntPtr, IntPtr, bool> post, Func<int> lastError, Func<RightClick, bool> inject) {
+    if (Replay(post)) return "right replay down+up";
+    if (lastError() == 1816 && !retried) { retried = true; return null; } // destination queue is full
+    return inject(this) ? "right replay injected" : "right replay failed";
   }
 }
 
@@ -149,33 +159,110 @@ internal sealed class PictureProbe {
 }
 
 internal sealed class HookOutput {
+  const int Capacity = 256;
+  enum Kind { Diagnostic, Capture, Ready, Clip, Start, Move, End }
+
   sealed class Entry {
-    internal string Line;
-    internal Entry(string line) { Line = line; }
+    internal readonly string Line;
+    internal readonly Kind Type;
+    internal readonly object Drag;
+    internal Entry(string line, Kind type, object drag = null) { Line = line; Type = type; Drag = drag; }
   }
 
-  readonly ConcurrentQueue<Entry> lines = new ConcurrentQueue<Entry>();
-  readonly AutoResetEvent ready = new AutoResetEvent(false);
-  Entry move;
-
-  void Add(Entry entry) { lines.Enqueue(entry); ready.Set(); }
-  internal void Add(string line) { Add(new Entry(line)); }
-
-  internal void Move(string line) {
-    if (move != null) {
-      var previous = Volatile.Read(ref move.Line);
-      if (previous != null && Interlocked.CompareExchange(ref move.Line, line, previous) == previous) return;
+  sealed class Batch {
+    internal readonly Entry[] Lines;
+    internal readonly long Drops;
+    internal readonly bool LatestDragOnly;
+    internal Batch(Entry[] lines, long drops, bool latestDragOnly) {
+      Lines = lines; Drops = drops; LatestDragOnly = latestDragOnly;
     }
-    move = new Entry(line);
-    Add(move);
   }
 
-  internal void End(string line) { move = null; Add(line); }
+  static readonly Batch empty = new Batch(new Entry[0], 0, false);
+  Batch pending = empty;
+  readonly AutoResetEvent ready = new AutoResetEvent(false);
+  object drag; // only the mouse thread changes the current drag
+
+  internal void Add(string line) {
+    var type = Kind.Diagnostic;
+    if (line == "ready") type = Kind.Ready;
+    else if (line.StartsWith("clip ", StringComparison.Ordinal)) type = Kind.Clip;
+    else if (line.StartsWith("image ", StringComparison.Ordinal) || line.StartsWith("window ", StringComparison.Ordinal))
+      type = Kind.Capture;
+    Add(new Entry(line, type));
+  }
+
+  internal void Start(string line) { drag = new object(); Add(new Entry(line, Kind.Start, drag)); }
+  internal void Move(string line) { Add(new Entry(line, Kind.Move, drag)); }
+  internal void End(string line) { Add(new Entry(line, Kind.End, drag)); drag = null; }
+
+  // Publish a bounded snapshot so blocked stdout cannot hold up producers.
+  void Add(Entry entry) {
+    while (true) {
+      var before = Volatile.Read(ref pending);
+      var after = Append(before, entry);
+      if (Interlocked.CompareExchange(ref pending, after, before) == before) break;
+    }
+    ready.Set();
+  }
+
+  static Batch Append(Batch before, Entry entry) {
+    if (before.Lines.Length == Capacity && entry.Type == Kind.Diagnostic)
+      return new Batch(before.Lines, before.Drops + 1, before.LatestDragOnly);
+    var lines = new List<Entry>(before.Lines);
+    long drops = before.Drops;
+    bool latestDragOnly = before.LatestDragOnly;
+    if (entry.Type == Kind.Move) {
+      int move = lines.FindIndex(line => line.Type == Kind.Move && line.Drag == entry.Drag);
+      if (move >= 0) {
+        lines[move] = entry;
+        return new Batch(lines.ToArray(), drops, latestDragOnly);
+      }
+    }
+    if (latestDragOnly && entry.Type == Kind.Start)
+      drops += lines.RemoveAll(line => line.Drag != null);
+
+    if (lines.Count == Capacity) {
+      int diagnostic = lines.FindIndex(line => line.Type == Kind.Diagnostic);
+      if (diagnostic >= 0) { lines.RemoveAt(diagnostic); drops++; }
+    }
+    if (lines.Count == Capacity) {
+      var latestClip = entry.Type == Kind.Clip ? entry : lines.FindLast(line => line.Type == Kind.Clip);
+      drops += lines.RemoveAll(line => line.Type == Kind.Clip && line != latestClip);
+    }
+    if (lines.Count == Capacity) {
+      var lastDrag = lines.FindLast(line => line.Drag != null);
+      var latestDrag = entry.Drag ?? (lastDrag == null ? null : lastDrag.Drag);
+      int removed = lines.RemoveAll(line => line.Drag != null && line.Drag != latestDrag);
+      drops += removed;
+      latestDragOnly |= removed != 0;
+    }
+    if (lines.Count == Capacity) {
+      // Protect the clipboard signal, latest drag and readiness when captures fill the queue.
+      int capture = lines.FindIndex(line => line.Type == Kind.Capture);
+      lines.RemoveAt(capture);
+      drops++;
+    }
+    lines.Add(entry);
+    return new Batch(lines.ToArray(), drops, latestDragOnly);
+  }
 
   internal bool TryRead(out string line) {
-    Entry entry;
-    line = lines.TryDequeue(out entry) ? Interlocked.Exchange(ref entry.Line, null) : null;
-    return line != null;
+    while (true) {
+      var before = Volatile.Read(ref pending);
+      if (before.Lines.Length == 0) {
+        if (Interlocked.CompareExchange(ref pending, empty, before) != before) continue;
+        line = before.Drops == 0 ? null : "hook output dropped " + before.Drops + " lines";
+        return line != null;
+      }
+      var rest = new Entry[before.Lines.Length - 1];
+      Array.Copy(before.Lines, 1, rest, 0, rest.Length);
+      var after = new Batch(rest, before.Drops, before.LatestDragOnly);
+      if (Interlocked.CompareExchange(ref pending, after, before) == before) {
+        line = before.Lines[0].Line;
+        return true;
+      }
+    }
   }
 
   internal void Write() {
@@ -207,17 +294,43 @@ internal sealed class HookWorker {
 }
 
 internal sealed class BrowserWarmup {
-  readonly Dictionary<IntPtr, uint> warmed = new Dictionary<IntPtr, uint>();
+  internal sealed class Browser {
+    internal readonly IntPtr Window;
+    internal readonly uint Pid;
+    internal readonly string Name;
+    internal bool Warmed;
+    internal long RetryAt;
+
+    internal Browser(IntPtr window, uint pid, string name) { Window = window; Pid = pid; Name = name; }
+  }
+
+  // Only the actions thread reads or changes scheduling state.
+  readonly Dictionary<IntPtr, Browser> browsers = new Dictionary<IntPtr, Browser>();
+  Browser latest, running;
+
   internal static bool IsBrowser(string name) {
     return name == "chrome" || name == "msedge" || name == "chromium" || name == "brave" ||
         name == "vivaldi" || name == "opera" || name == "opera_gx";
   }
 
-  internal bool ShouldWarm(IntPtr window, uint pid, string name) {
-    uint previous;
-    if (!IsBrowser(name) || (warmed.TryGetValue(window, out previous) && previous == pid)) return false;
-    warmed[window] = pid;
-    return true;
+  internal void Request(IntPtr window, uint pid, string name) {
+    latest = null;
+    if (!IsBrowser(name)) return;
+    if (!browsers.TryGetValue(window, out latest) || latest.Pid != pid)
+      browsers[window] = latest = new Browser(window, pid, name);
+  }
+
+  internal Browser Next(long now, out int delay) {
+    delay = 0;
+    if (running != null || latest == null || latest.Warmed) return null;
+    if (now < latest.RetryAt) { delay = (int)(latest.RetryAt - now); return null; }
+    return running = latest;
+  }
+
+  internal void Complete(bool success, long now) {
+    running.Warmed = success;
+    if (!success) running.RetryAt = now + 1000;
+    running = null;
   }
 }
 
@@ -240,8 +353,13 @@ public static class StudyHook {
   delegate void WinEventProc(IntPtr hook, uint type, IntPtr hwnd, int obj, int child, uint thread, uint time);
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
   [StructLayout(LayoutKind.Sequential)] struct MSLL { public POINT pt; public uint mouseData, flags, time; public IntPtr extra; }
-  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public KEYBDINPUT ki; public uint pad1, pad2; }
-  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] internal struct INPUT { public uint type; public INPUTDATA data; }
+  [StructLayout(LayoutKind.Explicit)] internal struct INPUTDATA {
+    [FieldOffset(0)] public KEYBDINPUT ki;
+    [FieldOffset(0)] public MOUSEINPUT mi;
+  }
+  [StructLayout(LayoutKind.Sequential)] internal struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] internal struct MOUSEINPUT { public int dx, dy; public uint mouseData, flags, time; public IntPtr extra; }
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint thread);
   [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
@@ -251,9 +369,18 @@ public static class StudyHook {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int size, out int required);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -272,9 +399,12 @@ public static class StudyHook {
   static readonly RightButton rightButton = new RightButton();
   static readonly PictureProbe pictureProbe = new PictureProbe();
   static readonly BrowserWarmup warmup = new BrowserWarmup();
+  static readonly Stopwatch warmClock = Stopwatch.StartNew();
+  static readonly IntPtr replayMarker = new IntPtr(0x534E5250);
   static volatile Dictionary<IntPtr, uint> browserWindows = new Dictionary<IntPtr, uint>();
   static RightClick pendingReplay;
-  static int warmBusy;
+  static bool warmRetryScheduled;
+  static int ownIntegrity = -1;
 
   static string ProcessName(uint pid) {
     try { using (var process = Process.GetProcessById((int)pid)) return process.ProcessName.ToLowerInvariant(); }
@@ -299,17 +429,74 @@ public static class StudyHook {
     // Chromium may publish the page tree only after an accessibility client connects.
     var foreground = GetForegroundWindow();
     uint foregroundPid;
-    if (!active || !windows.TryGetValue(foreground, out foregroundPid) || Volatile.Read(ref warmBusy) != 0 ||
-        !warmup.ShouldWarm(foreground, foregroundPid, names[foregroundPid])) return;
-    Volatile.Write(ref warmBusy, 1);
+    if (windows.TryGetValue(foreground, out foregroundPid)) warmup.Request(foreground, foregroundPid, names[foregroundPid]);
+    else warmup.Request(IntPtr.Zero, 0, "");
+    PumpWarmup();
+  }
+
+  static void PumpWarmup() {
+    if (!active) return;
+    int delay;
+    var browser = warmup.Next(warmClock.ElapsedMilliseconds, out delay);
+    if (browser == null) {
+      if (delay > 0 && !warmRetryScheduled) {
+        warmRetryScheduled = true;
+        Task.Delay(delay).ContinueWith(_ => actions.Queue(() => { warmRetryScheduled = false; PumpWarmup(); }));
+      }
+      return;
+    }
     ThreadPool.QueueUserWorkItem(_ => {
+      bool success = false;
       try {
-        var root = AutomationElement.FromHandle(foreground);
-        var focused = foreground == GetForegroundWindow() ? AutomationElement.FocusedElement : null;
-        Say("uia warm " + names[foregroundPid] + " " + (root != null && focused != null ? "ok" : "empty"));
+        uint pid;
+        GetWindowThreadProcessId(browser.Window, out pid);
+        if (pid == browser.Pid && browser.Window == GetForegroundWindow()) {
+          var root = AutomationElement.FromHandle(browser.Window);
+          var focused = browser.Window == GetForegroundWindow() ? AutomationElement.FocusedElement : null;
+          success = root != null && focused != null && browser.Window == GetForegroundWindow();
+        }
+        Say("uia warm " + browser.Name + " " + (success ? "ok" : "empty"));
       } catch (Exception e) { Say("uia warm error " + e.GetType().Name); }
-      finally { Volatile.Write(ref warmBusy, 0); }
+      finally {
+        actions.Queue(() => {
+          warmup.Complete(success, warmClock.ElapsedMilliseconds);
+          PumpWarmup();
+        });
+      }
     });
+  }
+
+  static int ProcessIntegrity(IntPtr process) {
+    const uint TokenQuery = 8;
+    const int TokenIntegrityLevel = 25;
+    IntPtr token;
+    if (!OpenProcessToken(process, TokenQuery, out token)) return -1;
+    try {
+      int size;
+      GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out size);
+      if (size <= 0) return -1;
+      var buffer = Marshal.AllocHGlobal(size);
+      try {
+        if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, size, out size)) return -1;
+        var sid = Marshal.ReadIntPtr(buffer); // TOKEN_MANDATORY_LABEL starts with the SID pointer.
+        int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+        return count == 0 ? -1 : Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
+      } finally { Marshal.FreeHGlobal(buffer); }
+    } finally { CloseHandle(token); }
+  }
+
+  static int BrowserIntegrity(uint pid) {
+    const uint ProcessQueryLimitedInformation = 0x1000;
+    var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+    if (process == IntPtr.Zero) return -1;
+    try { return ProcessIntegrity(process); }
+    finally { CloseHandle(process); }
+  }
+
+  internal static bool CanPost(uint pid, int sender, Func<uint, int> readIntegrity) {
+    if (pid == 0 || sender < 0) return false;
+    int target = readIntegrity(pid);
+    return target >= 0 && target <= sender;
   }
 
   static RightClick BrowserClick(POINT p, bool shift) {
@@ -320,7 +507,7 @@ public static class StudyHook {
     uint expectedPid, pid;
     if (!browserWindows.TryGetValue(root, out expectedPid)) return null;
     GetWindowThreadProcessId(target, out pid);
-    if (pid != expectedPid) return null;
+    if (pid != expectedPid || !CanPost(pid, ownIntegrity, BrowserIntegrity)) return null;
     var client = p;
     RECT bounds;
     if (!ScreenToClient(target, ref client) || !GetClientRect(target, out bounds) ||
@@ -362,6 +549,36 @@ public static class StudyHook {
 
   static void WakeReplay() { PostMessage(clipWatch.Handle, ClipWatch.ReplayMessage, IntPtr.Zero, IntPtr.Zero); }
 
+  static INPUT ReplayMouse(uint flags, int x = 0, int y = 0) {
+    return new INPUT { data = new INPUTDATA { mi = new MOUSEINPUT { dx = x, dy = y, flags = flags, extra = replayMarker } } };
+  }
+
+  static INPUT ReplayMove(Point point, Rect desktop) {
+    // Aim at the center of the normalized interval for each physical pixel.
+    int x = (int)(((point.X - desktop.X) * 65536 + 32768) / desktop.Width);
+    int y = (int)(((point.Y - desktop.Y) * 65536 + 32768) / desktop.Height);
+    return ReplayMouse(0xc001, x, y); // MOVE | ABSOLUTE | VIRTUALDESK
+  }
+
+  internal static INPUT[] ReplayInput(Point point, Point cursor, Rect desktop) {
+    return new[] { ReplayMove(point, desktop), ReplayMouse(8), ReplayMouse(16), ReplayMove(cursor, desktop) };
+  }
+
+  static bool InjectReplay(RightClick click) {
+    var point = click.ScreenPoint;
+    var p = new POINT { x = (int)point.X, y = (int)point.Y };
+    POINT cursor;
+    int width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+    if (width <= 0 || height <= 0 || !GetCursorPos(out cursor) ||
+        !CanPost(click.Pid, ownIntegrity, BrowserIntegrity) || !OriginalHit(click, p)) return false;
+    var desktop = new Rect(GetSystemMetrics(76), GetSystemMetrics(77), width, height);
+    var input = ReplayInput(point, new Point(cursor.x, cursor.y), desktop);
+    int size = Marshal.SizeOf(typeof(INPUT));
+    uint sent = SendInput((uint)input.Length, input, size);
+    if (sent == 2) sent += SendInput(2, new[] { input[2], input[3] }, size); // release a partially sent click
+    return sent >= 3;
+  }
+
   internal static void DrainReplay() {
     if (!rightButton.CanReplay) return;
     while (pendingReplay != null || rightButton.TryReplay(out pendingReplay)) {
@@ -370,13 +587,14 @@ public static class StudyHook {
       uint pid;
       GetWindowThreadProcessId(click.Target, out pid);
       if (pid != click.Pid || GetAncestor(click.Target, 2) != click.Window) continue;
-      // Post to the saved client point without moving the pointer or injecting physical input.
-      if (click.Replay(PostMessage)) Say("right replay down+up");
-      else if (Marshal.GetLastWin32Error() == 1816) { // the destination queue is full
+      // Prefer posting to the saved client point. The message thread holds no lock during fallback.
+      var decision = click.Replay(PostMessage, Marshal.GetLastWin32Error, InjectReplay);
+      if (decision == null) {
         pendingReplay = click;
         Task.Delay(15).ContinueWith(_ => WakeReplay());
         return;
-      } else Say("right replay could not post");
+      }
+      Say(decision);
     }
   }
 
@@ -411,7 +629,7 @@ public static class StudyHook {
   // Alt alone would open the menu bar of the app when it is let go: a harmless key in between stops that
   static void Key(ushort vk) {
     var i = new INPUT[2]; i[0].type = 1; i[1].type = 1;
-    i[0].ki.vk = vk; i[1].ki.vk = vk; i[1].ki.flags = 2;
+    i[0].data.ki.vk = vk; i[1].data.ki.vk = vk; i[1].data.ki.flags = 2;
     SendInput(2, i, Marshal.SizeOf(typeof(INPUT)));
   }
 
@@ -429,9 +647,9 @@ public static class StudyHook {
     if (w == IntPtr.Zero || Terminal(w)) return;
     var i = new INPUT[4];
     for (int k = 0; k < 4; k++) i[k].type = 1;
-    i[0].ki.vk = 0x11; i[1].ki.vk = 0x43;
-    i[2].ki.vk = 0x43; i[2].ki.flags = 2;
-    i[3].ki.vk = 0x11; i[3].ki.flags = 2;
+    i[0].data.ki.vk = 0x11; i[1].data.ki.vk = 0x43;
+    i[2].data.ki.vk = 0x43; i[2].data.ki.flags = 2;
+    i[3].data.ki.vk = 0x11; i[3].data.ki.flags = 2;
     SendInput(4, i, Marshal.SizeOf(typeof(INPUT)));
     Say("copied");
   }
@@ -440,10 +658,12 @@ public static class StudyHook {
 
   static void CopyLater(int delay) { Task.Delay(delay).ContinueWith(_ => Copy()); }
 
+  internal static bool IsPhysicalMouse(uint flags, IntPtr extra) { return (flags & 1) == 0 && extra != replayMarker; }
+
   static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam) {
     if (code >= 0) {
       var m = (MSLL)Marshal.PtrToStructure(lParam, typeof(MSLL));
-      if ((m.flags & 1) == 0) {
+      if (IsPhysicalMouse(m.flags, m.extra)) {
         int msg = wParam.ToInt32();
         if (msg == WM_RBUTTONDOWN) {
           var click = active && !KeyDown(0x11) && !KeyDown(0x12) ? BrowserClick(m.pt, KeyDown(0x10)) : null;
@@ -472,7 +692,7 @@ public static class StudyHook {
           }
           if (ctrl) {
             snipping = true;
-            Say("snip-start " + m.pt.x + " " + m.pt.y);
+            output.Start("snip-start " + m.pt.x + " " + m.pt.y);
             return (IntPtr)1;
           }
           bool dbl = Environment.TickCount - lastDownTime < 400 && Math.Abs(m.pt.x - downX) < 6 && Math.Abs(m.pt.y - downY) < 6;
@@ -491,6 +711,7 @@ public static class StudyHook {
   public static void Run() {
     // physical pixels on every monitor, also with different scaling (per-monitor v2; older Windows: system DPI)
     try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch { SetProcessDPIAware(); }
+    ownIntegrity = ProcessIntegrity(GetCurrentProcess());
     StartThread(output.Write);
     StartThread(actions.Run);
     StartThread(rightActions.Run);
