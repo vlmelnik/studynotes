@@ -471,8 +471,6 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
 
     // Gaps & unsupported actions reject with a clear error message
     for (const fn of [
-      () => api.search('hello'),
-      () => api.exportPdf('nb', null),
       () => api.chooseLibrary(),
       () => api.send('nb', null, 'mail', ''),
       () => api.removeBackground(new Uint8Array([1])),
@@ -481,7 +479,6 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
       () => api.aiRequest({}, {}),
       () => api.speechTranscribe(new Float32Array(10), {}),
       () => api.stickerPack('pack'),
-      () => api.ocrSpell([]),
       () => api.exportBackup(),
     ]) {
       await assert.rejects(fn, /not supported/i);

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const core = path.resolve(__dirname, '../../../src/core');
 const shared = path.resolve(core, '../shared');
-const purePackages = new Set(); // Review dependencies before allowing them here.
+const purePackages = new Set(['nspell', 'pdf-lib', '@pdf-lib/fontkit']); // Review dependencies before allowing them here.
 const under = (dir, file) => file.startsWith(dir + path.sep);
 
 test('src/core only depends on core, shared and approved pure-JS packages', () => {

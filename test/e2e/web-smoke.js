@@ -224,6 +224,19 @@ function makePng(width, height, [r, g, b, a]) {
       textsBefore.length === 1 && textsBefore[0].text.includes('Hello from web build'),
       JSON.stringify(textsBefore.map((t) => t.text))
     );
+    const search = await ed(async () => {
+      await window.__app.active.flush();
+      return window.api.search('BUILD').catch((err) => err.message);
+    });
+    check('search: finds a word typed in the notebook', Array.isArray(search) && search.some((nb) =>
+      nb.path === rel && nb.hits.some((hit) => hit.pageIndex === 0 && hit.source === 'note' && hit.snippet.includes('web build'))
+    ), JSON.stringify(search));
+    const spelling = await ed(() => window.api.ocrSpell([{
+      text: 'fhe tenant pays',
+      words: [{ text: 'fhe' }, { text: 'tenant' }, { text: 'pays' }],
+    }]).catch((err) => err.message));
+    check('spell: corrects OCR text and its word entries', spelling.lines?.[0]?.text === 'the tenant pays'
+      && spelling.lines[0].words[0].text === 'the', JSON.stringify(spelling));
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');
@@ -263,6 +276,15 @@ function makePng(width, height, [r, g, b, a]) {
 
     // ---------- 6. Flush, reload, and verify persistence ----------
     await ed(() => window.__app.active.flush());
+    const [download, exportName] = await Promise.all([
+      page.waitForEvent('download', { timeout: 10000 }).catch(() => null),
+      ed((r) => window.api.exportPdf(r, null), rel).catch((err) => err.message),
+    ]);
+    const exportedPdf = download && await PDFDocument.load(fs.readFileSync(await download.path()));
+    check('export: downloads a readable PDF with both notebook pages',
+      exportName === 'Web Smoke.pdf' && download?.suggestedFilename() === exportName && exportedPdf?.getPageCount() === 2,
+      exportName
+    );
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
     await page.waitForTimeout(300);
