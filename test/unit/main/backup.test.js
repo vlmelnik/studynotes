@@ -50,7 +50,8 @@ test('backup round trip and zip-slip protection', async () => {
 
   // A malicious archive with ../ must be rejected.
   const evil = path.join(tmp, 'evil.studynotes');
-  execFileSync('python3', ['-c', `import zipfile,json,sys
+  // (Windows: python3 is only the Microsoft Store stub; python is the real one)
+  execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', `import zipfile,json,sys
 z=zipfile.ZipFile(sys.argv[1],'w')
 z.writestr('manifest.json', json.dumps({'format':'studynotes-backup','version':1}))
 z.writestr('library/../../evil.txt','x')
