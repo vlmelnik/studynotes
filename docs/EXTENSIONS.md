@@ -44,6 +44,9 @@ export default {
   description: 'Shows LaTeX formulas, bold text, headings and lists from pasted text.',
   icon: 'text',                     // optional: a name from src/renderer/icons.js for the add-on tile
   apiVersion: 1,
+  version: '1.0.0',                 // optional: the add-on's own version
+  minApp: '1.9.0',                  // optional: the oldest StudyNotes it runs on (a 1.9 test build counts as 1.9)
+  pro: false,                       // optional: part of StudyNotes Pro (planned)
   defaultEnabled: false,
   activate(host) {
     // register things on host …
@@ -51,6 +54,10 @@ export default {
   },
 };
 ```
+
+An add-on whose `minApp` is newer than the app stays off; Settings shows why
+("needs StudyNotes 1.10.0 or newer") instead of the app breaking. These fields
+are what add-ons released on their own will carry too.
 
 `core: true` (maintainer's decision only) makes an extension part of the app:
 always on, shown as "Built in" without a switch. `hidden: true` keeps it out

@@ -15,6 +15,7 @@ export default {
   description: 'Darkens PDF pages on screen without changing your document or export.',
   icon: 'moon',
   apiVersion: 1,
+  version: '1.0.0',
   defaultEnabled: false,
   core: true,
   hidden: true,

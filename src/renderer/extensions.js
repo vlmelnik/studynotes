@@ -11,6 +11,7 @@ import { checkPlan, applyPlan, describePlan, PLAN_SCHEMA } from '../shared/ai-pl
 import { uid } from './tools.js';
 import { t as tr } from './i18n.js';
 import { inlineKey } from '../shared/richtext.js';
+import { manifestProblem } from '../shared/addon-manifest.js';
 
 const API_VERSION = 2; // 1: paste, inline, menus, view, settings, ui; 2: + ai, notebook
 const API_VERSIONS = new Set([1, 2]);
@@ -66,8 +67,11 @@ class ExtensionHost {
       console.warn('[extensions] skipped an extension with a missing id, apiVersion or activate()', def && def.id);
       return false;
     }
+    // version / minApp / pro (src/shared/addon-manifest.js): an add-on for a newer app stays off and says why
+    const problem = manifestProblem(def, this.app && this.app.info && this.app.info.version);
     if (this.entries.has(id)) this.setEnabled(id, false);
-    this.entries.set(id, { def, enabled: false, error: null, off: [] });
+    this.entries.set(id, { def, enabled: false, error: problem, off: [] });
+    if (problem) { console.warn(`[extensions] ${id}: ${problem}`); return false; }
     // core: part of the app (always on, no switch); hidden: not listed under Add-ons
     const on = def.core ? true : enabled ?? this.store().enabled[id] ?? !!def.defaultEnabled;
     if (on) this.activate(id);
@@ -75,7 +79,7 @@ class ExtensionHost {
   }
 
   list() {
-    return [...this.entries.values()].map((e) => ({ id: e.def.id, name: e.def.name || e.def.id, description: e.def.description || '', icon: typeof e.def.icon === 'string' ? e.def.icon : null, enabled: e.enabled, error: e.error, core: !!e.def.core, hidden: !!e.def.hidden }));
+    return [...this.entries.values()].map((e) => ({ id: e.def.id, name: e.def.name || e.def.id, description: e.def.description || '', icon: typeof e.def.icon === 'string' ? e.def.icon : null, enabled: e.enabled, error: e.error, core: !!e.def.core, hidden: !!e.def.hidden, version: e.def.version || '', pro: !!e.def.pro }));
   }
 
   isEnabled(id) { const e = this.entries.get(id); return !!(e && e.enabled); }
