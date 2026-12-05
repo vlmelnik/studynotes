@@ -113,7 +113,7 @@ contextBridge.exposeInMainWorld('api', {
   snipDone: invoke('snip:done'),
   onStudyState: (cb) => ipcRenderer.on('study:state', (_e, st) => cb(st)),
   onStudyPaused: (cb) => ipcRenderer.on('study:paused', (_e, st) => cb(st)),
-  onStudyHotkey: (cb) => ipcRenderer.on('study:hotkey', () => cb()),
+  onStudyHotkey: (cb) => ipcRenderer.on('study:hotkey', (_e, running, key) => cb(running, key)),
   onStudyError: (cb) => ipcRenderer.on('study:error', (_e, m) => cb(m)),
   onStudyDone: (cb) => ipcRenderer.on('study:done', (_e, st) => cb(st)),
   onSnipImage: (cb) => ipcRenderer.on('snip:image', (_e, url) => cb(url)),

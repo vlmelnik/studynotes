@@ -9,6 +9,7 @@ import { groups, forPrompt, removeItem } from '../shared/capture-session.js';
 import { layoutNotes, notesStyle } from '../shared/notes-layout.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { micButton } from './dictation.js';
+import { binding } from '../shared/shortcuts.js';
 
 // a text box with a mic button: speak the wishes instead of typing them
 function wishesField(app, value, label) {
@@ -19,13 +20,13 @@ function wishesField(app, value, label) {
   return { ta, el: h('label', { class: 'field' }, h('span', {}, label), h('div', { class: 'study-wish' }, ta, mic)) };
 }
 
-/** Ctrl+E: starts a study session in the open notebook – or pauses it, or goes on with it. */
+/** Starts, pauses or resumes a study session in the open notebook. */
 export function startStudy(editor) {
   if (!editor) { toast(tr('Open a notebook first.'), { error: true }); return; }
   window.api.studyToggle({ topic: editor.doc.nb.title, prompt: '', rel: editor.rel }).catch((err) => toast(String(err.message || err), { error: true }));
 }
 
-/** Paused with Ctrl+E: what is new waits in the notebook's chat (pictures attached, text quoted) – nothing is sent yet. */
+/** On pause, put new material in the notebook's chat without sending it. */
 export async function studyPaused(app, st) {
   if (!st.fresh || !st.fresh.length) return;
   const ed = await openFor(app, st.rel);
@@ -38,7 +39,7 @@ export async function studyPaused(app, st) {
   await panel.addFiles(await Promise.all(pics.map(async (it) => new File([new Uint8Array(await window.api.studyImage(it.image.hash))], fileName(it), { type: 'image/png' }))));
   const text = st.fresh.filter((it) => !it.image).map((it) => (it.kind === 'note' ? `(${tr('my note')}) ` : '') + String(it.text || '').trim()).filter(Boolean).join('\n\n');
   if (text) panel.input.value = (panel.input.value ? panel.input.value.replace(/\s*$/, '\n\n') : '') + text.split('\n').map((l) => '> ' + l).join('\n') + '\n\n';
-  toast(`${st.fresh.length} ${tr('items are in the chat – Ctrl+E goes on')}`);
+  toast(`${st.fresh.length} ${tr('items are in the chat – {key} resumes').replace('{key}', binding(app.settings.keys, 'study'))}`);
 }
 
 const fileName = (it) => `${it.kind}-${it.id}.png`;

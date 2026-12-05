@@ -5,6 +5,7 @@ import { h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { ReaderView } from './reader-view.js';
 import { layout, dragDivider, swap } from '../shared/split-layout.js';
+import { binding } from '../shared/shortcuts.js';
 
 export class ReaderDock {
   constructor(app) {
@@ -132,11 +133,11 @@ export function readerMenuItems(editor) {
     items.push({ label: 'Reader: this PDF in its own window', icon: 'pageLandscape', onClick: () => app.reader.show(st, 'float') });
     items.push({ label: 'Reader: this PDF next to the notes', icon: 'sidebar', onClick: () => app.reader.show(st, 'dock') });
   }
-  items.push({ label: 'Reader: another PDF…', icon: 'importPdf', shortcut: 'Ctrl+D', onClick: () => openPdfWindow(editor) });
+  items.push({ label: 'Reader: another PDF…', icon: 'importPdf', shortcut: binding(editor.settings.keys, 'pdf'), onClick: () => openPdfWindow(editor) });
   return items;
 }
 
-/** Ctrl+D / Insert → PDF window: any PDF, only to read – it is not added to the library. */
+/** Insert → PDF window opens a reference PDF outside the library. */
 export async function openPdfWindow(editor) {
   const st = await window.api.readerPick();
   if (st) editor.app.reader.show(st, 'float');

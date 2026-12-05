@@ -277,6 +277,7 @@ select.input { padding-right: 4px; }
 .menu-item.danger { color: var(--danger); }
 .menu-item.checked .mi-icon { color: var(--accent); }
 .mi-icon { width: 18px; display: grid; place-items: center; color: var(--muted); }
+.mi-shortcut { margin-left: auto; white-space: nowrap; color: var(--muted); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .mi-tick { margin-left: auto; color: var(--accent); display: inline-flex; }
 .dark-menu .mi-tick { color: #7aa7ec; }
@@ -311,6 +312,11 @@ select.input { padding-right: 4px; }
 .folder-pick-item.active { background: var(--accent-soft); color: var(--accent); }
 .shortcuts { width: 100%; border-collapse: collapse; }
 .shortcuts td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.shortcut-settings { border: 0; padding: 0; margin: 0; min-width: 0; }
+.shortcut-key { min-width: 100px; }
+.shortcut-badge { display: inline-block; margin-left: 6px; padding: 1px 5px; background: var(--accent-soft); color: var(--accent); border-radius: 4px; font-size: 11px; }
+.shortcut-status { position: sticky; top: 0; background: var(--menu); color: var(--danger); padding: 4px; z-index: 1; }
+.shortcut-status:empty { padding: 0; }
 kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
 .toast-host { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 3000; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: #2b2a28; color: #fff; border-radius: 10px; box-shadow: var(--shadow-lg); pointer-events: auto; animation: rise .18s; max-width: 70vw; transition: opacity .3s, transform .3s; }
@@ -967,8 +973,12 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .mic-btn.on { color: #fff !important; background: #e0332f !important; box-shadow: 0 0 0 calc(2px + var(--level, 0) * 6px) rgba(224, 51, 47, .35); transition: box-shadow .12s; }
 .mic-btn.on.busy { background: #c2410c !important; }
 .chat-mic { align-self: flex-end; }
-.mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 320px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
+.mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 340px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
 .mic-pop .tk-label { min-width: 70px; }
+.mic-pop .rec-select { flex: 1; min-width: 0; max-width: 100%; }
+.sp-others { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sp-other-row { justify-content: space-between; gap: 8px; }
+.sp-other-name { font-size: 13px; }
 
 /* Telegram stickers (a panel like Telegram's) */
 .stk-panel { position: fixed; z-index: 900; width: 360px; max-width: calc(100vw - 16px); height: 440px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px rgba(0,0,0,.28); overflow: hidden; }
