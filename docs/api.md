@@ -175,7 +175,7 @@ Each method registers a listener and returns nothing. They are plain
 | `aiRequest` | `{ provider, model, baseUrl, monthlyLimit }`, `{ system, user }` | `{ text, model, usage }` | One AI request (counted and logged without content). | needed |
 | `chatInfo` | `path` (optional) | `{ found, path, version }` | Finds the user's Claude Code (`claude`). | desktop-only |
 | `chatSend` | `id`, `{ prompt, sessionId, model, bin, attachments? }` | `true` | One chat turn with Claude Code; events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
-| `speechInfo` | – | `{ models, languages }` | Speech-to-text models (base, small) and languages. | desktop-only |
+| `speechInfo` | – | `{ models, details, languages }` | Speech-to-text models (`base`, `small`, `medium`, `large-v3-turbo`, `distil-small-en`), their metadata (`name`, `label`, `sizeMB`, `multilingual`) and languages. | desktop-only |
 | `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
 | `speechDownload` | `model`, `progressId` | status | Downloads a model once (progress through `onSpeechProgress`). | desktop-only |
 | `speechRemove` | `model` | – | Deletes a downloaded model. | desktop-only |

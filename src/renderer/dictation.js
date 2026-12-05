@@ -7,6 +7,7 @@ import { h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { speechSettings, withProgress } from './speech.js';
+import { formatApproxSize } from '../shared/speech-models.js';
 import { phrases } from '../shared/vad.js';
 
 const NAMES = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
@@ -105,14 +106,36 @@ async function setup(app, anchor, force = false) {
   const s = app.settings;
   const sp = s.speech = speechSettings(s);
   const info = await window.api.speechInfo();
+  if (!info.models[sp.model]) sp.model = 'base';
   const st = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
   if (sp.enabled && st.downloaded && !force) return true;
   return new Promise((resolve) => {
     const r = anchor.getBoundingClientRect();
-    const line = h('small', { class: 'hint wrap' }, st.downloaded ? '' : tr('The model is downloaded once, then dictation works offline.'));
+    const line = h('small', { class: 'hint wrap' }, '');
     const model = h('select', { class: 'rec-select', 'aria-label': 'Speech model' }, ...Object.entries(info.models).map(([k, l]) => h('option', { value: k, selected: sp.model === k }, l)));
     const lang = h('select', { class: 'rec-select', 'aria-label': 'Language of the recordings' }, ...info.languages.map((l) => h('option', { value: l, selected: sp.language === l }, NAMES[l] || l)));
     const go = h('button', { class: 'btn btn-primary small' }, st.downloaded ? 'Start' : 'Download and start');
+    const applyState = (cur) => {
+      const meta = info.details && info.details[model.value];
+      const englishOnly = !!(meta && meta.multilingual === false);
+      lang.disabled = englishOnly;
+      go.textContent = cur.downloaded ? 'Start' : 'Download and start';
+      if (!cur.downloaded) {
+        line.textContent = meta
+          ? tr(`About ${formatApproxSize(meta.sizeMB)} download (once); then dictation works offline.`)
+          : tr('The model is downloaded once, then dictation works offline.');
+      } else {
+        line.textContent = englishOnly ? tr('This model only supports English.') : '';
+      }
+    };
+    applyState(st);
+    let seq = 0;
+    model.onchange = async () => {
+      const n = ++seq;
+      const cur = await window.api.speechStatus(model.value).catch(() => ({ downloaded: false }));
+      if (n !== seq) return;
+      applyState(cur);
+    };
     const close = (v) => { pop.remove(); document.removeEventListener('mousedown', outside, true); resolve(v); };
     const outside = (e) => { if (!pop.contains(e.target)) close(false); };
     go.onclick = async () => {

@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Speech to text: choose between five local Whisper models – Base (~80 MB), Small (~250 MB), Medium (~990 MB), Large v3 Turbo (~1.1 GB, strongest multilingual for Russian, German, English and more) and Distil Small (~175 MB, fast, English only) – with download sizes shown in Settings and one-click removal of downloaded models to free space.
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).
 - Turning an object: just a curved double arrow round the corner (no circle), bigger, shown when the pointer is over the spot.
