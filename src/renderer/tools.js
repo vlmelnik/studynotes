@@ -3,6 +3,7 @@
 // the select tool, the lasso and paste.
 import { combineBoxes } from '../shared/scan-layout.js';
 import { h, showMenu, fitBar } from './ui.js';
+import { fontMenu } from './textbar.js';
 import { icon } from './icons.js';
 import { docLook } from '../shared/textbox.js';
 import { drawLive, drawStrokes } from './inkrender.js';
@@ -1012,7 +1013,8 @@ export class Tools {
   }
 
   fontMenu(anchor) {
-    showMenu(Object.entries(FONTS).map(([id, f]) => ({ label: f.label, onClick: () => this.restyle({ ff: id }) })), 0, 0, anchor);
+    const { texts } = this.selectedObjects();
+    fontMenu(anchor, texts[0] && texts[0].ff, (id) => this.restyle({ ff: id }));
   }
 
   positionSelection(tx = 0, ty = 0, s = 1, ax = 0, ay = 0) {

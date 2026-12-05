@@ -1,6 +1,7 @@
 // App shell: tabs (Library + open notebooks), notebook loading, settings.
 import { h, toast, errorText, modal, debounce, confirmDialog, shortcutKey, keySignature, describeKey } from './ui.js';
 import { icon } from './icons.js';
+import { loadUserFonts } from './user-fonts.js';
 import { LibraryView } from './library-view.js';
 import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
@@ -21,6 +22,7 @@ class App {
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     this.applyTheme();
     setLang(this.settings.lang || 'en');
+    await loadUserFonts(); // (before notebooks render their text)
     window.api.onCloudStatus((st) => this.onCloudStatus(st));
     window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });

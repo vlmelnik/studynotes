@@ -138,11 +138,11 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
     await win.mouse.click(x, y);
     await win.keyboard.type('Size test');
     await win.waitForSelector('.size-ctl');
-    await win.click('.size-ctl .size-drop');
+    await win.click('.size-ctl input', { button: 'right' }); // the list of common sizes
     const sizes = await win.locator('.size-list .menu-item').allTextContents();
     await win.locator('.size-list .menu-item', { hasText: /^24/ }).first().click();
     await win.waitForTimeout(100);
-    await win.click('.size-ctl .size-arrows button >> nth=0');
+    await win.click('.size-ctl .size-step >> nth=1'); // +
     await win.waitForTimeout(100);
     await shot(win, '06-text-size');
     const [x2, y2] = await at(500, 700);

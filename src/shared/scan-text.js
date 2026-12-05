@@ -16,7 +16,8 @@ const CLASSIC = new Set(['carlito', 'sans', 'serif', 'mono']);
 
 const PRIOR = 0.006; // per line, in correlation
 
-const familiesFor = (cyr) => Object.keys(FONTS).filter((f) => FONTS[f].kind && FONTS[f].kind !== 'hand' && (!cyr || FONTS[f].cyr !== false));
+// (the user's own fonts are not matched: the scan's typeface comes from the bundled ones)
+const familiesFor = (cyr) => Object.keys(FONTS).filter((f) => FONTS[f].kind && FONTS[f].kind !== 'hand' && FONTS[f].kind !== 'user' && (!cyr || FONTS[f].cyr !== false));
 
 const HAND = Object.keys(FONTS).filter((f) => FONTS[f].kind === 'hand');
 

@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Text bar: a compact size stepper (− 14 +; right-click the number for the common sizes). Menus from the floating bars are dark like them and open below the bar. The font list has groups, a search field and a tick on the current font. Your own fonts: "+ Add a font…" (.ttf / .otf) – they are kept in the library and embedded in the PDF export.
 - Handwriting becomes text: a scribble, a zigzag or a box stays ink (it used to come back as loose letters like "a . ly d e"); at the start of a page look-alike capitals (КТО / KTO) follow the app language. The text caret is light on dark paper. Chat settings show the models of the engine in use (Gemini: the models of your plan).
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).

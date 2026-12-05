@@ -204,6 +204,31 @@ handle('app:setTheme', (pref) => {
   if (win && !win.isDestroyed()) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#f4f2ee');
 });
 handle('app:setSettings', async (s) => { config.settings = { ...config.settings, ...s }; await saveConfig(); return config.settings; });
+// ---------- the user's own fonts (.ttf / .otf in the library's hidden .fonts folder) ----------
+const { addUserFonts, USER_FILE } = require('../shared/fonts');
+const userFontsDir = () => path.join(library.root, '.fonts');
+async function userFonts() {
+  let files = [];
+  try { files = (await fsp.readdir(userFontsDir())).filter((f) => USER_FILE.test(f)).sort((a, b) => a.localeCompare(b)); } catch { /* none yet */ }
+  addUserFonts(files); // (the export needs them too)
+  return files;
+}
+handle('fonts:list', () => userFonts());
+handle('fonts:add', async () => {
+  const r = await dialog.showOpenDialog(win, { title: tr('Add a font'), filters: [{ name: tr('Fonts'), extensions: ['ttf', 'otf'] }], properties: ['openFile', 'multiSelections'] });
+  if (r.canceled) return userFonts();
+  await fsp.mkdir(userFontsDir(), { recursive: true });
+  for (const src of r.filePaths) {
+    const name = path.basename(src).replace(/[^\w .()+-]/g, '_');
+    if (USER_FILE.test(name)) await fsp.copyFile(src, path.join(userFontsDir(), name));
+  }
+  return userFonts();
+});
+handle('fonts:openFolder', async () => { await fsp.mkdir(userFontsDir(), { recursive: true }); return shell.openPath(userFontsDir()); });
+handle('fonts:remove', async (file) => {
+  if (USER_FILE.test(String(file))) await fsp.rm(path.join(userFontsDir(), file), { force: true });
+  return userFonts();
+});
 handle('app:chooseLibrary', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: tr('Choose library folder (tip: a folder inside OneDrive or Google Drive syncs automatically)'),
@@ -398,6 +423,8 @@ async function buildPdf(rel, notebook, pageIds, beforeSave, inkTextAll = null, i
     },
     readAsset: (name) => library.readAsset(rel, name),
     readFont: (file) => {
+      // the user's own fonts (library/.fonts)
+      if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) return fsp.readFile(path.join(userFontsDir(), file.slice(5)));
       if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
       return fsp.readFile(file === 'DejaVuSans.ttf' ? path.join(ASSETS, file) : path.join(ASSETS, 'fonts', file));
     },
@@ -924,6 +951,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await loadConfig();
   await openLibrary();
+  await userFonts().catch(() => {});
   protocol.handle('sn', serveFile);
   await startSession();
   setupCloud();

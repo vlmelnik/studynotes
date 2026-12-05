@@ -49,18 +49,31 @@ export function closeMenu() {
 }
 
 /** items: [{label, icon, onClick, danger, disabled, submenu:[...]} | 'sep'] */
-export function showMenu(items, x, y, anchor) {
+// Is the element on a dark surface (the floating bars)? Menus opened from it are dark too.
+function onDark(el) {
+  for (let e = el; e && e !== document.body; e = e.parentElement) {
+    const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(getComputedStyle(e).backgroundColor);
+    if (!m || (m[4] !== undefined && Number(m[4]) < 0.5)) continue;
+    return 0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3] < 110;
+  }
+  return false;
+}
+
+/** opts: { search: placeholder text – a filter field on top } */
+export function showMenu(items, x, y, anchor, opts = {}) {
   closeMenu();
   const menu = h('div', { class: 'menu', role: 'menu' });
+  if (anchor && onDark(anchor)) menu.classList.add('dark-menu');
   const build = (list, container) => {
     for (const it of list) {
       if (it === 'sep') { container.append(h('div', { class: 'menu-sep' })); continue; }
       if (it.header) { container.append(h('div', { class: 'menu-header' }, it.header)); continue; }
       const btn = h('button', {
-        class: `menu-item${it.danger ? ' danger' : ''}${it.checked ? ' checked' : ''}`,
+        class: `menu-item${it.danger ? ' danger' : ''}${it.checked ? ' checked' : ''}${it.accent ? ' accent' : ''}`,
         disabled: it.disabled,
         role: 'menuitem',
-      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: 'mi-label' }, it.label));
+      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: 'mi-label', style: it.labelStyle || {} }, it.label),
+      ...(it.checked && !it.icon ? [h('span', { class: 'mi-tick', html: icon('check', 15) })] : []));
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeMenu();
@@ -69,19 +82,57 @@ export function showMenu(items, x, y, anchor) {
       container.append(btn);
     }
   };
+  if (opts.search) {
+    // a filter on top: items whose label does not match hide, and so do group headers left empty
+    const field = h('input', { class: 'menu-search', type: 'search', placeholder: opts.search, 'aria-label': opts.search });
+    field.addEventListener('input', () => {
+      const q = field.value.trim().toLowerCase();
+      let header = null, shown = 0;
+      const close = () => { if (header) header.hidden = !shown; };
+      for (const el of menu.children) {
+        if (el === field) continue;
+        if (el.classList.contains('menu-header')) { close(); header = el; shown = 0; continue; }
+        if (el.classList.contains('menu-item')) {
+          const hit = !q || el.textContent.toLowerCase().includes(q) || el.classList.contains('accent');
+          el.hidden = !hit;
+          if (hit) shown++;
+        }
+      }
+      close();
+    });
+    field.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') closeMenu();
+      if (e.key === 'Enter') { const first = [...menu.querySelectorAll('.menu-item')].find((b) => !b.hidden && !b.disabled); if (first) first.click(); }
+    });
+    menu.append(field);
+    setTimeout(() => field.focus(), 0);
+  }
   build(items, menu);
   document.body.append(menu);
+  let below = null;
+  // (the anchor's place when the menu opened: a bar may redraw itself while the menu is open)
+  // (a button in a floating bar: the menu clears the whole bar, not only the button)
+  let ar = anchor && anchor.getBoundingClientRect();
+  const bar = anchor && anchor.closest && anchor.closest('.text-bar, .sel-toolbar, .opt-bar');
+  if (bar) { const b = bar.getBoundingClientRect(); ar = { left: ar.left, right: ar.right, top: Math.min(ar.top, b.top), bottom: Math.max(ar.bottom, b.bottom) }; }
   if (anchor) {
-    const r = anchor.getBoundingClientRect();
-    x = r.left; y = r.bottom + 4;
+    const r = ar;
+    x = r.left;
+    // below the anchor when there is room (never over the bar it came from), else above it
+    below = window.innerHeight - r.bottom - 12 >= Math.min(240, menu.scrollHeight) || window.innerHeight - r.bottom > r.top;
+    y = below ? r.bottom + 6 : r.top - 6;
   }
   // Keep the menu inside the window – also when content is added after this
   // call (custom menus), hence the ResizeObserver.
   const place = () => {
+    if (anchor) {
+      const r = ar;
+      menu.style.maxHeight = (below ? window.innerHeight - r.bottom - 14 : r.top - 14) + 'px';
+    } else menu.style.maxHeight = window.innerHeight - 16 + 'px';
     const mr = menu.getBoundingClientRect();
-    menu.style.maxHeight = window.innerHeight - 16 + 'px';
     menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
-    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - Math.min(mr.height, window.innerHeight - 16) - 8)) + 'px';
+    menu.style.top = (below === false ? Math.max(8, y - mr.height) : Math.max(8, Math.min(y, window.innerHeight - Math.min(mr.height, window.innerHeight - 16) - 8))) + 'px';
   };
   place();
   new ResizeObserver(place).observe(menu);
