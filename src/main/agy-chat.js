@@ -15,9 +15,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
 const { INSTRUCTIONS, TOOLS } = require('../shared/mcp-tools');
-const { ChatRunner, findBin, killTree } = require('./chat-runner');
+const { ChatRunner, findBin, killTree, runSync } = require('./chat-runner');
 
 const MCP_NAME = 'studynotes';
 const OUR_TOOL = /^mcp_studynotes_/;
@@ -69,10 +68,10 @@ class AgyChat extends ChatRunner {
     const bin = findAgy(configured);
     if (!bin) return { found: false };
     let version = '';
-    try { version = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim(); } catch { /* still usable */ }
+    try { version = runSync(bin, ['--version']).trim(); } catch { /* still usable */ }
     // the Gemini models of the user's plan (`agy models`: "<id>\t<name>" per line), for the model chooser
     let models = [];
-    try { models = agyModels(execFileSync(bin, ['models'], { encoding: 'utf8', timeout: 20000, windowsHide: true })); } catch { /* typed by hand then */ }
+    try { models = agyModels(runSync(bin, ['models'], 20000)); } catch { /* typed by hand then */ }
     return { found: true, path: bin, version, models };
   }
 
