@@ -1,19 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const { PDFDocument } = require('pdf-lib');
-const { Library, sanitizeName } = require('../../../src/main/library');
+const { sanitizeName } = require('../../../src/main/library');
 const { searchLibrary } = require('../../../src/main/search');
-
-async function tmpLib() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-lib-'));
-  const lib = new Library(dir);
-  await lib.ensureRoot();
-  return lib;
-}
+const testLibrary = require('./library-fixture');
 
 test('sanitizeName strips illegal Windows characters', () => {
   assert.strictEqual(sanitizeName('a/b:c*?'), 'a b c');
@@ -22,8 +13,7 @@ test('sanitizeName strips illegal Windows characters', () => {
   assert.strictEqual(sanitizeName(''), 'Untitled');
 });
 
-test('folders and notebooks', async () => {
-  const lib = await tmpLib();
+testLibrary('folders and notebooks', async ({ lib }) => {
   const f = await lib.createFolder('', 'Semester 1');
   const f2 = await lib.createFolder('', 'Semester 1');
   assert.strictEqual(f, 'Semester 1');
@@ -41,8 +31,7 @@ test('folders and notebooks', async () => {
   await assert.rejects(lib.createNotebook(nb, { title: 'x' }));
 });
 
-test('page data round trip, empty pages delete file, cleanup', async () => {
-  const lib = await tmpLib();
+testLibrary('page data round trip, empty pages delete file, cleanup', async ({ lib, fs, pagePath, writeAt }) => {
   const nbRel = await lib.createNotebook('', { title: 'N' });
   const nb = await lib.readNotebook(nbRel);
   const id = nb.pages[0].id;
@@ -56,31 +45,31 @@ test('page data round trip, empty pages delete file, cleanup', async () => {
   await lib.writePage(nbRel, 'orphan1x', data);
   await lib.writePage(nbRel, id, data);
   // sync-conflict copies are never listed nor deleted
-  fs.writeFileSync(path.join(lib.abs(nbRel), 'pages', id + ' (1).json'), '{}');
-  fs.writeFileSync(path.join(lib.abs(nbRel), 'pages', id + '-LAPTOP.json'), '{}');
+  const conflict1 = nbRel + '/pages/' + id + ' (1).json';
+  const conflict2 = nbRel + '/pages/' + id + '-LAPTOP.json';
+  await fs.writeAtomic(conflict1, '{}');
+  await fs.writeAtomic(conflict2, '{}');
   // an orphan only counts once it is older than notebook.json (newer files may be arriving from sync)
   const old = new Date(Date.now() - 60000);
-  fs.utimesSync(lib.pageFile(nbRel, 'orphan1x'), old, old);
+  await writeAt(pagePath(nbRel, 'orphan1x'), JSON.stringify(data), old);
   assert.deepStrictEqual(await lib.cleanupPages(nbRel), ['orphan1x']);
-  assert.ok(fs.existsSync(path.join(lib.abs(nbRel), 'pages', id + ' (1).json')));
-  assert.ok(fs.existsSync(path.join(lib.abs(nbRel), 'pages', id + '-LAPTOP.json')));
+  assert.ok(await fs.stat(conflict1));
+  assert.ok(await fs.stat(conflict2));
   assert.deepStrictEqual(await lib.listPageFiles(nbRel), [id]);
-  assert.throws(() => lib.pageFile(nbRel, '../evil'));
+  assert.throws(() => pagePath(nbRel, '../evil'));
 });
 
-test('rejects paths outside the library and the root itself', async () => {
-  const lib = await tmpLib();
-  assert.throws(() => lib.abs('../outside'));
-  assert.throws(() => lib.abs('a/../../outside'));
+testLibrary('rejects paths outside the library and the root itself', async ({ lib }) => {
+  await assert.rejects(lib.listFolder('../outside'));
+  await assert.rejects(lib.listFolder('a/../../outside'));
   assert.ok(lib.isRoot('.') && lib.isRoot('a/..') && lib.isRoot(''));
   await assert.rejects(lib.remove('.'));
   await assert.rejects(lib.rename('a/..', 'x'));
   await assert.rejects(lib.move('.', 'a'));
-  assert.doesNotThrow(() => lib.abs('a/b'));
+  await assert.doesNotReject(lib.listFolder('a/b'));
 });
 
-test('rename, move, duplicate', async () => {
-  const lib = await tmpLib();
+testLibrary('rename, move, duplicate', async ({ lib }) => {
   const a = await lib.createFolder('', 'A');
   const b = await lib.createFolder('', 'B');
   const nbRel = await lib.createNotebook(a, { title: 'Notes' });
@@ -95,19 +84,23 @@ test('rename, move, duplicate', async () => {
   assert.notStrictEqual((await lib.readNotebook(dup)).id, (await lib.readNotebook(moved)).id);
   const all = await lib.listAllFolders();
   assert.deepStrictEqual(all.map((f) => f.path), ['', 'A', 'B']);
+  const caseOnly = await lib.rename(moved, 'Better notes');
+  assert.strictEqual(caseOnly, 'B/Better notes');
+  assert.strictEqual((await lib.readNotebook(caseOnly)).title, 'Better notes');
+  assert.deepStrictEqual((await lib.listFolder(b)).notebooks.map((n) => n.path).sort(), [dup, caseOnly]);
 });
 
-test('import pdf + library search', async () => {
-  const lib = await tmpLib();
+testLibrary('import pdf + library search', async ({ lib, fs, pdfSource }) => {
   const doc = await PDFDocument.create();
   doc.addPage([300, 400]);
-  const src = path.join(lib.root, '..', `src-${Date.now()}.pdf`);
-  fs.writeFileSync(src, await doc.save());
+  const pdf = await doc.save();
+  const src = await pdfSource('document.pdf', pdf);
   const rel = await lib.importPdf('', src, 'Skript Halbleiter');
   const nb = await lib.readNotebook(rel);
   assert.strictEqual(nb.hasPdf, true);
   assert.strictEqual(nb.needsInit, true);
-  assert.ok(fs.existsSync(path.join(lib.abs(rel), 'source.pdf')));
+  assert.strictEqual(nb.sources.main.name, 'document.pdf');
+  assert.deepStrictEqual(await fs.readFile(rel + '/source.pdf'), pdf);
   nb.needsInit = false;
   nb.pages = [{ id: 'pg1abcdef', kind: 'pdf', pdfPage: 1, w: 300, h: 400 }];
   await lib.writeNotebook(rel, nb);
@@ -123,6 +116,41 @@ test('import pdf + library search', async () => {
   assert.ok(res[0].titleMatch);
   res = await searchLibrary(lib, 'nothing-here');
   assert.strictEqual(res.length, 0);
+});
+
+testLibrary('import a notebook copy from outside the library', async ({ lib, fs, notebookSource }) => {
+  const files = {
+    'notebook.json': JSON.stringify({ id: 'original', title: 'Original', pages: [{ id: 'abcdef' }] }),
+    'pages/abcdef.json': '{"strokes":[1]}',
+    'source.pdf': '%PDF-1.4 fixture',
+  };
+  const source = await notebookSource(files);
+  const parent = await lib.createFolder('', 'Restored');
+  const rel = await lib.importNotebookCopy(source, parent, 'Recovered');
+  assert.strictEqual(rel, 'Restored/Recovered');
+  const copy = await lib.readNotebook(rel);
+  assert.notStrictEqual(copy.id, 'original');
+  assert.strictEqual(copy.title, 'Recovered');
+  assert.strictEqual(await fs.readText(rel + '/pages/abcdef.json'), files['pages/abcdef.json']);
+  assert.strictEqual(await fs.readText(rel + '/source.pdf'), files['source.pdf']);
+});
+
+testLibrary('failed notebook import removes its partial copy', async ({ lib, fs, notebookSource }) => {
+  const source = await notebookSource({ 'pages/abcdef.json': '{}' });
+  await assert.rejects(lib.importNotebookCopy(source, '', 'Incomplete'), { code: 'ENOENT' });
+  assert.strictEqual(await fs.stat('Incomplete'), null);
+});
+
+testLibrary('a failed case-only rename restores the original directory', async ({ lib, fs }) => {
+  const rel = await lib.createNotebook('', { title: 'Notebook' });
+  const rename = fs.rename;
+  fs.rename = async (from, to) => {
+    if (to === 'notebook') throw new Error('injected rename failure');
+    await rename(from, to);
+  };
+  await assert.rejects(lib.rename(rel, 'notebook'), /injected rename failure/);
+  assert.deepStrictEqual((await fs.list('')).map((e) => e.name), ['Notebook']);
+  assert.strictEqual((await lib.readNotebook(rel)).title, 'Notebook');
 });
 
 test('search folding keeps indices aligned with the original text', () => {
