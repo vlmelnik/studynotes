@@ -12,26 +12,14 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const { spawn, execFileSync } = require('child_process');
 const { INSTRUCTIONS } = require('../shared/mcp-tools');
+const { ChatRunner, binInfo, findBin } = require('./chat-runner');
 
 function findCodex(configured) {
-  const tries = [];
-  if (configured) tries.push(configured);
-  if (process.env.STUDYNOTES_CODEX_BIN) tries.push(process.env.STUDYNOTES_CODEX_BIN);
-  const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd'] : ['codex'];
-  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) for (const n of names) tries.push(path.join(dir, n));
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    if (process.env.APPDATA) tries.push(path.join(process.env.APPDATA, 'npm', 'codex.cmd'));
-    tries.push(path.join(home, '.local', 'bin', 'codex.exe'));
-  } else tries.push(path.join(home, '.local', 'bin', 'codex'), '/usr/local/bin/codex', '/opt/homebrew/bin/codex');
-  return tries.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
-}
-
-function launch(bin, args, opts) {
-  if (process.platform === 'win32' && /\.cmd$/i.test(bin)) return spawn('cmd.exe', ['/d', '/s', '/c', `"${bin}" ${args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ')}`], { ...opts, windowsVerbatimArguments: true });
-  return spawn(bin, args, opts);
+  const local = path.join(os.homedir(), '.local', 'bin', 'codex');
+  const npm = process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'codex.cmd');
+  return findBin('codex', configured, process.platform === 'win32'
+    ? [npm, local + '.exe'] : [local, '/usr/local/bin/codex', '/opt/homebrew/bin/codex']);
 }
 
 const toml = (v) => JSON.stringify(String(v)); // a TOML basic string is a JSON string
@@ -65,17 +53,15 @@ function codexEvent(ev) {
   return null;
 }
 
-class CodexChat {
+class CodexChat extends ChatRunner {
   /** dir: a folder of its own; bridge: () => the MCP server entry { command, args, env } */
-  constructor({ dir, bridge }) { this.dir = dir; this.bridge = bridge; this.runs = new Map(); }
-
-  info(configured) {
-    const bin = findCodex(configured);
-    if (!bin) return { found: false };
-    let version = '';
-    try { version = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true, shell: process.platform === 'win32' && /\.cmd$/i.test(bin) }).trim(); } catch { /* still usable */ }
-    return { found: true, path: bin, version };
+  constructor({ dir, bridge }) {
+    super();
+    this.dir = dir;
+    this.bridge = bridge;
   }
+
+  info(configured) { return binInfo(findCodex(configured)); }
 
   async prepare(attachments) {
     await fsp.mkdir(this.dir, { recursive: true });
@@ -99,34 +85,22 @@ class CodexChat {
     const list = Array.isArray(attachments) ? attachments : [];
     const images = await this.prepare(list);
     const pdfs = list.filter((a) => a && a.mime === 'application/pdf').length;
-    const p = launch(bin, codexArgs({ bridge: this.bridge(), sessionId, model, images }), { cwd: this.dir, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    this.runs.set(id, p);
-    let buf = '', err = '', finished = false, session = sessionId || null;
-    const finish = (e) => { if (finished) return; finished = true; this.runs.delete(id); emit({ kind: 'done', sessionId: session, ...e }); };
-    p.on('error', (e) => finish({ error: 'Codex could not be started: ' + e.message }));
-    p.stderr.on('data', (c) => { err = (err + c).slice(-2000); });
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', (c) => {
-      buf += c;
-      for (let i; (i = buf.indexOf('\n')) >= 0;) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        let ev; try { ev = codexEvent(JSON.parse(line)); } catch { continue; }
-        if (!ev) continue;
-        if (ev.kind === 'session') { session = ev.sessionId; emit(ev); } else if (ev.kind === 'end') finish(ev.error ? { error: ev.error } : {});
+    const args = codexArgs({ bridge: this.bridge(), sessionId, model, images });
+    const stdin = prompt + (pdfs ? `\n\n(${pdfs} PDF attachment(s) cannot be passed to Codex – ask the user to paste the text.)` : '');
+    this.run({
+      id, name: 'Codex', bin, args, cwd: this.dir, sessionId: sessionId || null, stdin, emit,
+      onEvent(event, turn) {
+        let ev;
+        try { ev = codexEvent(event); } catch { return; }
+        if (!ev) return;
+        if (ev.kind === 'session') {
+          turn.sessionId = ev.sessionId;
+          emit(ev);
+        } else if (ev.kind === 'end') turn.finish(ev.error ? { error: ev.error } : {});
         else if (ev.kind === 'note') emit({ kind: 'text', text: '⚠ ' + ev.text });
         else emit(ev);
-      }
+      },
     });
-    p.on('close', (code) => finish(code ? { error: (err.trim().split('\n').slice(-3).join('\n')) || `Codex stopped (exit code ${code}).` } : {}));
-    p.stdin.on('error', () => {});
-    p.stdin.end(prompt + (pdfs ? `\n\n(${pdfs} PDF attachment(s) cannot be passed to Codex – ask the user to paste the text.)` : ''));
-  }
-
-  stop(id) {
-    const p = this.runs.get(id);
-    if (!p) return;
-    this.runs.delete(id);
-    if (process.platform === 'win32') { try { spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } } else p.kill();
   }
 }
 

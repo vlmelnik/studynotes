@@ -13,8 +13,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const { spawn, execFileSync } = require('child_process');
 const { TOOLS, INSTRUCTIONS } = require('../shared/mcp-tools');
+const { ChatRunner, binInfo, findBin } = require('./chat-runner');
 
 const MCP_TOOLS = TOOLS.map((t) => `mcp__studynotes__${t.name}`);
 // Claude Code's own tools that could touch the computer: never in this chat
@@ -22,40 +22,21 @@ const BLOCKED = ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', '
 
 /** Where `claude` is: the configured path, PATH, or the usual install folders. */
 function findClaude(configured) {
-  const tries = [];
-  if (configured) tries.push(configured);
-  if (process.env.STUDYNOTES_CLAUDE_BIN) tries.push(process.env.STUDYNOTES_CLAUDE_BIN);
-  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
-  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) for (const n of names) tries.push(path.join(dir, n));
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    tries.push(path.join(home, '.local', 'bin', 'claude.exe'));
-    if (process.env.APPDATA) tries.push(path.join(process.env.APPDATA, 'npm', 'claude.cmd'));
-  } else tries.push(path.join(home, '.local', 'bin', 'claude'), '/usr/local/bin/claude', '/opt/homebrew/bin/claude');
-  return tries.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
+  const local = path.join(os.homedir(), '.local', 'bin', 'claude');
+  const npm = process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'claude.cmd');
+  return findBin('claude', configured, process.platform === 'win32'
+    ? [local + '.exe', npm] : [local, '/usr/local/bin/claude', '/opt/homebrew/bin/claude']);
 }
 
-// .cmd files (npm installs) need the Windows shell; arguments here never come from the user
-function launch(bin, args, opts) {
-  if (process.platform === 'win32' && /\.cmd$/i.test(bin)) return spawn('cmd.exe', ['/d', '/s', '/c', `"${bin}" ${args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ')}`], { ...opts, windowsVerbatimArguments: true });
-  return spawn(bin, args, opts);
-}
-
-class ClaudeCodeChat {
+class ClaudeCodeChat extends ChatRunner {
   /** dir: a folder of its own (no project files, no CLAUDE.md); bridge: the MCP server entry */
   constructor({ dir, bridge }) {
+    super();
     this.dir = dir;
     this.bridge = bridge;
-    this.runs = new Map();
   }
 
-  info(configured) {
-    const bin = findClaude(configured);
-    if (!bin) return { found: false };
-    let version = '';
-    try { version = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true, shell: process.platform === 'win32' && /\.cmd$/i.test(bin) }).trim(); } catch { /* still usable */ }
-    return { found: true, path: bin, version };
-  }
+  info(configured) { return binInfo(findClaude(configured)); }
 
   async mcpConfig() {
     await fsp.mkdir(this.dir, { recursive: true });
@@ -81,52 +62,31 @@ class ClaudeCodeChat {
     // pictures and PDFs go as content blocks of a stream-json message (Claude sees them)
     const files = (Array.isArray(attachments) ? attachments : []).filter((a) => a && typeof a.data === 'string' && ATTACH_TYPES.has(a.mime));
     if (files.length) args.push('--input-format', 'stream-json');
-    const p = launch(bin, args, { cwd: this.dir, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    this.runs.set(id, p);
-    let buf = '', err = '', finished = false, session = sessionId || null;
-    const finish = (e) => {
-      if (finished) return;
-      finished = true;
-      this.runs.delete(id);
-      emit({ kind: 'done', sessionId: session, ...e });
-    };
-    p.on('error', (e) => finish({ error: 'Claude Code could not be started: ' + e.message }));
-    p.stderr.on('data', (c) => { err = (err + c).slice(-2000); });
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', (c) => {
-      buf += c;
-      for (let i; (i = buf.indexOf('\n')) >= 0;) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!line) continue;
-        let ev; try { ev = JSON.parse(line); } catch { continue; }
-        if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) { session = ev.session_id; emit({ kind: 'session', sessionId: session, model: ev.model }); }
-        else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
+    let stdin = prompt ?? '';
+    if (files.length) {
+      const content = [{ type: 'text', text: prompt }, ...files.map((a) => (a.mime === 'application/pdf'
+        ? { type: 'document', source: { type: 'base64', media_type: a.mime, data: a.data }, title: String(a.name || 'document').slice(0, 200) }
+        : { type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } }))];
+      stdin = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+    }
+    this.run({
+      id, name: 'Claude Code', bin, args, cwd: this.dir, sessionId: sessionId || null, stdin, emit, formatError: readable,
+      onEvent(ev, turn) {
+        if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) {
+          turn.sessionId = ev.session_id;
+          emit({ kind: 'session', sessionId: ev.session_id, model: ev.model });
+        } else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
           for (const part of ev.message.content) {
             if (part.type === 'text' && part.text) emit({ kind: 'text', text: part.text });
             else if (part.type === 'tool_use') emit({ kind: 'tool', name: String(part.name || '').replace(/^mcp__studynotes__/, ''), input: part.input || {} });
           }
         } else if (ev.type === 'result') {
-          if (ev.session_id) session = ev.session_id;
+          if (ev.session_id) turn.sessionId = ev.session_id;
           const bad = ev.is_error || (ev.subtype && ev.subtype !== 'success');
-          finish({ cost: ev.total_cost_usd, error: bad ? readable(String(ev.result || ev.subtype || 'failed')) : null });
+          turn.finish({ cost: ev.total_cost_usd, error: bad ? readable(String(ev.result || ev.subtype || 'failed')) : null });
         }
-      }
+      },
     });
-    p.on('close', (code) => finish(code ? { error: readable(err.trim() || `Claude Code stopped (exit code ${code}).`) } : {}));
-    if (!files.length) p.stdin.end(prompt);
-    else {
-      const content = [{ type: 'text', text: prompt }, ...files.map((a) => (a.mime === 'application/pdf'
-        ? { type: 'document', source: { type: 'base64', media_type: a.mime, data: a.data }, title: String(a.name || 'document').slice(0, 200) }
-        : { type: 'image', source: { type: 'base64', media_type: a.mime, data: a.data } }))];
-      p.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
-    }
-  }
-
-  stop(id) {
-    const p = this.runs.get(id);
-    if (!p) return;
-    this.runs.delete(id);
-    if (process.platform === 'win32') { try { spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } } else p.kill();
   }
 }
 
