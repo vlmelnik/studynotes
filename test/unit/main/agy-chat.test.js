@@ -66,3 +66,9 @@ rl.on('line', (l) => { const m = JSON.parse(l);
   if (child.exitCode == null && child.signalCode == null) await new Promise((r) => child.once('exit', r));
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
+
+test('antigravity: the Gemini models from `agy models` (others left out)', () => {
+  const { agyModels } = require('../../../src/main/agy-chat');
+  assert.deepStrictEqual(agyModels('gemini-4-neon-high\tGemini 4 Neon (High)\r\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n\n'),
+    [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }, { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }]);
+});

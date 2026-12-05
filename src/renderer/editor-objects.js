@@ -352,6 +352,8 @@ export const objectsMixin = {
       class: 'textbox', dataset: { id: t.id }, spellcheck: 'true',
       style: {
         width: t.w + 'px', fontSize: t.fs + 'px', color: t.c, fontFamily: fontCss(t.ff),
+        // the blinking caret: light on dark paper (the box's own colour may be dark under light words)
+        caretColor: darkPaper(view.page) ? '#e6e7ea' : '',
         fontWeight: t.b ? '700' : '400', fontStyle: t.i ? 'italic' : 'normal', textDecoration: t.u ? 'underline' : 'none',
         textAlign: t.al || 'left',
         // (recognised paragraphs keep the scan's line spacing)
