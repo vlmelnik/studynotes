@@ -34,8 +34,8 @@ function readerCount(cores, freeBytes) {
 
 class Ocr {
   /**
-   * @param {{ dir: string, bundledDir: string }} o  dir: the working folder
-   *   (the reader's cache); bundledDir: the language data that comes with the app
+   * @param {{ dir: string, bundledDir: string }} o  dir: the old download folder;
+   *   bundledDir: the language data that comes with the app
    */
   constructor({ dir, bundledDir, maxWorkers, createWorker }) {
     this.dir = dir;
@@ -80,9 +80,12 @@ class Ocr {
   async newWorker(langs) {
     if (this.make) return this.make(langs);
     const { createWorker } = require('tesseract.js');
-    const cachePath = path.join(this.dir, 'cache');
-    await fsp.mkdir(cachePath, { recursive: true });
-    return createWorker(langs, 1 /* LSTM */, { langPath: this.bundledDir, cachePath, gzip: true, logger: () => {}, errorHandler: () => {} });
+    // The models ship locally. A shared unpacked cache lets one worker read
+    // a file another is writing, and Tesseract can silently skip that language.
+    return createWorker(langs, 1 /* LSTM */, {
+      langPath: this.bundledDir, cacheMethod: 'none', gzip: true,
+      logger: () => {}, errorHandler: () => {},
+    });
   }
 
   /** Ends all readers (their memory is freed); waiting jobs are kept. */

@@ -23,6 +23,30 @@ test('1.7: text recognition data comes with the app (complete, no download)', as
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('OCR readers use the same bundled languages even with an incomplete cache', async (t) => {
+  const { Ocr } = require('../../../src/main/ocr');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ocr-cache-'));
+  const bundledDir = path.join(__dirname, '../../../assets/ocr');
+  const serial = new Ocr({ dir: path.join(dir, 'clean'), bundledDir, maxWorkers: 1 });
+  const pool = new Ocr({ dir: path.join(dir, 'partial'), bundledDir, maxWorkers: 2 });
+  t.after(async () => {
+    await Promise.all([serial.stop(), pool.stop()]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // A concurrent cache read can see an empty file while a writer fills it.
+  const cache = path.join(pool.dir, 'cache');
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(path.join(cache, 'deu.traineddata'), '');
+  // The final body line as submitted to OCR in section H of v17.
+  const png = fs.readFileSync(path.join(__dirname, '../../golden/ocr/v17-h-body.png'));
+  const langs = ['deu', 'eng', 'rus'];
+  const text = async (ocr) => (await ocr.recognize(png, langs)).map((line) => line.text);
+  const expected = await text(serial);
+  assert.deepStrictEqual(expected, ['Wo lässt sich an den Diagrammen die Spannung ablesen?']);
+  assert.deepStrictEqual(await Promise.all([text(pool), text(pool)]), [expected, expected]);
+});
+
 // ---------- several readers at once (a stand-in for Tesseract) ----------
 function fakePool(max, { ms = 30 } = {}) {
   const { Ocr } = require('../../../src/main/ocr');
@@ -44,6 +68,9 @@ function fakePool(max, { ms = 30 } = {}) {
       };
     },
   });
+  // Keep the fake jobs independent of filesystem latency. These tests exercise
+  // the scheduler, while the tests above cover the real language files.
+  ocr.installed = async () => ['eng', 'deu', 'rus'];
   return { ocr, st };
 }
 const img = (n) => Buffer.from([n]);
