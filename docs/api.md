@@ -150,6 +150,10 @@ back into the PDF file itself.
 | `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
+| `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
+| `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
+| `removeFont` | `file` | file names | Deletes one of the user's fonts. | desktop-only |
+| `openFontsFolder` | none | nothing | Opens the `.fonts` folder in Explorer. | desktop-only |
 | `getUpdate` | none | `{ version, name, url, size, page }` or `null` | The newer release found on GitHub, if any (checked at most once a day). | desktop-only |
 | `installUpdate` | none | `true` when the installer was started | Downloads the newer installer, starts it and closes the app. | desktop-only |
 
