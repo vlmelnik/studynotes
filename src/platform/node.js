@@ -89,7 +89,7 @@ async function atomicWrite(file, data) {
   });
 }
 
-// The sync state directory can be on a different volume from the library.
+// Install by rename, with an atomic copy fallback for cross-volume sources.
 async function installDownload(tmp, target) {
   await fsp.mkdir(path.dirname(target), { recursive: true });
   try {

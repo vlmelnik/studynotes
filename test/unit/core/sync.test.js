@@ -8,10 +8,12 @@ const { FakeRemote } = require('../../fake-sync-remote');
 
 const page = 'Notes/pages/aaaaaa.json';
 const spare = 'Notes/pages/bbbbbb.json';
+const notebook = 'Notes/notebook.json';
 const conflict = ' (Drive conflict 2026-01-02 03-04)';
 const contents = (text) => JSON.stringify({ text });
+const metadata = (title) => JSON.stringify({ title, pages: [{ id: 'aaaaaa' }, { id: 'bbbbbb' }] });
 
-async function setup({ seed = true } = {}) {
+async function setup({ seed = true, caseInsensitive = false } = {}) {
   const remote = new FakeRemote();
   const device = () => {
     let ms = 0;
@@ -19,7 +21,8 @@ async function setup({ seed = true } = {}) {
     const stateFs = createMemoryPlatform().fs;
     const { fs } = platform;
     const sync = (opts = {}) => syncLibrary({
-      platform, stateFs, statePath: 'sync.json', remote, now: () => new Date(2026, 0, 2, 3, 4), ...opts,
+      platform, stateFs, statePath: 'sync.json', remote, caseInsensitive,
+      now: () => new Date(2026, 0, 2, 3, 4), ...opts,
     });
     return { fs, sync, state: async () => JSON.parse(await stateFs.readText('sync.json')) };
   };
@@ -31,9 +34,7 @@ async function setup({ seed = true } = {}) {
     return result;
   };
   const create = async (device, title, firstPage) => {
-    await device.fs.writeAtomic('Notes/notebook.json', JSON.stringify({
-      title, pages: [{ id: 'aaaaaa' }, { id: 'bbbbbb' }],
-    }));
+    await device.fs.writeAtomic(notebook, metadata(title));
     await device.fs.writeAtomic(page, contents(firstPage));
     await device.fs.writeAtomic(spare, contents('second page'));
   };
@@ -42,22 +43,25 @@ async function setup({ seed = true } = {}) {
     await run(a);
     await run(b);
   }
-  const assertPages = async (expected) => {
-    const readPages = async (fs, dir = '') => {
+  const assertPages = async (expected, notebooks = { [notebook]: 'Notes' }) => {
+    const readFiles = async (fs, dir = '') => {
       const entries = [];
       for (const entry of await fs.list(dir)) {
         const path = dir ? dir + '/' + entry.name : entry.name;
-        if (entry.dir) entries.push(...await readPages(fs, path));
-        else if (path.includes('/pages/')) entries.push([path, await fs.readText(path)]);
+        if (entry.dir) entries.push(...await readFiles(fs, path));
+        else entries.push([path, await fs.readText(path)]);
       }
       return entries;
     };
-    const files = Object.fromEntries(Object.entries(expected).map(([p, text]) => [p, contents(text)]));
-    assert.deepEqual(Object.fromEntries(await readPages(a.fs)), files, 'all page files on device A');
-    assert.deepEqual(Object.fromEntries(await readPages(b.fs)), files, 'all page files on device B');
-    const remotePages = (await remote.list()).filter((f) => f.path.includes('/pages/'));
-    assert.equal(remotePages.length, Object.keys(expected).length, 'remote contains each page exactly once');
-    assert.deepEqual(Object.fromEntries(remotePages.map((f) => [f.path, remote.byPath(f.path).bytes.toString()])), files);
+    const files = Object.fromEntries([
+      ...Object.entries(expected).map(([p, text]) => [p, contents(text)]),
+      ...Object.entries(notebooks).map(([p, title]) => [p, metadata(title)]),
+    ]);
+    assert.deepEqual(Object.fromEntries(await readFiles(a.fs)), files, 'all files on device A');
+    assert.deepEqual(Object.fromEntries(await readFiles(b.fs)), files, 'all files on device B');
+    const remoteFiles = await remote.list();
+    assert.equal(remoteFiles.length, Object.keys(files).length, 'remote contains each file exactly once');
+    assert.deepEqual(Object.fromEntries(remoteFiles.map((f) => [f.path, remote.files.get(f.id).bytes.toString()])), files);
     assert.equal(remote.byPath('sync.json'), undefined, 'state stays outside the library');
   };
   return { a, b, remote, run, create, assertPages };
@@ -103,7 +107,7 @@ test('memory sync: moving a notebook removes the old folder and keeps its pages'
   await assertPages({
     'Archive/Renamed/pages/aaaaaa.json': 'original',
     'Archive/Renamed/pages/bbbbbb.json': 'second page',
-  });
+  }, { 'Archive/Renamed/notebook.json': 'Notes' });
 });
 
 test('memory sync: new notebooks at the same path retain overlapping and distinct pages', async () => {
@@ -119,8 +123,79 @@ test('memory sync: new notebooks at the same path retain overlapping and distinc
   await assertPages({
     [page]: 'page B', ['Notes/pages/aaaaaa' + conflict + '.json']: 'page A',
     [spare]: 'second page', [extra]: 'B only',
-  });
+  }, { [notebook]: 'Notes from B', ['Notes/notebook' + conflict + '.json']: 'Notes from A' });
 });
+
+test('memory sync: notebook metadata edits and conflicts converge on both devices', async () => {
+  const { a, b, run, assertPages } = await setup();
+  const pages = { [page]: 'original', [spare]: 'second page' };
+  await b.fs.writeAtomic(notebook, metadata('Edited title'));
+  assert.equal((await run(b)).uploaded, 1);
+  assert.equal((await run(a)).downloaded, 1);
+  await assertPages(pages, { [notebook]: 'Edited title' });
+
+  await a.fs.writeAtomic(notebook, metadata('Title from A'));
+  await b.fs.writeAtomic(notebook, metadata('Title from B'));
+  await run(a);
+  assert.deepEqual((await run(b)).conflicts, [notebook]);
+  await run(a);
+  await assertPages(pages, { [notebook]: 'Title from B', ['Notes/notebook' + conflict + '.json']: 'Title from A' });
+});
+
+test('memory sync: a file deleted from the devices and remote stays gone and is forgotten', async () => {
+  const { a, b, remote, run, assertPages } = await setup();
+  await a.fs.removeFile(page);
+  await b.fs.removeFile(page);
+  await remote.remove(remote.byPath(page).id);
+  const transfers = remote.transfers();
+  for (const device of [a, b, a, b]) {
+    await run(device);
+    assert.equal(Object.hasOwn((await device.state()).files, page), false);
+  }
+  assert.equal(remote.transfers(), transfers);
+  await assertPages({ [spare]: 'second page' });
+});
+
+test('memory sync: a large binary PDF round-trips every byte value', async () => {
+  const { a, b, remote, run } = await setup();
+  const pdf = 'Notes/source.pdf';
+  const bytes = Uint8Array.from({ length: 5 * 64 * 1024 + 17 }, (_, i) => i % 256);
+  bytes.set(new TextEncoder().encode('%PDF-1.7\n'));
+  await a.fs.writeAtomic(pdf, bytes);
+  assert.equal((await run(a)).uploaded, 1);
+  assert.equal((await run(b)).downloaded, 1);
+  assert.deepEqual(Uint8Array.from(await a.fs.readFile(pdf)), bytes);
+  assert.deepEqual(Uint8Array.from(await b.fs.readFile(pdf)), bytes);
+  assert.deepEqual(Uint8Array.from(remote.byPath(pdf).bytes), bytes);
+});
+
+for (const caseInsensitive of [true, false]) {
+  test(`memory sync: a case-only rename converges with caseInsensitive=${caseInsensitive}`, async () => {
+    const { a, b, remote, run } = await setup({ caseInsensitive });
+    const from = 'Notes/Note.pdf';
+    const to = 'Notes/note.pdf';
+    const bytes = new TextEncoder().encode('%PDF-1.7\n');
+    await a.fs.writeAtomic(from, bytes);
+    await run(a);
+    await run(b);
+    await a.fs.rename(from, to);
+    await run(a);
+    await run(b);
+    const transfers = remote.transfers();
+    for (const device of [a, b]) {
+      await run(device);
+      assert.equal(await device.fs.stat(from), null);
+      assert.deepEqual(Uint8Array.from(await device.fs.readFile(to)), bytes);
+      const { files } = await device.state();
+      assert.equal(Object.hasOwn(files, from), false);
+      assert.equal(files[to].id, remote.byPath(to).id);
+    }
+    const names = (await remote.list()).map((file) => file.path);
+    assert.deepEqual(names.filter((name) => name.toLowerCase() === to.toLowerCase()), [to]);
+    assert.deepEqual(Uint8Array.from(remote.byPath(to).bytes), bytes);
+    assert.equal(remote.transfers(), transfers);
+  });
+}
 
 test('memory sync: an interrupted pass resumes from its last checkpoint', async () => {
   const { a, b, remote, run, assertPages } = await setup();

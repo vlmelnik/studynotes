@@ -4,7 +4,7 @@
 
 const path = require('path');
 const { syncLibrary: syncCore, validRemotePath, conflictName } = require('../core/sync');
-const { normalize } = require('../shared/paths');
+const { dirname, join, normalize } = require('../shared/paths');
 const { createNodePlatform, md5File, installDownload } = require('../platform/node');
 
 async function syncLibrary({
@@ -23,16 +23,17 @@ async function syncLibrary({
   const exclude = inLibrary ? stateRel.split(path.sep).join('/') : undefined;
 
   const downloadFile = remote.downloadToFile && (async (item, rel) => {
-    await state.fs.mkdirp('');
-    const tmp = `.sync-download.${process.pid}.${state.randomHex(8)}.tmp`;
-    const tmpPath = path.join(stateDir, tmp);
+    const dir = dirname(rel);
+    await platform.fs.mkdirp(dir);
+    const tmp = join(dir, `.sync-download.${process.pid}.${platform.randomHex(8)}.tmp`);
+    const tmpPath = absolute(tmp);
     try {
       await remote.downloadToFile(item.id, tmpPath);
-      const got = hashFile === md5File ? await state.fs.md5File(tmp) : await hashFile(tmpPath);
+      const got = await hashFile(tmpPath);
       if (item.md5 && got !== item.md5) throw new Error('download checksum mismatch');
       await installDownload(tmpPath, absolute(rel));
     } finally {
-      await state.fs.removeFile(tmp);
+      await platform.fs.removeFile(tmp).catch(() => {});
     }
   });
 

@@ -70,7 +70,7 @@ test('a failed directory stat does not make sync treat its readable pages as del
   assert.ok(remote.byPath('Sem 1/Analysis/pages/aaaaaa.json'));
 });
 
-test('streamed download stages beside the state and preserves the local file on checksum failure', async () => {
+test('streamed download stages beside the target and preserves the local file on checksum failure', async () => {
   const { root, statePath, remote, run } = setup();
   const rel = 'Notes/pages/aaaaaa.json';
   write(root, rel, 'local');
@@ -83,7 +83,8 @@ test('streamed download stages beside the state and preserves the local file on 
   };
   const failed = await run();
   assert.deepStrictEqual(failed.errors, [{ path: rel, message: 'download checksum mismatch' }]);
-  assert.strictEqual(path.dirname(staged), path.dirname(statePath));
+  assert.strictEqual(path.dirname(staged), path.join(root, 'Notes', 'pages'));
+  assert.match(path.basename(staged), /^\.sync-download\..+\.tmp$/);
   assert.ok(!fs.existsSync(staged));
   assert.strictEqual(read(root, rel), 'local');
 
@@ -91,6 +92,93 @@ test('streamed download stages beside the state and preserves the local file on 
   assert.strictEqual((await run()).downloaded, 1);
   assert.strictEqual(read(root, rel), 'new remote page');
   assert.deepStrictEqual(fs.readdirSync(path.dirname(statePath)), [path.basename(statePath)]);
+});
+
+test('streamed download needs no cross-volume rename or copy when state is on another volume', async (t) => {
+  const { root, statePath, remote, run } = setup();
+  const rel = 'Notes/Note.pdf';
+  remote.put(rel, 'remote PDF');
+  remote.downloadToFile = async (id, file) => { fs.writeFileSync(file, await remote.download(id)); };
+  const onStateVolume = (file) => file.startsWith(path.dirname(statePath) + path.sep);
+  const rename = fs.promises.rename;
+  const mockRename = t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (onStateVolume(from) !== onStateVolume(to)) {
+      throw Object.assign(new Error('cross-volume rename'), { code: 'EXDEV' });
+    }
+    return rename(from, to);
+  });
+  const copy = t.mock.method(fs.promises, 'copyFile');
+  const result = await run();
+  assert.deepStrictEqual(result.errors, []);
+  assert.strictEqual(result.downloaded, 1);
+  assert.strictEqual(read(root, rel), 'remote PDF');
+  assert.ok(mockRename.mock.calls.every(({ arguments: [from, to] }) => onStateVolume(from) === onStateVolume(to)));
+  assert.strictEqual(copy.mock.callCount(), 0);
+});
+
+test('streamed download cleanup failure does not interrupt conflict recovery or the next sync', async (t) => {
+  const { root, remote, run } = setup();
+  const rel = 'Notes/Note.pdf';
+  const copy = 'Notes/Note (Drive conflict 2026-01-02 03-04).pdf';
+  write(root, rel, 'original');
+  await run();
+  edit(root, rel, 'local edit');
+  remote.byPath(rel).bytes = Buffer.from('remote edit');
+  let staged;
+  remote.downloadToFile = async (id, file) => {
+    staged = file;
+    fs.writeFileSync(file, await remote.download(id));
+  };
+  const rm = fs.promises.rm;
+  const cleanup = t.mock.method(fs.promises, 'rm', async (file, ...args) => {
+    if (file === staged) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return rm(file, ...args);
+  });
+
+  const result = await run({ now: () => new Date(2026, 0, 2, 3, 4) });
+  assert.deepStrictEqual(result.errors, []);
+  assert.deepStrictEqual(result.conflicts, [rel]);
+  assert.strictEqual(cleanup.mock.callCount(), 1);
+  assert.strictEqual(read(root, rel), 'local edit');
+  assert.strictEqual(read(root, copy), 'remote edit');
+  assert.strictEqual(remote.byPath(rel).bytes.toString(), 'local edit');
+  assert.strictEqual(remote.byPath(copy).bytes.toString(), 'remote edit');
+  const transfers = remote.transfers();
+  await run();
+  assert.strictEqual(remote.transfers(), transfers);
+});
+
+test('streamed download cleanup failure preserves the original error', async (t) => {
+  const { root, remote, run } = setup();
+  const rel = 'Notes/Note.pdf';
+  remote.put(rel, 'remote PDF');
+  remote.put('Notes/Other.pdf', 'another PDF');
+  let staged;
+  const rm = fs.promises.rm;
+  t.mock.method(fs.promises, 'rm', async (file, ...args) => {
+    if (file === staged) throw Object.assign(new Error('locked'), { code: 'EPERM' });
+    return rm(file, ...args);
+  });
+  for (const code of ['NOT_SIGNED_IN', 'AUTH_REVOKED']) {
+    const error = Object.assign(new Error('signed out'), { code });
+    const download = t.mock.fn(async (id, file) => {
+      staged = file;
+      fs.writeFileSync(file, 'partial download');
+      throw error;
+    });
+    remote.downloadToFile = download;
+    await assert.rejects(run(), (err) => err === error);
+    assert.strictEqual(download.mock.callCount(), 1, 'authentication failure aborts the pass');
+    assert.ok(!has(root, rel));
+  }
+  remote.downloadToFile = async (id, file) => {
+    staged = file;
+    fs.writeFileSync(file, 'partial download');
+  };
+  const result = await run();
+  assert.deepStrictEqual(result.errors, [rel, 'Notes/Other.pdf'].map((path) => ({
+    path, message: 'download checksum mismatch',
+  })));
 });
 
 test('first run uploads a small library, second run transfers nothing', async () => {

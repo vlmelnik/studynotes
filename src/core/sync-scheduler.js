@@ -16,17 +16,25 @@ class SyncScheduler {
       if (!this.next) {
         this.next = this.running.catch(() => {}).then(() => {
           this.next = null;
-          return this.sync(this.nextOpts);
+          return this._startPass(this.nextOpts);
         });
       }
       return this.next;
     }
-    this.running = this._sync(opts).finally(() => { this.running = null; });
+    return this._startPass(opts);
+  }
+
+  _startPass(opts) {
+    this.running = this._sync(opts).finally(() => {
+      // Keep requests queued until the next pass takes over running.
+      if (!this.next) this.running = null;
+    });
     return this.running;
   }
 
   // Ask the app to save open notebooks before each automatic pass.
   startTimer(tick) {
+    this.stopTimer();
     this.timer = setInterval(tick, AUTO_MS);
     this._first = setTimeout(tick, 5000);
   }
@@ -35,6 +43,7 @@ class SyncScheduler {
     if (this.timer) clearInterval(this.timer);
     clearTimeout(this._first);
     this.timer = null;
+    this._first = null;
   }
 }
 
