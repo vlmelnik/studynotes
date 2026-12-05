@@ -1,0 +1,14 @@
+{
+  "name": "studynotes-stats",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["0 * * * *"] },
+  "d1_databases": [
+    { "binding": "STATS_DB", "database_name": "studynotes-stats", "database_id": "REPLACE_WITH_D1_DATABASE_ID" }
+  ],
+  "kv_namespaces": [{ "binding": "STATS_SALTS", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }]
+}

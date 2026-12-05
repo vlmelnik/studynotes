@@ -5,36 +5,43 @@
 const fs = require('fs');
 const path = require('path');
 
-const LATEST = 'https://api.github.com/repos/vlmelnik/studynotes/releases/latest';
+const { REPO, LATEST, channelFor, newer, pickInstaller, fetchInstaller } = require('../shared/app-releases');
+const UPDATE_WORKER_URL = null;
 
-// 1.9.0-beta.4 → [1, 9, 0, 'beta', 4]; a release (no suffix) beats its own pre-releases
-function parse(v) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.?(\d+)?)?$/i.exec(String(v).trim());
-  return m && { n: [+m[1], +m[2], +m[3]], pre: m[4] ? [m[4].toLowerCase(), +(m[5] || 0)] : null };
-}
-
-/** Is version a newer than b? */
-function newer(a, b) {
-  const x = parse(a), y = parse(b);
-  if (!x || !y) return false;
-  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] > y.n[i];
-  if (!x.pre || !y.pre) return !x.pre && !!y.pre;
-  if (x.pre[0] !== y.pre[0]) return x.pre[0] > y.pre[0];
-  return x.pre[1] > y.pre[1];
-}
-
-/** The Windows installer of a GitHub release, or null (add-on data releases have none). */
-function pickInstaller(rel) {
-  const a = (rel && rel.assets || []).find((x) => /^StudyNotes-Setup-.+\.exe$/i.test(x.name));
-  if (!a || !parse(rel.tag_name)) return null;
-  return { version: String(rel.tag_name).replace(/^v/, ''), name: a.name, url: a.browser_download_url, size: a.size, page: rel.html_url };
+function validWorkerInstaller(inst, channel) {
+  if (typeof inst?.version !== 'string' || inst.version !== inst.version.trim() ||
+      typeof inst.name !== 'string' || !/^StudyNotes-Setup-[a-z0-9._-]+\.exe$/i.test(inst.name) ||
+      !Number.isSafeInteger(inst.size) || inst.size <= 0) return false;
+  const releaseChannel = channelFor(inst.version);
+  if (!releaseChannel || (channel === 'stable' && releaseChannel !== 'stable')) return false;
+  // Keep the existing download trust boundary when discovery goes through the Worker.
+  const releases = `https://github.com/${REPO}/releases`;
+  return ['', 'v', 'V'].some(prefix => {
+    const tag = prefix + inst.version;
+    return inst.url === `${releases}/download/${tag}/${inst.name}` && inst.page === `${releases}/tag/${tag}`;
+  });
 }
 
 /** The newer installer, or null. */
-async function checkUpdate({ current, fetch }) {
-  const res = await fetch(LATEST, { headers: { Accept: 'application/vnd.github+json' } });
-  if (!res.ok) throw new Error(`GitHub did not answer (HTTP ${res.status})`);
-  const inst = pickInstaller(await res.json());
+async function checkUpdate({ current, fetch, workerUrl = UPDATE_WORKER_URL, platform = process.platform }) {
+  const channel = channelFor(current) || 'stable';
+  if (workerUrl && platform === 'win32') {
+    try {
+      const url = new URL('/v1/update', workerUrl);
+      if (url.protocol !== 'https:') throw new Error('The update Worker requires HTTPS');
+      url.search = new URLSearchParams({ v: current, ch: channel, os: 'win' });
+      const res = await fetch(url.toString(), {
+        headers: { 'User-Agent': 'StudyNotes' }, credentials: 'omit',
+        redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) throw new Error(`The update Worker did not answer (HTTP ${res.status})`);
+      const inst = await res.json();
+      if (inst === null) return null;
+      if (!validWorkerInstaller(inst, channel)) throw new Error('Invalid update Worker response');
+      return newer(inst.version, current) ? inst : null;
+    } catch { /* Retry through GitHub if the Worker is unavailable. */ }
+  }
+  const inst = await fetchInstaller(channel, fetch);
   return inst && newer(inst.version, current) ? inst : null;
 }
 
