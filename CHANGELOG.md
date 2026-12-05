@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Speech to text: choose between five local Whisper models – Base (~80 MB), Small (~250 MB), Medium (~990 MB), Large v3 Turbo (~1.1 GB, strongest multilingual for Russian, German, English and more) and Distil Small (~175 MB, fast, English only) – with download sizes shown in Settings and one-click removal of downloaded models to free space.
 - Handwriting becomes text: a scribble, a zigzag or a box stays ink (it used to come back as loose letters like "a . ly d e"); at the start of a page look-alike capitals (КТО / KTO) follow the app language. The text caret is light on dark paper. Chat settings show the models of the engine in use (Gemini: the models of your plan).
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).
