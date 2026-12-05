@@ -58,7 +58,7 @@ export class LiveInk {
     const s = this.editor.settings;
     if (!s.liveInk && !this.editor.app.needPro('liveInk')) return;
     if (!s.liveInk && s.inkEngine === 'windows' && !this.editor.app.hasCap('windowsInk')) {
-      toast('Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text', { timeout: 7000 });
+      toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
       return;
     }
     s.liveInk = !s.liveInk;
@@ -101,7 +101,7 @@ export class LiveInk {
     if (ed.settings.inkEngine === 'windows' && !ed.app.hasCap('windowsInk')) {
       if (!this._warnedNoWinInk) {
         this._warnedNoWinInk = true;
-        toast('Windows handwriting recognition is not available here – choose Google in Settings → Built in → Handwriting to text', { timeout: 7000 });
+        toast('Windows handwriting recognition is not available here – choose Google in Settings → Add-ons → Handwriting to text', { timeout: 7000 });
       }
       return;
     }

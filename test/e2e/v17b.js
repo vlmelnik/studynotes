@@ -221,14 +221,11 @@ async function makePdf(file) {
     const sw2 = win.locator('.addon', { hasText: 'Editable scans' }).locator('.switch');
     await sw2.click(); await win.waitForTimeout(150);
     const es = await ed(() => window.__app.settings.editableScans);
-    // built-in parts (no switch, nothing to download) have their own tab; Dark pages lives in the ⋯ menu only
-    await win.locator('.settings-tab', { hasText: 'Built in' }).click();
-    await win.waitForTimeout(300);
-    const builtin = await win.locator('.addon .addon-title b').allTextContents();
+    // Built-in features share the Add-ons tab and show "Always on".
     const always = await win.locator('.addon .addon-always').count();
-    check('Q: Add-ons: only what can be switched on or downloaded; Built in: the rest, always on',
-      ['Editable scans', 'Speech to text'].every((n) => names.includes(n)) && !names.includes('Searchable scans') && ['Searchable scans', 'Handwriting to text', 'Formulas and formatting on paste'].every((n) => builtin.includes(n))
-      && !builtin.includes('Dark pages') && always === builtin.length && es === true, JSON.stringify({ names, builtin, always, es }));
+    check('Q: Add-ons includes optional features and the always-on tools',
+      ['Editable scans', 'Speech to text', 'Searchable scans', 'Handwriting to text', 'Formulas and formatting on paste'].every((n) => names.includes(n))
+      && !names.includes('Dark pages') && always >= 3 && es === true, JSON.stringify({ names, always, es }));
     await win.locator('.addon', { hasText: 'Handwriting to text' }).locator('button', { hasText: 'Settings' }).click();
     await win.locator('.chip', { hasText: 'Google (online' }).click();
     const eng = await ed(() => window.__app.settings.inkEngine);
@@ -265,14 +262,15 @@ async function makePdf(file) {
       return [...out];
     });
     const ru1 = await latin();
-    await win.locator('.settings-tab').nth(1).click();
+    await win.locator('.settings-tab[data-key=addons]').click();
     await win.waitForTimeout(400);
     await win.locator('.addon .btn.ghost.small').evaluateAll((bs) => bs.forEach((b) => b.click()));
     await win.waitForTimeout(300);
     const ru2 = await latin();
     await shot(win, 'Q-addons-ru');
     check('Q: Russian: all settings texts are translated', !ru1.length && !ru2.length, JSON.stringify(ru1.concat(ru2)));
-    await win.locator('.modal [data-lang="en"]').count().then(async (n) => { if (n) { await win.locator('.settings-tab').nth(0).click(); await win.locator('.modal [data-lang="en"]').click(); } });
+    await win.locator('.settings-tab[data-key=general]').click();
+    await win.locator('.modal [data-lang="en"]').click();
     await win.locator('.modal-actions .btn').first().click();
   }
 

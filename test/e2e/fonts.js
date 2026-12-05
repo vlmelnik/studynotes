@@ -1,4 +1,4 @@
-// Text bar (approved design 2026-12-05): a compact size stepper, a dark font
+// Text bar: a hover size dropdown, a dark font
 // list below the bar with search and groups, and the user's own fonts – shown
 // on screen and embedded in the PDF export.
 // usage: node test/e2e/fonts.js (Linux: xvfb-run -a -s "-screen 0 1600x1000x24" ...)
@@ -26,11 +26,14 @@ const { launch, root } = require('./harness/app');
     await win.locator('.text-bar').waitFor();
     const fsOf = () => ed((tid) => { const e = window.__app.active; return e.pageData(e.pages[0].id).texts.find((t) => t.id === tid); }, id);
 
-    // the size stepper
+    // the size dropdown
     const fs0 = (await fsOf()).fs;
-    await win.locator('.text-bar .size-step').nth(1).click();
+    await win.locator('.text-bar .tb-size').hover();
+    const sizes = win.locator('.size-list .menu-item');
+    const next = (await sizes.allTextContents()).map(Number).find((n) => n > fs0);
+    await win.locator('.size-list').getByRole('menuitem', { name: String(next), exact: true }).click();
     const fs1 = (await fsOf()).fs;
-    check('size: + steps to the next common size, no arrows or drop-down', fs1 > fs0 && await win.locator('.text-bar .size-arrows, .text-bar .size-drop').count() === 0, `${fs0} → ${fs1}`);
+    check('text size applies the chosen common size', fs1 === next && fs1 > fs0, `${fs0} → ${fs1}`);
 
     // the font list: below the bar, dark, groups, search, own fonts
     await win.locator('.text-bar .tb-font').click();

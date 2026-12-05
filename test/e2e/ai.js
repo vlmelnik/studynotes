@@ -10,6 +10,7 @@ const http = require('http');
 const { execFileSync } = require('child_process');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
+const { chooseDropdown } = require('./harness/page');
 
 // the fake model: answers by what the request asks for
 let next = null; // (body) => { status, content }
@@ -55,9 +56,10 @@ const server = http.createServer((req, res) => {
   await card.getByLabel('Server address').press('Tab');
   await card.getByRole('button', { name: 'Load models' }).click();
   await win.waitForTimeout(500);
-  const models = await card.getByLabel('Model').locator('option').allTextContents();
+  await card.getByLabel('Model').click();
+  const models = await win.getByRole('menuitemradio').allTextContents();
   check('Load models lists what the server offers', models.includes('fake-small') && models.includes('fake-large'), JSON.stringify(models));
-  await card.getByLabel('Model').selectOption('fake-small');
+  await chooseDropdown(win, card.getByLabel('Model'), 'fake-small');
   // a key for another provider is never stored as plain text
   const keyErr = await ed(() => window.api.aiSetKey('openai', 'sk-test-plain-123').then(() => null, (e) => String(e.message)));
   const keyFile = path.join(tmp, 'u', 'ai-keys.json');

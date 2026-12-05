@@ -142,7 +142,8 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
     const sizes = await win.locator('.size-list .menu-item').allTextContents();
     await win.locator('.size-list .menu-item', { hasText: /^24/ }).first().click();
     await win.waitForTimeout(100);
-    await win.click('.size-ctl .size-step >> nth=1'); // +
+    await win.locator('.text-bar .tb-size').hover();
+    await win.locator('.size-list').getByRole('menuitem', { name: '28', exact: true }).click();
     await win.waitForTimeout(100);
     await shot(win, '06-text-size');
     const [x2, y2] = await at(500, 700);
@@ -151,7 +152,7 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
     const d = await pageData();
     const t = d.texts.find((q) => q.text === 'Size test');
     const editing = await ed(() => document.querySelectorAll('.editing').length);
-    check('E: size list with common sizes + arrows step to the next size (24 → 28)', sizes.length >= 8 && t && t.fs === 28, `${sizes.join(',')} fs=${t && t.fs} ${JSON.stringify(d.texts.map((q) => [q.text, q.fs, q.html]))}`);
+    check('E: the size list applies common sizes (24 → 28)', sizes.length >= 8 && t && t.fs === 28, `${sizes.join(',')} fs=${t && t.fs} ${JSON.stringify(d.texts.map((q) => [q.text, q.fs, q.html]))}`);
     check('E: text frame disappears after editing', editing === 0, String(editing));
   }
 

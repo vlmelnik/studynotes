@@ -1,7 +1,7 @@
 // The notes style editor (font, size, colours for white and dark paper) used
 // for the app-wide style (Settings → AI assistant) and a notebook's own style
 // (chat settings). `value` is a partial style; onChange gets the new partial.
-import { h } from './ui.js';
+import { dropdown, h } from './ui.js';
 import { FONTS } from '../shared/fonts.js';
 import { DEFAULT_STYLE, notesStyle } from '../shared/notes-layout.js';
 
@@ -15,8 +15,11 @@ export function notesStyleEditor(value, onChange, { base = null, resetLabel = 'R
   const emit = () => { onChange(cur); draw(); };
   const draw = () => {
     const eff = notesStyle(base, cur);
-    const font = h('select', { class: 'rec-select', 'aria-label': 'Notes font', onchange: (e) => { cur.ff = e.target.value; emit(); } },
-      ...Object.entries(FONTS).map(([k, f]) => h('option', { value: k, selected: eff.ff === k }, f.label)));
+    const font = dropdown('Notes font', Object.entries(FONTS).map(([k, f]) => [k, f.label]), eff.ff, (v) => {
+      cur.ff = v;
+      emit();
+      root.querySelector('.app-dropdown').focus({ preventScroll: true });
+    }, { search: 'Search fonts', literal: () => true });
     const size = h('input', { type: 'number', min: 9, max: 32, step: 0.5, value: eff.fs, class: 'ai-num', 'aria-label': 'Notes text size',
       onchange: (e) => { const v = Number(e.target.value); if (v >= 9 && v <= 32) { cur.fs = v; emit(); } } });
     const grid = h('div', { class: 'ns-grid' }, h('span', {}), h('b', {}, 'White paper'), h('b', {}, 'Dark paper'));

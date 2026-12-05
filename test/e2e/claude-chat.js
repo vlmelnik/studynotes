@@ -10,6 +10,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
+const { chooseDropdown } = require('./harness/page');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cc-'));
@@ -33,7 +34,7 @@ const { launch, root } = require('./harness/app');
   const found = await win.locator('.mcp-line').first().textContent();
   check('Settings: Claude Code is found', found.startsWith('Claude Code found') && found.includes('fake-claude.js'), found);
   check('Settings: the note about the terms is shown', await ai.locator('.ai-note:visible', { hasText: 'not settled' }).count() === 1);
-  await ai.getByLabel('Claude Code model').selectOption('sonnet');
+  await chooseDropdown(win, ai.getByLabel('Claude Code model'), 'sonnet');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
   const cfg = await ed(() => window.__app.settings.ai);
   check('settings saved: via Claude Code, model', cfg.via === 'claudecode' && cfg.ccModel === 'sonnet' && cfg.enabled, JSON.stringify(cfg));
@@ -149,9 +150,13 @@ const { launch, root } = require('./harness/app');
   check('Add-ons: "Speech to text" is there and off', await spCard.isVisible() && !(await spCard.getByRole('switch').isChecked()));
   await spCard.getByRole('switch').press('Space');
   await spCard.click();
-  await win.getByLabel('Language of the recordings').waitFor();
-  check('its page: model, language (from the app language), the model on this computer', (await win.getByLabel('Speech model').locator('option').count()) === 5 && (await win.getByLabel('Language of the recordings').inputValue()) === 'english' && /offline/.test(await win.locator('.addon-state').first().textContent()));
-  await win.getByLabel('Language of the recordings').selectOption('german');
+  await win.getByRole('button', { name: 'Speech model', exact: true }).click();
+  const modelCount = await win.getByRole('menuitemradio').count();
+  await win.getByRole('button', { name: 'Language of the recordings', exact: true }).click();
+  const selectedLanguage = await win.getByRole('menuitemradio', { checked: true }).getAttribute('data-value');
+  check('its page: model, language (from the app language), the model on this computer',
+    modelCount === 5 && selectedLanguage === 'english' && /offline/.test(await win.locator('.addon-state').first().textContent()));
+  await chooseDropdown(win, win.getByRole('button', { name: 'Language of the recordings', exact: true }), 'german');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
   await win.waitForFunction(() => { const c = document.querySelector('.chat-files .chat-file'); return c && /transcript/.test(c.textContent) && !c.querySelector('.chat-file-busy'); }, null, { timeout: 20000 });

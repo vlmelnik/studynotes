@@ -139,7 +139,10 @@ export class Tools {
   // Holding Alt with a drawing tool shows the eyedropper (Alt + click picks).
   watchAltKey() {
     const pickTools = ['pen', 'hl', 'text', 'select', 'lasso']; // (shapes: Alt = free angles)
-    const set = (on) => this.editor.el.classList.toggle('alt-pick', on && pickTools.includes(this.tool));
+    const set = (on) => {
+      this.editor.el.classList.toggle('alt-held', on);
+      this.editor.el.classList.toggle('alt-pick', on && pickTools.includes(this.tool));
+    };
     this._altDown = (e) => { if (e.key === 'Alt') set(true); };
     this._altUp = (e) => { if (e.key === 'Alt' || !e.altKey) set(false); };
     this._altBlur = () => set(false);

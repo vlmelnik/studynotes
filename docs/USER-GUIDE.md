@@ -69,7 +69,7 @@ Folder layout, one folder per notebook:
 
 ## Shortcuts
 
-In **Settings → General → Keyboard shortcuts**, click a key and press the new combination. **Esc** cancels, and **Reset to default** restores the original key. The **StudyNotes** badge marks handwriting-to-text, the PDF window, and the study session. The table below shows defaults.
+In **Settings → Keyboard shortcuts**, click a key and press the new combination. **Esc** cancels, and **Reset to default** restores the original key. The **StudyNotes** badge marks handwriting-to-text, the PDF window, and the study session. The table below shows defaults.
 
 | Keys | Action |
 |---|---|

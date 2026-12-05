@@ -2,7 +2,7 @@
 // the selected text boxes, or let the AI change them. Shows before sending
 // what goes out; the AI answers with an edit plan (src/shared/ai-plan.js)
 // that is checked and previewed, and applied as one undo step.
-import { h, toast } from './ui.js';
+import { dropdown, h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { buildContext, buildRequest, estimateTokens } from '../shared/ai-context.js';
@@ -142,8 +142,8 @@ export class AiPanel {
       body.append(h('div', { class: 'ai-empty' },
         h('span', { class: 'ai-empty-ic', html: icon('ai', 34) }),
         h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
-        h('p', {}, 'Enter your Pro key in Settings → General.'),
-        h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('general'); } }, 'Enter a Pro key')));
+        h('p', {}, 'Enter your Pro key in Settings → About.'),
+        h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('about'); } }, 'Enter a Pro key')));
       return;
     }
     if (!this.ready()) {
@@ -419,16 +419,16 @@ export class AiPanel {
     const engine = this.engine;
     let model;
     if (engine === 'claude') {
-      model = h('select', { class: 'rec-select', 'aria-label': 'Claude Code model', onchange: (e) => { cfg.ccModel = e.target.value; save(); } },
-        ...[['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']].map(([v, l]) => h('option', { value: v, selected: (cfg.ccModel || '') === v }, l)));
+      model = dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']],
+        cfg.ccModel, (v) => { cfg.ccModel = v; save(); });
     } else if (engine === 'agy') {
       // the Gemini models of the user's plan, asked from Antigravity
-      const opt = (v, l) => h('option', { value: v, selected: (cfg.agModel || '') === v }, l);
-      model = h('select', { class: 'rec-select', 'aria-label': 'Gemini model', onchange: (e) => { cfg.agModel = e.target.value; save(); } }, opt('', 'Default'), ...(cfg.agModel ? [opt(cfg.agModel, cfg.agModel)] : []));
+      model = dropdown('Gemini model', [['', 'Default'], ...(cfg.agModel ? [[cfg.agModel, cfg.agModel]] : [])],
+        cfg.agModel, (v) => { cfg.agModel = v; save(); }, { literal: (v) => !!v });
       window.api.chatInfo(cfg.agPath || '', 'agy').then((r) => {
         const list = (r && r.models) || [];
         if (!list.length) return;
-        model.replaceChildren(opt('', 'Default'), ...list.map((m) => opt(m.id, m.name)));
+        model.setOptions([['', 'Default'], ...list.map((m) => [m.id, m.name])], cfg.agModel);
       }).catch(() => {});
     } else {
       model = h('input', { type: 'text', class: 'ai-base', value: cfg.cxModel || '', placeholder: 'Codex default', 'aria-label': 'Codex model', onchange: (e) => { cfg.cxModel = e.target.value.trim(); save(); } });

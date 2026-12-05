@@ -3,7 +3,7 @@
 // keep talking – text comes phrase by phrase, about a second after each pause.
 // The popover under a mic button picks the language and the model and
 // downloads the model the first time.
-import { h, toast } from './ui.js';
+import { dropdown, h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { speechSettings, withProgress } from './speech.js';
@@ -115,11 +115,18 @@ async function setup(app, anchor, force = false) {
   return new Promise((resolve) => {
     const r = anchor.getBoundingClientRect();
     const line = h('small', { class: 'hint wrap' }, '');
-    const model = h('select', { class: 'rec-select', 'aria-label': 'Speech model' }, ...Object.entries(info.models).map(([k, l]) => h('option', { value: k, selected: sp.model === k }, l)));
-    const lang = h('select', { class: 'rec-select', 'aria-label': 'Language of the recordings' }, ...info.languages.map((l) => h('option', { value: l, selected: sp.language === l }, NAMES[l] || l)));
+    let selectedModel = sp.model, selectedLang = sp.language;
+    let seq = 0;
+    const model = dropdown('Speech model', Object.entries(info.models), selectedModel, async (v) => {
+      selectedModel = v;
+      const n = ++seq;
+      const cur = await window.api.speechStatus(v).catch(() => ({ downloaded: false }));
+      if (n === seq) applyState(cur);
+    });
+    const lang = dropdown('Language of the recordings', info.languages.map((l) => [l, NAMES[l] || l]), selectedLang, (v) => { selectedLang = v; });
     const go = h('button', { class: 'btn btn-primary small' }, st.downloaded ? 'Start' : 'Download and start');
     const applyState = (cur) => {
-      const meta = info.details && info.details[model.value];
+      const meta = info.details && info.details[selectedModel];
       const englishOnly = !!(meta && meta.multilingual === false);
       lang.disabled = englishOnly;
       go.textContent = cur.downloaded ? 'Start' : 'Download and start';
@@ -132,17 +139,10 @@ async function setup(app, anchor, force = false) {
       }
     };
     applyState(st);
-    let seq = 0;
-    model.onchange = async () => {
-      const n = ++seq;
-      const cur = await window.api.speechStatus(model.value).catch(() => ({ downloaded: false }));
-      if (n !== seq) return;
-      applyState(cur);
-    };
     const close = (v) => { pop.remove(); document.removeEventListener('mousedown', outside, true); resolve(v); };
     const outside = (e) => { if (!pop.contains(e.target)) close(false); };
     go.onclick = async () => {
-      sp.model = model.value; sp.language = lang.value; sp.enabled = true; app.saveSettings();
+      sp.model = selectedModel; sp.language = selectedLang; sp.enabled = true; app.saveSettings();
       const now = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
       if (!now.downloaded) {
         go.disabled = true;

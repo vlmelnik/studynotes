@@ -31,34 +31,53 @@ export function fontMenu(anchor, current, pick) {
   return m;
 }
 
-// Size field (compact stepper, approved design 2026-12-05): − and + step through the
-// common sizes, the number can be typed, the wheel steps finer.
-// Used for text and for pen / highlighter / eraser (with their own lists).
+// A common-size menu plus a field for typing or scrolling to a custom size.
 export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, min = 4, max = 400, title = 'Text size – type any number', unit = '' } = {}) {
   const round = (n) => Math.round(n * 10) / 10;
-  const input = h('input', { class: cls, type: 'number', min: String(min), max: String(max), step: min < 1 ? '0.1' : '1', value: String(round(value)), title });
-  const commit = () => { const n = parseFloat(input.value); if (n >= min && n <= max && Math.abs(n - value) > 0.01) apply(round(n)); else input.value = String(round(value)); };
+  const input = h('input', { class: cls, type: 'number', min, max, step: min < 1 ? '0.1' : '1', value: String(round(value)), title, 'aria-label': title });
+  const ctl = h('div', { class: 'size-ctl' }, input,
+    h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }));
+  let menu, leaveTimer;
+  const dismiss = () => { if (menu?.isConnected) closeMenu(); };
+  const keepOpen = () => clearTimeout(leaveTimer);
+  const leave = () => { keepOpen(); leaveTimer = setTimeout(dismiss, 260); };
+  const pick = (n) => {
+    dismiss();
+    value = round(n);
+    input.value = String(value);
+    apply(value);
+  };
+  const open = () => {
+    keepOpen();
+    if (menu?.isConnected) return;
+    menu = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => pick(s) })),
+      0, 0, ctl, { dark: true, keepAnchor: true, maxHeight: 320 });
+    menu.classList.add('size-list');
+    menu.addEventListener('mousedown', (e) => e.preventDefault());
+    menu.addEventListener('pointerenter', keepOpen);
+    menu.addEventListener('pointerleave', leave);
+    menu.addEventListener('menuclose', keepOpen, { once: true });
+  };
+  const commit = () => {
+    const n = parseFloat(input.value);
+    if (n >= min && n <= max && round(n) !== round(value)) pick(n);
+    else input.value = String(round(value));
+  };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); commit(); input.blur(); }
+    if (e.key === 'Enter') { e.preventDefault(); dismiss(); commit(); input.blur(); }
     if (e.key === 'Escape') { input.value = String(round(value)); input.blur(); }
   });
-  const step = (dir) => {
-    const cur = parseFloat(input.value) || value;
-    const next = dir > 0 ? list.find((s) => s > cur + 0.01) : [...list].reverse().find((s) => s < cur - 0.01);
-    if (next) apply(next);
-  };
-  const keep = (e) => e.preventDefault(); // keep the text selection
-  const btn = (dir, title, path) => h('button', { class: 'size-step', title, 'aria-label': title, onmousedown: keep, onclick: () => step(dir), html: `<svg viewBox="0 0 10 10"><path d="${path}"/></svg>` });
-  // (right-click on the number: the list of common sizes)
+  input.addEventListener('focus', open);
+  input.addEventListener('blur', dismiss);
+  ctl.addEventListener('click', open);
+  ctl.addEventListener('pointerenter', (e) => { if (!e.buttons && !e.altKey) open(); });
+  ctl.addEventListener('pointerleave', leave);
   input.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    const m = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => apply(s) })), 0, 0, ctl);
-    m.classList.add('size-list');
-    m.addEventListener('mousedown', keep);
+    open();
   });
-  const ctl = h('div', { class: 'size-ctl' }, btn(-1, 'Smaller', 'M2 5h6'), input, btn(1, 'Bigger', 'M2 5h6M5 2v6'));
   // Mouse wheel over the size field: finer steps than the list
   let acc = 0;
   ctl.addEventListener('wheel', (e) => {
@@ -71,9 +90,7 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     const inc = cur < 2 ? 0.1 : cur < 10 ? 0.5 : 1;
     const next = round(Math.min(max, Math.max(min, Math.round((cur + dir * inc) / inc) * inc)));
     if (Math.abs(next - cur) < 0.01) return;
-    input.value = String(next);
-    value = next;
-    apply(next);
+    pick(next);
   }, { passive: false });
   return ctl;
 }
