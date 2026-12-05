@@ -406,15 +406,31 @@ export class AiPanel {
     const ed = this.editor;
     const cfg = this.settings.ai;
     const save = () => ed.app.saveSettings();
-    const model = h('select', { class: 'rec-select', 'aria-label': 'Claude Code model', onchange: (e) => { cfg.ccModel = e.target.value; save(); } },
-      ...[['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']].map(([v, l]) => h('option', { value: v, selected: (cfg.ccModel || '') === v }, l)));
-    const mine = h('textarea', { class: 'ai-prompt', rows: 4, 'aria-label': 'Your instructions for Claude', placeholder: tr('For example: answer in German; keep summaries short; always add exam questions at the end.'),
+    // the model of the engine the chat runs with (Claude Code, Codex or Gemini)
+    const engine = this.engine;
+    let model;
+    if (engine === 'claude') {
+      model = h('select', { class: 'rec-select', 'aria-label': 'Claude Code model', onchange: (e) => { cfg.ccModel = e.target.value; save(); } },
+        ...[['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']].map(([v, l]) => h('option', { value: v, selected: (cfg.ccModel || '') === v }, l)));
+    } else if (engine === 'agy') {
+      // the Gemini models of the user's plan, asked from Antigravity
+      const opt = (v, l) => h('option', { value: v, selected: (cfg.agModel || '') === v }, l);
+      model = h('select', { class: 'rec-select', 'aria-label': 'Gemini model', onchange: (e) => { cfg.agModel = e.target.value; save(); } }, opt('', 'Default'), ...(cfg.agModel ? [opt(cfg.agModel, cfg.agModel)] : []));
+      window.api.chatInfo(cfg.agPath || '', 'agy').then((r) => {
+        const list = (r && r.models) || [];
+        if (!list.length) return;
+        model.replaceChildren(opt('', 'Default'), ...list.map((m) => opt(m.id, m.name)));
+      }).catch(() => {});
+    } else {
+      model = h('input', { type: 'text', class: 'ai-base', value: cfg.cxModel || '', placeholder: 'Codex default', 'aria-label': 'Codex model', onchange: (e) => { cfg.cxModel = e.target.value.trim(); save(); } });
+    }
+    const mine = h('textarea', { class: 'ai-prompt', rows: 4, 'aria-label': 'Your instructions for the chat', placeholder: tr('For example: answer in German; keep summaries short; always add exam questions at the end.'),
       onchange: (e) => { cfg.ccInstructions = e.target.value.trim(); save(); } });
     mine.value = cfg.ccInstructions || '';
     body.append(h('div', { class: 'chat-settings' },
       h('div', { class: 'chat-sub' }, h('b', {}, 'Chat settings')),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), model),
-      h('div', { class: 'settings-h3' }, 'Your instructions for Claude'),
+      h('div', { class: 'settings-h3' }, `Your instructions for ${this.engineName}`),
       h('small', { class: 'hint wrap' }, 'Sent with every message.'), mine,
       h('div', { class: 'settings-h3' }, 'Notes style of this notebook'),
       h('small', { class: 'hint wrap' }, 'Changes here apply to this notebook only. The style for all notebooks is in Settings → AI assistant.'),
