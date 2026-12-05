@@ -69,7 +69,10 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });
-  if (web) fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
+  if (web) {
+    fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
+  }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));
   fs.copyFileSync(path.join(pdfjs, 'build', 'pdf.worker.min.mjs'), path.join(dist, 'pdf.worker.min.mjs'));

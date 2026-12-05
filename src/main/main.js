@@ -11,7 +11,6 @@ const { Library, atomicWrite } = require('./library');
 const { exportNotebook } = require('./export');
 const external = require('./external');
 const forms = require('./forms');
-const fontkit = require('@pdf-lib/fontkit');
 const RU = require('../shared/i18n-ru');
 // Native dialogs in the interface language.
 const tr = (s) => ((config && config.settings && config.settings.lang === 'ru' && RU.words[s]) || s);
@@ -474,17 +473,7 @@ async function buildPdf(rel, notebook, pageIds, beforeSave, inkTextAll = null, i
       if (!file) return null;
       const abs = path.resolve(dir, file);
       if (!abs.startsWith(dir + path.sep)) return null;
-      const bytes = await fsp.readFile(abs);
-      // Fill & sign: typed form values go into the fields (flattened).
-      if (src === 'main' && notebook.form && Object.keys(notebook.form).length) {
-        try {
-          return await forms.fillForm(bytes, notebook.form, await fsp.readFile(path.join(ASSETS, 'fonts', 'LiberationSans-Regular.ttf')), fontkit);
-        } catch (err) {
-          // never save silently without the typed values
-          throw new Error('The form fields could not be filled (' + err.message + ')');
-        }
-      }
-      return bytes;
+      return fsp.readFile(abs);
     },
     readAsset: (name) => library.readAsset(rel, name),
     readFont: (file) => {

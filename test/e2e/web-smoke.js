@@ -276,6 +276,15 @@ function makePng(width, height, [r, g, b, a]) {
 
     // ---------- 6. Flush, reload, and verify persistence ----------
     await ed(() => window.__app.active.flush());
+    const [download, exportName] = await Promise.all([
+      page.waitForEvent('download', { timeout: 10000 }).catch(() => null),
+      ed((r) => window.api.exportPdf(r, null), rel).catch((err) => err.message),
+    ]);
+    const exportedPdf = download && await PDFDocument.load(fs.readFileSync(await download.path()));
+    check('export: downloads a readable PDF with both notebook pages',
+      exportName === 'Web Smoke.pdf' && download?.suggestedFilename() === exportName && exportedPdf?.getPageCount() === 2,
+      exportName
+    );
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
     await page.waitForTimeout(300);

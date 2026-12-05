@@ -16,6 +16,7 @@ import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 import { createWebSpeller } from './web-spell.js';
+import { readWebAsset } from './web-assets.js';
 
 const { Library } = libraryMod;
 const { searchLibrary } = searchMod;
@@ -684,7 +685,43 @@ export async function createLocalApi({
     removeBackground: () => notSupported('removeBackground'),
 
     // ---------- Export ----------
-    exportPdf: () => notSupported('exportPdf'),
+    exportPdf: async (rel, pageIds, inline) => {
+      const { default: { exportNotebook } } = await import('../core/export.js');
+      const notebook = await library.readNotebook(rel);
+      const ids = await library.listPageFiles(rel);
+      const pages = await library.readPages(rel, ids);
+      const bytes = await exportNotebook({
+        notebook, pages, pageIds, inline,
+        readSource: async (src) => {
+          const source = notebook.sources && notebook.sources[src];
+          const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
+          if (!file) return null;
+          const relativeFile = paths.normalize(file);
+          return relativeFile ? platform.fs.readFile(paths.join(normalizeRel(rel), relativeFile)) : null;
+        },
+        readAsset: (name) => library.readAsset(rel, name),
+        readFont: (file) => {
+          if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
+            return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
+          }
+          if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
+          return readWebAsset(`fonts/${file}`);
+        },
+      });
+      const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+      const url = blobUrlApi.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => blobUrlApi.revokeObjectURL(url), 0);
+      }
+      return name;
+    },
     exportTo: () => notSupported('exportTo'),
     send: () => notSupported('send'),
 

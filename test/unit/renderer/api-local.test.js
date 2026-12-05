@@ -471,7 +471,6 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
 
     // Gaps & unsupported actions reject with a clear error message
     for (const fn of [
-      () => api.exportPdf('nb', null),
       () => api.chooseLibrary(),
       () => api.send('nb', null, 'mail', ''),
       () => api.removeBackground(new Uint8Array([1])),
