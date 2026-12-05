@@ -7,6 +7,7 @@
 - Text boxes have H1–H3 paragraph styles. The Contents sidebar lists those headings and each imported PDF outline, lets you add another PDF, and inserts a linked contents page you can update after edits or reordering.
 
 **Reference reader and study sessions**
+- Chat with ChatGPT: Codex installed with npm (codex.cmd) starts again – its arguments were cut by the Windows shell.
 - StudyNotes Pro (groundwork): Settings → General has a field for a Pro key; keys are checked on this PC, without the internet. The AI assistant (chat, "Claude writes the notes", the Claude app connection) is part of Pro in release builds; test builds always have everything.
 - Text bar: a compact size stepper (− 14 +; right-click the number for the common sizes). Menus from the floating bars are dark like them and open below the bar. The font list has groups, a search field and a tick on the current font. Your own fonts: "+ Add a font…" (.ttf / .otf) – they are kept in the library and embedded in the PDF export.
 - Keyboard shortcuts: Ctrl+Space toggles live handwriting to text. Reassign or reset the study session, PDF window, AI assistant, handwriting, and tool keys in Settings → General. StudyNotes-specific shortcuts have a badge, and used combinations are refused.

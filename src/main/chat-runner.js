@@ -17,18 +17,36 @@ function findBin(name, configured, extraPaths) {
 
 const isCmd = (bin) => process.platform === 'win32' && /\.cmd$/i.test(bin);
 
+// npm's .cmd shims ("node cli.js %*") need cmd.exe, and cmd parses the line twice
+// (once for us, once in the shim's %*). As cross-spawn does it: every argument is
+// quoted for the C runtime (\" and doubled backslashes before quotes), then cmd's
+// special characters get ^ – twice; the whole line is quoted once more for /s /c.
+const META = /[()%!^"<>&|]/g;
+function cmdArg(a) {
+  let s = String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1');
+  s = `"${s}"`;
+  return s.replace(META, '^$&').replace(META, '^$&');
+}
+function cmdLine(bin, args) { return `""${bin}" ${args.map(cmdArg).join(' ')}"`; }
+
+// Prompts are sent over stdin.
+function launch(bin, args, opts) {
+  if (!isCmd(bin)) return spawn(bin, args, opts);
+  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine(bin, args)], { ...opts, windowsVerbatimArguments: true });
+}
+
+/** Runs a CLI and returns its output (also npm .cmd shims). */
+function runSync(bin, args, timeout = 15000) {
+  const opts = { encoding: 'utf8', timeout, windowsHide: true };
+  if (!isCmd(bin)) return execFileSync(bin, args, opts);
+  return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine(bin, args)], { ...opts, windowsVerbatimArguments: true });
+}
+
 function binInfo(bin) {
   if (!bin) return { found: false };
   let version = '';
-  try { version = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true, shell: isCmd(bin) }).trim(); } catch { /* still usable */ }
+  try { version = runSync(bin, ['--version']).trim(); } catch { /* still usable */ }
   return { found: true, path: bin, version };
-}
-
-// npm's .cmd shims need the Windows shell. Prompts are sent over stdin.
-function launch(bin, args, opts) {
-  if (!isCmd(bin)) return spawn(bin, args, opts);
-  const command = `"${bin}" ${args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ')}`;
-  return spawn('cmd.exe', ['/d', '/s', '/c', command], { ...opts, windowsVerbatimArguments: true });
 }
 
 function killTree(p) {
@@ -79,7 +97,8 @@ class ChatRunner {
       turn.finish({ error: formatError(stderr.trim()) || `${name} stopped (exit code ${code}).` });
     });
     p.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
-    readEvents(p.stdout, (event) => onEvent(event, turn));
+    // (a line after the end – the same chunk, or before the process exits – is not shown)
+    readEvents(p.stdout, (event) => { if (!turn.finished) onEvent(event, turn); });
     p.stdin.on('error', () => {});
     if (stdin !== undefined) p.stdin.end(stdin);
     return turn;
@@ -93,4 +112,4 @@ class ChatRunner {
   }
 }
 
-module.exports = { ChatRunner, binInfo, findBin, killTree };
+module.exports = { ChatRunner, binInfo, findBin, killTree, launch, runSync, cmdLine };
