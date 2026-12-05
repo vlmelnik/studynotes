@@ -276,6 +276,7 @@ select.input { padding-right: 4px; }
 .menu-item.danger { color: var(--danger); }
 .menu-item.checked .mi-icon { color: var(--accent); }
 .mi-icon { width: 18px; display: grid; place-items: center; color: var(--muted); }
+.mi-shortcut { margin-left: auto; white-space: nowrap; color: var(--muted); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .menu-header { padding: 6px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .modal-backdrop { position: fixed; inset: 0; z-index: 1500; background: rgba(30, 28, 24, .32); display: grid; place-items: center; animation: fade .12s; }
@@ -306,6 +307,11 @@ select.input { padding-right: 4px; }
 .folder-pick-item.active { background: var(--accent-soft); color: var(--accent); }
 .shortcuts { width: 100%; border-collapse: collapse; }
 .shortcuts td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.shortcut-settings { border: 0; padding: 0; margin: 0; min-width: 0; }
+.shortcut-key { min-width: 100px; }
+.shortcut-badge { display: inline-block; margin-left: 6px; padding: 1px 5px; background: var(--accent-soft); color: var(--accent); border-radius: 4px; font-size: 11px; }
+.shortcut-status { position: sticky; top: 0; background: var(--menu); color: var(--danger); padding: 4px; z-index: 1; }
+.shortcut-status:empty { padding: 0; }
 kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
 .toast-host { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 3000; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: #2b2a28; color: #fff; border-radius: 10px; box-shadow: var(--shadow-lg); pointer-events: auto; animation: rise .18s; max-width: 70vw; transition: opacity .3s, transform .3s; }

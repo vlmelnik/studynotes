@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Reference reader and study sessions**
+- Keyboard shortcuts: Ctrl+Space toggles live handwriting to text. Reassign or reset the study session, PDF window, AI assistant, handwriting, and tool keys in Settings → General. StudyNotes-specific shortcuts have a badge, and used combinations are refused.
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).
 - Turning an object: just a curved double arrow round the corner (no circle), bigger, shown when the pointer is over the spot.
@@ -26,7 +27,7 @@
 - Study session details: StudyNotes steps aside and a small bar stays on top of every app. Everything you copy with Ctrl+C (text or pictures) is collected, plus regions (Ctrl+Shift+1), windows (Ctrl+Shift+2), the whole screen (Ctrl+Shift+3) and your own notes. Finish: check what was collected, then Claude writes nicely laid-out notes from it (pictures included) – or StudyNotes lays it out without AI.
 
 **Dictation, stickers, handwriting**
-- Handwriting becomes text, live (⋯ menu or Ctrl+Shift+H, off by default): write anywhere and as big as you like; after a short pause the words move into the text line on the ruled paper, in the notes style. One Ctrl+Z brings the ink back.
+- Handwriting becomes text, live (⋯ menu or Ctrl+Space, off by default): write anywhere and as big as you like; after a short pause the words move into the text line on the ruled paper, in the notes style. One Ctrl+Z brings the ink back.
 - A microphone in the toolbar and in the AI chat: talk, and the text appears phrase by phrase (Whisper on this computer, with punctuation). The first click asks for the language and the model.
 - Telegram stickers: a sticker button on the bar opens a panel like Telegram's – recently used stickers, every pack, and a strip of pack icons to jump between them (the wheel scrolls it sideways); "+" adds a pack by its link, right-click removes one. Packs are kept on this computer.
 - What you insert last (sticker, picture, text) lies on top of what was there.

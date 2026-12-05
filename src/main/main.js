@@ -20,6 +20,7 @@ const { exportLibrary, exportNotebookArchive, importLibrary } = require('./backu
 const localBackup = require('./localbackup');
 const { sendMail, sendTelegram } = require('./send');
 const { makeSettingsExport, readSettingsImport } = require('../shared/format');
+const { binding, bindingError } = require('../shared/shortcuts');
 const { CloudSync } = require('./cloud');
 const { Ocr } = require('./ocr');
 const handwriting = require('./handwriting');
@@ -51,8 +52,12 @@ async function loadConfig() {
   if (!config.libraryRoot) config.libraryRoot = process.env.STUDYNOTES_LIBRARY || path.join(app.getPath('documents'), 'StudyNotes');
   if (!config.settings) config.settings = {};
 }
-async function saveConfig() {
-  await atomicWrite(configFile(), JSON.stringify(config, null, 2));
+let configWrite = Promise.resolve();
+function saveConfig() {
+  const json = JSON.stringify(config, null, 2);
+  const write = configWrite.then(() => atomicWrite(configFile(), json));
+  configWrite = write.catch(() => {});
+  return write;
 }
 
 let library;
@@ -203,7 +208,36 @@ handle('app:setTheme', (pref) => {
   nativeTheme.themeSource = pref === 'dark' ? 'dark' : pref === 'system' ? 'system' : 'light';
   if (win && !win.isDestroyed()) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#f4f2ee');
 });
-handle('app:setSettings', async (s) => { config.settings = { ...config.settings, ...s }; await saveConfig(); return config.settings; });
+let settingsWrite = Promise.resolve();
+function updateSettings(s) {
+  const write = settingsWrite.then(async () => {
+    const previous = config.settings;
+    const next = { ...previous, ...s };
+    let finishRebind;
+    if (s && Object.hasOwn(s, 'keys')) {
+      if (!validBindings(next.keys)) throw new Error('Invalid keyboard shortcuts.');
+      if (binding(previous.keys, 'study') !== binding(next.keys, 'study')) {
+        finishRebind = prepareStudyShortcut(next.keys);
+        if (!finishRebind) throw new Error('The study shortcut is unavailable.');
+      }
+    }
+    config.settings = next;
+    try { await saveConfig(); }
+    catch (err) {
+      config.settings = previous;
+      finishRebind?.(false);
+      throw err;
+    }
+    if (finishRebind) {
+      finishRebind(true);
+      study.push();
+    }
+    return config.settings;
+  });
+  settingsWrite = write.catch(() => {});
+  return write;
+}
+handle('app:setSettings', updateSettings);
 handle('app:chooseLibrary', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: tr('Choose library folder (tip: a folder inside OneDrive or Google Drive syncs automatically)'),
@@ -435,9 +469,7 @@ handle('app:importSettings', async () => {
   const r = await dialog.showOpenDialog(win, { title: tr('Import settings'), filters: [{ name: tr('StudyNotes settings'), extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
   const imported = readSettingsImport(JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8')));
-  config.settings = { ...config.settings, ...imported };
-  await saveConfig();
-  return config.settings;
+  return updateSettings(imported);
 });
 handle('lib:exportBackup', async () => {
   const stamp = new Date().toISOString().slice(0, 10);
@@ -888,9 +920,32 @@ const { Study } = require('./study');
 const study = new Study({ main: () => win, dir: path.join(app.getPath('userData'), 'study'), settings: () => config.settings || {}, test: TEST_MODE });
 handle('study:start', (opts) => study.start(opts));
 handle('study:toggle', (opts) => study.toggle(opts));
-// Ctrl+E everywhere, also in other apps: start / pause / go on (the open notebook comes from the main window)
-const studyKey = () => { if (study.s) study.toggle(); else if (win && !win.isDestroyed()) win.webContents.send('study:hotkey'); };
-app.whenReady().then(() => { if (!TEST_MODE) { try { globalShortcut.register('CommandOrControl+E', studyKey); } catch { /* taken */ } } });
+function validBindings(keys) {
+  return keys && typeof keys === 'object' && !Array.isArray(keys) &&
+    Object.entries(keys).every(([command, key]) => !bindingError(keys, command, key));
+}
+let registeredStudyShortcut;
+function prepareStudyShortcut(keys) {
+  if (TEST_MODE) return () => {};
+  const key = binding(keys, 'study');
+  const accelerator = key.replace(/^Ctrl\+/, 'CommandOrControl+');
+  try {
+    if (!globalShortcut.register(accelerator, () => {
+      if (registeredStudyShortcut !== accelerator) return;
+      const alive = win && !win.isDestroyed();
+      const focused = alive && win.isFocused();
+      // In the focused main window, Settings can capture the global key.
+      if (alive && (focused || !study.s)) win.webContents.send('study:hotkey', !!study.s, focused ? key : null);
+      else if (study.s) study.toggle();
+    })) return null;
+  } catch { return null; }
+  // Keep the previous binding registered until the configuration is saved.
+  return (saved) => {
+    if (!saved) { globalShortcut.unregister(accelerator); return; }
+    if (registeredStudyShortcut) globalShortcut.unregister(registeredStudyShortcut);
+    registeredStudyShortcut = accelerator;
+  };
+}
 handle('study:state', () => study.state());
 handle('study:capture', (kind) => study.capture(kind));
 handle('study:note', (text) => study.note(text));
@@ -923,6 +978,8 @@ handle('backup:restore', async (rel, stamp) => {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await loadConfig();
+  if (!validBindings(config.settings.keys)) delete config.settings.keys;
+  prepareStudyShortcut(config.settings.keys)?.(true);
   await openLibrary();
   protocol.handle('sn', serveFile);
   await startSession();

@@ -115,7 +115,7 @@ export class AiPanel {
       h('div', { class: 'ai-head' }, h('span', { class: 'ai-head-ic', html: icon('ai', 18) }), h('b', { class: 'ai-title' }, 'AI assistant'),
         h('small', { class: 'ai-model no-i18n' }, !this.ready() ? '' : this.isChat ? this.engineLabel : `${this.cfg.provider} · ${this.cfg.model}`),
         ...(this.isChat && this.ready() ? this.chatHeadButtons() : []),
-        h('button', { class: 'icon-btn', title: 'Close (Ctrl+J)', html: icon('close', 16), onclick: () => this.close() })),
+        h('button', { class: 'icon-btn', title: 'Close', html: icon('close', 16), onclick: () => this.close() })),
       body);
     // drag the left edge to make the panel wider or narrower (remembered)
     const W = (v) => Math.max(280, Math.min(Math.round(v), Math.max(320, ed.body.clientWidth - 360)));

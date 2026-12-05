@@ -42,6 +42,13 @@ export function shortcutKey(e) {
   return (e.key || '').toLowerCase();
 }
 
+export function shortcutBinding(e) {
+  const k = shortcutKey(e);
+  const named = { ' ': 'Space', '+': 'Plus' };
+  const key = named[k] || (k.length === 1 ? k.toUpperCase() : e.key.replace(/^Arrow/, ''));
+  return [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', key].filter(Boolean).join('+');
+}
+
 // ---------- context / dropdown menus ----------
 let openMenu = null;
 export function closeMenu() {
@@ -60,7 +67,8 @@ export function showMenu(items, x, y, anchor) {
         class: `menu-item${it.danger ? ' danger' : ''}${it.checked ? ' checked' : ''}`,
         disabled: it.disabled,
         role: 'menuitem',
-      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: 'mi-label' }, it.label));
+      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: 'mi-label' }, it.label),
+      it.shortcut ? h('kbd', { class: 'mi-shortcut' }, it.shortcut) : null);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeMenu();
