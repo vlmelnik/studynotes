@@ -6,7 +6,8 @@ import { libUrl } from './lib-url.js';
 import { extensions } from './extensions.js';
 import { imageRects } from '../shared/pdf-images.js';
 
-pdfjs.GlobalWorkerOptions.workerSrc = 'sn://app/pdf.worker.min.mjs';
+const appAsset = (p) => new URL(p, document.baseURI).href;
+pdfjs.GlobalWorkerOptions.workerSrc = appAsset('pdf.worker.min.mjs');
 export const Util = pdfjs.Util;
 export const TextLayer = pdfjs.TextLayer;
 
@@ -57,11 +58,11 @@ export class PdfDoc {
       url: /^sn:\/\//.test(rel) ? rel : libUrl(rel, file),
       rangeChunkSize: 1 << 20,
       disableAutoFetch: true,
-      cMapUrl: 'sn://app/cmaps/',
+      cMapUrl: appAsset('cmaps/'),
       cMapPacked: true,
-      standardFontDataUrl: 'sn://app/standard_fonts/',
-      wasmUrl: 'sn://app/wasm/',
-      iccUrl: 'sn://app/iccs/',
+      standardFontDataUrl: appAsset('standard_fonts/'),
+      wasmUrl: appAsset('wasm/'),
+      iccUrl: appAsset('iccs/'),
       isEvalSupported: false,
       // Letters drawn as vector shapes (like other PDF readers) instead of through the system's
       // text engine, which fits every letter to the pixel grid: uneven spacing and angular curves in small print.

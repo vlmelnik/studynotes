@@ -1,0 +1,402 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { createMemoryPlatform } = require('../../../src/platform/memory');
+const { CAPABILITY_KEYS, allOffCapabilities } = require('../../../src/shared/capabilities');
+const { libUrl, setLibUrlResolver, desktopLibUrl } = require('../../../src/shared/lib-url');
+
+// Load ESM module dynamically (Node 22+ supports importing ESM from CJS).
+async function loadApiLocal() {
+  return import('../../../src/renderer/api-local.js');
+}
+
+// Extract top-level keys of window.api from preload.js (same contract as api-doc.test.js).
+function preloadMethodNames() {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'main', 'preload.js'), 'utf8');
+  const m = /exposeInMainWorld\(\s*(['"`])api\1\s*,\s*\{/.exec(src);
+  assert.ok(m, 'preload.js api object not found');
+  const names = [];
+  let depth = 1;
+  let expectKey = true;
+  let i = m.index + m[0].length;
+  while (i < src.length && depth > 0) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); i = i < 0 ? src.length : i + 2; continue; }
+    if (c === '\'' || c === '"' || c === '`') {
+      const q = c;
+      i++;
+      while (i < src.length && src[i] !== q) i += src[i] === '\\' ? 2 : 1;
+      i++;
+      expectKey = false;
+      continue;
+    }
+    if (depth === 1 && expectKey && /[A-Za-z_$]/.test(c)) {
+      const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(i))[0];
+      let j = i + id.length;
+      while (/\s/.test(src[j])) j++;
+      if (src[j] === ':' || src[j] === '(' || src[j] === ',' || src[j] === '}') names.push(id);
+      expectKey = false;
+      i += id.length;
+      continue;
+    }
+    if (c === '{' || c === '(' || c === '[') depth++;
+    else if (c === '}' || c === ')' || c === ']') depth--;
+    else if (c === ',' && depth === 1) expectKey = true;
+    i++;
+  }
+  return names;
+}
+
+function makeFakeBlobApi() {
+  let seq = 0;
+  const created = new Map(); // url -> { blob, revoked }
+  const revoked = [];
+  return {
+    created,
+    revoked,
+    createObjectURL(blob) {
+      const url = `blob:test/${++seq}`;
+      created.set(url, { blob, revoked: false });
+      return url;
+    },
+    revokeObjectURL(url) {
+      revoked.push(url);
+      const e = created.get(url);
+      if (e) e.revoked = true;
+    },
+  };
+}
+
+test.afterEach(() => {
+  setLibUrlResolver(null);
+});
+
+test('api-local exposes every method from preload.js', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: blobs });
+  try {
+    const expected = preloadMethodNames();
+    const missing = expected.filter((k) => typeof api[k] !== 'function');
+    assert.deepEqual(missing, [], `Missing methods on api-local: ${missing.join(', ')}`);
+  } finally {
+    dispose();
+  }
+});
+
+test('info() reports all desktop capabilities off and keeps Pro and agreement fields', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const state = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({
+    platform,
+    stateFs: state.fs,
+    version: '1.8.0',
+    blobUrlApi: blobs,
+  });
+  try {
+    const info = await api.info();
+    assert.equal(info.version, '1.8.0');
+    assert.equal(info.platform, 'web');
+    assert.deepEqual(info.capabilities, allOffCapabilities());
+    for (const k of CAPABILITY_KEYS) assert.equal(info.capabilities[k], false);
+    assert.equal(info.pro.pro, true);
+    assert.equal(info.pro.reason, 'test build');
+    assert.equal(info.test, false);
+    assert.equal(info.agreementTest, false);
+    assert.deepEqual(info.settings, {});
+
+    // Settings merge, shortcut validation and persistence
+    const saved = await api.setSettings({ agreement: 1, theme: 'dark', lang: 'en' });
+    assert.equal(saved.agreement, 1);
+    assert.equal(saved.theme, 'dark');
+    const info2 = await api.info();
+    assert.equal(info2.settings.agreement, 1);
+    assert.equal(info2.settings.theme, 'dark');
+
+    // Invalid shortcut binding is rejected without corrupting saved settings
+    await assert.rejects(() => api.setSettings({ keys: { pen: 'not-a-valid-key-combo' } }), /Invalid keyboard shortcuts/i);
+    assert.equal((await api.info()).settings.keys, undefined);
+  } finally {
+    dispose();
+  }
+
+  // Reloading against the same stateFs restores saved settings
+  const { api: api2, dispose: dispose2 } = await createLocalApi({
+    platform,
+    stateFs: state.fs,
+    version: '1.8.0',
+    blobUrlApi: blobs,
+  });
+  try {
+    const reloaded = await api2.info();
+    assert.equal(reloaded.settings.agreement, 1);
+    assert.equal(reloaded.settings.theme, 'dark');
+  } finally {
+    dispose2();
+  }
+});
+
+test('library CRUD, pages, text, OCR, assets, covers and chat history run on platform adapter', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const state = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const pickedImages = [{ name: 'photo.png', bytes: new Uint8Array([137, 80, 78, 71, 1, 2, 3]) }];
+  const pickedPdfs = [{ name: 'lecture.pdf', bytes: new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]) }];
+
+  const { api, dispose } = await createLocalApi({
+    platform,
+    stateFs: state.fs,
+    blobUrlApi: blobs,
+    pickFiles: async ({ accept }) => (accept.includes('pdf') ? pickedPdfs : pickedImages),
+  });
+  try {
+    const folder = await api.createFolder('', 'Math');
+    assert.equal(folder, 'Math');
+    const nbRel = await api.createNotebook(folder, { title: 'Algebra', paper: 'grid', pageCount: 2 });
+    assert.equal(nbRel, 'Math/Algebra');
+
+    const listed = await api.list('Math');
+    assert.equal(listed.notebooks.length, 1);
+    assert.equal(listed.notebooks[0].title, 'Algebra');
+    assert.equal((await api.allFolders()).length, 2);
+
+    const nb = await api.readNotebook(nbRel);
+    assert.equal(nb.pages.length, 2);
+    const pid = nb.pages[0].id;
+
+    // Write page with stroke + text + image asset
+    const imgBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 8, 7]);
+    const assetName = await api.writeAsset(nbRel, imgBytes, 'png');
+    assert.match(assetName, /^assets\/[a-f0-9]{20}\.png$/);
+
+    await api.writePage(nbRel, pid, {
+      strokes: [{ id: 's1', t: 'pen', c: '#000', w: 2, p: [10, 10, 0.5, 20, 20, 0.5] }],
+      texts: [{ id: 't1', x: 50, y: 60, w: 200, fs: 16, c: '#222', text: 'Hello web' }],
+      items: [{ id: 'i1', type: 'img', x: 100, y: 120, w: 80, h: 60, src: assetName }],
+    });
+    const pages = await api.readPages(nbRel);
+    assert.equal(pages[pid].strokes.length, 1);
+    assert.equal(pages[pid].texts[0].text, 'Hello web');
+    assert.equal(pages[pid].items[0].src, assetName);
+
+    // Text & OCR indexes
+    await api.writeText(nbRel, { pages: { 1: 'alpha' } }, 'main');
+    assert.deepEqual(await api.readText(nbRel, 'main'), { pages: { 1: 'alpha' } });
+    await api.writeOcr(nbRel, { pages: { 1: { lines: [] } } }, 'main');
+    assert.deepEqual(await api.readOcr(nbRel, 'main'), { pages: { 1: { lines: [] } } });
+
+    // Pick images & import PDF dialog
+    const imgs = await api.pickImages();
+    assert.equal(imgs.length, 1);
+    assert.equal(imgs[0].name, 'photo.png');
+    const imported = await api.importDialog('');
+    assert.deepEqual(imported, ['lecture']);
+    const importedNb = await api.readNotebook('lecture');
+    assert.equal(importedNb.hasPdf, true);
+
+    // Add extra PDF source
+    const extraSrc = await api.addSourceDialog(nbRel);
+    assert.equal(extraSrc.name, 'lecture.pdf');
+    assert.match(extraSrc.file, /^sources\/[a-f0-9]+\.pdf$/);
+
+    // Rename, duplicate, move, trash
+    const renamed = await api.rename(nbRel, 'Linear Algebra');
+    assert.equal(renamed, 'Math/Linear Algebra');
+    const dup = await api.duplicate(renamed);
+    assert.match(dup, /^Math\/Linear Algebra copy/);
+    const moved = await api.move(dup, '');
+    assert.equal(moved, path.posix.basename(dup));
+    await api.trash(moved);
+    assert.equal((await api.list('')).notebooks.some((n) => n.path === moved), false);
+
+    // Chat history
+    await api.chatSave({ id: 'c1', title: 'First', notebook: { path: renamed, title: 'Linear Algebra' }, messages: [{ role: 'user', text: 'hi' }] });
+    assert.equal((await api.chatList()).length, 1);
+    assert.equal((await api.chatGet('c1')).messages[0].text, 'hi');
+    await api.chatDelete('c1');
+    assert.equal(await api.chatGet('c1'), null);
+  } finally {
+    dispose();
+  }
+});
+
+test('setLibUrlResolver serves blob URLs for assets, covers, PDFs and fonts and revokes unused URLs', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({
+    platform,
+    blobUrlApi: blobs,
+    maxBlobEntries: 3,
+  });
+  try {
+    const nbRel = await api.createNotebook('', { title: 'Media', paper: 'blank', pageCount: 1 });
+
+    // Asset blob URL available synchronously right after writeAsset
+    const a1 = await api.writeAsset(nbRel, new Uint8Array([1, 2, 3, 4]), 'png');
+    const u1 = libUrl(nbRel, a1, { rawFile: true });
+    assert.match(u1, /^blob:test\//);
+    assert.equal(blobs.created.get(u1).blob.type, 'image/png');
+
+    // Overwriting cover revokes the previous cover blob URL
+    await api.writeCover(nbRel, new Uint8Array([10, 20, 30]));
+    const cover1 = libUrl(nbRel, 'cover.png', { v: 1 });
+    assert.match(cover1, /^blob:test\//);
+    await api.writeCover(nbRel, new Uint8Array([40, 50, 60]));
+    const cover2 = libUrl(nbRel, 'cover.png', { v: 2 });
+    assert.notEqual(cover2, cover1);
+    assert.ok(blobs.revoked.includes(cover1), 'old cover blob URL must be revoked on overwrite');
+
+    // User fonts served via blob URL and removed font URL is revoked
+    await platform.fs.writeAtomic('.fonts/Custom.ttf', new Uint8Array([0, 1, 0, 0]));
+    const fonts = await api.listFonts();
+    assert.deepEqual(fonts, ['Custom.ttf']);
+    const fontUrl = libUrl('.fonts', 'Custom.ttf');
+    assert.match(fontUrl, /^blob:test\//);
+
+    // LRU cap (maxBlobEntries = 3): writing two more assets evicts the oldest entry
+    const a2 = await api.writeAsset(nbRel, new Uint8Array([5, 6, 7, 8]), 'png');
+    const a3 = await api.writeAsset(nbRel, new Uint8Array([9, 10, 11, 12]), 'png');
+    assert.match(libUrl(nbRel, a2, { rawFile: true }), /^blob:test\//);
+    assert.match(libUrl(nbRel, a3, { rawFile: true }), /^blob:test\//);
+    assert.ok(blobs.revoked.length >= 2, 'LRU eviction must revoke evicted blob URLs');
+
+    // Re-reading notebook pages re-warms asset blob URLs (as happens after a reload)
+    const nb = await api.readNotebook(nbRel);
+    await api.writePage(nbRel, nb.pages[0].id, {
+      strokes: [],
+      texts: [],
+      items: [{ id: 'p1', type: 'img', x: 0, y: 0, w: 10, h: 10, src: a1 }],
+    });
+    await api.readPages(nbRel);
+    const u1Again = libUrl(nbRel, a1, { rawFile: true });
+    assert.match(u1Again, /^blob:test\//);
+
+    // Trashing the notebook revokes its active blob URLs
+    await api.trash(nbRel);
+    assert.ok(blobs.revoked.includes(u1Again), 'trashing notebook must revoke its blob URLs');
+  } finally {
+    dispose();
+  }
+
+  // dispose() restores desktop libUrl resolver and revokes any remaining URLs
+  for (const [, entry] of blobs.created) {
+    assert.equal(entry.revoked, true, 'every created blob URL must be revoked after dispose');
+  }
+  assert.equal(libUrl('Book', 'source.pdf'), desktopLibUrl('Book', 'source.pdf'));
+});
+
+test('BlobUrlStore revokes by byte budget and when cloudOpenNotebooks closes a notebook', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({
+    platform,
+    blobUrlApi: blobs,
+    maxBlobEntries: 100,
+    maxBlobBytes: 12,
+  });
+  try {
+    const nb = await api.createNotebook('', { title: 'Budget', paper: 'blank', pageCount: 1 });
+    const a1 = await api.writeAsset(nb, new Uint8Array(8).fill(1), 'png');
+    const u1 = libUrl(nb, a1, { rawFile: true });
+    const a2 = await api.writeAsset(nb, new Uint8Array(8).fill(2), 'png');
+    const u2 = libUrl(nb, a2, { rawFile: true });
+    assert.ok(blobs.revoked.includes(u1), 'exceeding maxBlobBytes must evict oldest blob URL');
+    assert.equal(blobs.created.get(u2).revoked, false);
+
+    // Opening then closing a notebook via cloudOpenNotebooks revokes its non-cover blob URLs
+    await api.cloudOpenNotebooks([nb]);
+    await api.cloudOpenNotebooks([]);
+    assert.ok(blobs.revoked.includes(u2), 'closing notebook must revoke its asset blob URL');
+  } finally {
+    dispose();
+  }
+});
+
+test('stubbed desktop-only, later and gap methods behave safely as renderer expects', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const blobs = makeFakeBlobApi();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: blobs });
+  try {
+    // Harmless empty-value stubs called during startup / UI rendering
+    assert.equal(await api.startupReport(), null);
+    assert.equal(await api.notices(), '');
+    assert.equal(await api.getUpdate(), null);
+    assert.deepEqual(await api.extPending(), []);
+    assert.equal(await api.extPath('x'), null);
+    assert.deepEqual(await api.extWriteAll(), []);
+    assert.equal(await api.extPickFill(), null);
+    assert.deepEqual(await api.formFields('x'), []);
+    assert.deepEqual(await api.sigList(), []);
+    assert.equal(await api.screenPixel(0, 0), null);
+    assert.deepEqual(await api.clipboardFiles(), []);
+    assert.equal(api.pathForFile({ name: 'a.pdf' }), '');
+    assert.deepEqual(await api.inkRecognizers(), []);
+    assert.deepEqual(await api.backupList('x'), []);
+    assert.deepEqual(await api.backupSnapshotNow(), { saved: [] });
+    assert.equal((await api.ocrStatus()).installed, false);
+    assert.equal((await api.chatInfo()).found, false);
+    assert.equal((await api.speechStatus('base')).downloaded, false);
+    assert.ok((await api.speechInfo()).models.base);
+    assert.deepEqual((await api.aiInfo()).keys, {});
+    assert.equal(await api.studyState(), null);
+    assert.equal(await api.readerPick(), null);
+    assert.equal(typeof (await api.showLibraryFolder()), 'string');
+    assert.equal(typeof (await api.backupOpenFolder()), 'string');
+    const mcpRes = await api.mcpTest();
+    assert.ok(Array.isArray(mcpRes.files));
+    assert.equal(mcpRes.pipe, false);
+
+    // Event listeners register without throwing
+    for (const ev of [
+      'onBeforeClose', 'onOpenFile', 'onUpdate', 'onUpdateProgress',
+      'onExtConflict', 'onExtError', 'onCloudStatus', 'onCloudRequestSync',
+      'onLibraryChanged', 'onChatEvent', 'onSpeechProgress', 'onReaderZone',
+      'onReaderState', 'onReaderDocked', 'onReaderUndocked', 'onStudyState',
+      'onStudyPaused', 'onStudyHotkey', 'onStudyError', 'onStudyDone',
+      'onSnipRect', 'onSnipImage', 'onMcpCall',
+    ]) {
+      assert.doesNotThrow(() => api[ev](() => {}), ev);
+    }
+
+    // chatSend emits a done-error event instead of causing an unhandled rejection
+    const chatEvents = [];
+    api.onChatEvent((id, ev) => chatEvents.push([id, ev]));
+    assert.equal(await api.chatSend('run-1', { prompt: 'hi' }), false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(chatEvents.length, 1);
+    assert.equal(chatEvents[0][0], 'run-1');
+    assert.equal(chatEvents[0][1].kind, 'done');
+    assert.match(chatEvents[0][1].error, /not supported/i);
+
+    // Gaps & unsupported actions reject with a clear error message
+    for (const fn of [
+      () => api.search('hello'),
+      () => api.exportPdf('nb', null),
+      () => api.chooseLibrary(),
+      () => api.send('nb', null, 'mail', ''),
+      () => api.removeBackground(new Uint8Array([1])),
+      () => api.cloudSignIn(),
+      () => api.cloudSync(),
+      () => api.aiRequest({}, {}),
+      () => api.speechTranscribe(new Float32Array(10), {}),
+      () => api.stickerPack('pack'),
+      () => api.ocrSpell([]),
+      () => api.exportBackup(),
+    ]) {
+      await assert.rejects(fn, /not supported/i);
+    }
+  } finally {
+    dispose();
+  }
+});

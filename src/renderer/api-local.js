@@ -1,0 +1,740 @@
+// In-page window.api implementation for web and Android WebView builds (no IPC).
+// Implements core library, settings, chat history, browser pickers, clipboard,
+// and blob-URL library file serving on top of src/core + a Platform adapter.
+// Desktop-only, later, and not-yet-ported methods return harmless empty values
+// or clear "not supported" errors matching how the renderer calls each method.
+
+import libraryMod from '../core/library.js';
+import memoryMod from '../platform/memory.js';
+import paths from '../shared/paths.js';
+import capabilitiesMod from '../shared/capabilities.js';
+import shortcutsMod from '../shared/shortcuts.js';
+import speechModelsMod from '../shared/speech-models.js';
+import fontsMod from '../shared/fonts.js';
+import { setLibUrlResolver } from './lib-url.js';
+import { openIndexedDbPlatform } from './idb-platform.js';
+
+const { Library } = libraryMod;
+const { createMemoryPlatform } = memoryMod;
+const { allOffCapabilities } = capabilitiesMod;
+const { bindingError } = shortcutsMod;
+const { speechInfoPayload } = speechModelsMod;
+const { USER_FILE } = fontsMod;
+
+const SETTINGS_FILE = 'settings.json';
+const CHATS_FILE = 'chats.json';
+const MAX_CHATS = 300;
+const DEFAULT_MAX_BLOB_ENTRIES = 200;
+const DEFAULT_MAX_BLOB_BYTES = 128 * 1024 * 1024;
+
+const MIME_BY_EXT = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+};
+
+function mimeForPath(filePath) {
+  const m = /\.([a-z0-9]+)$/i.exec(String(filePath || ''));
+  return (m && MIME_BY_EXT[m[1].toLowerCase()]) || 'application/octet-stream';
+}
+
+function toUint8Array(data) {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return new Uint8Array(data || 0);
+}
+
+function normalizeRel(rel) {
+  const s = String(rel || '').replace(/\\/g, '/');
+  return s ? paths.normalize(s) : '';
+}
+
+function resolveLibPath(rel, file) {
+  try {
+    const base = normalizeRel(rel);
+    const f = String(file || '').replace(/^\/+/, '');
+    if (!base) return f ? paths.normalize(f) : '';
+    return f ? paths.join(base, f) : base;
+  } catch {
+    return '';
+  }
+}
+
+function notSupported(feature) {
+  return Promise.reject(new Error(`${feature} is not supported in this build.`));
+}
+
+function validBindings(keys) {
+  return keys && typeof keys === 'object' && !Array.isArray(keys) &&
+    Object.entries(keys).every(([command, key]) => !bindingError(keys, command, key));
+}
+
+// ---------- Blob URL cache with explicit revocation and bounded LRU ----------
+
+export class BlobUrlStore {
+  constructor(fs, {
+    blobUrlApi = globalThis.URL,
+    maxEntries = DEFAULT_MAX_BLOB_ENTRIES,
+    maxBytes = DEFAULT_MAX_BLOB_BYTES,
+  } = {}) {
+    this.fs = fs;
+    this.blobUrlApi = blobUrlApi;
+    this.maxEntries = Math.max(1, maxEntries);
+    this.maxBytes = Math.max(1, maxBytes);
+    this.entries = new Map(); // normalized library path -> { url, size, mtimeMs, kind }
+    this.totalBytes = 0;
+  }
+
+  get(fullPath) {
+    if (!fullPath) return '';
+    const entry = this.entries.get(fullPath);
+    if (!entry) return '';
+    // Refresh LRU position.
+    this.entries.delete(fullPath);
+    this.entries.set(fullPath, entry);
+    return entry.url;
+  }
+
+  put(fullPath, bytes, mime, { mtimeMs = 0, kind = 'asset', reuse = false } = {}) {
+    if (!fullPath) return '';
+    const u8 = toUint8Array(bytes);
+    const existing = this.entries.get(fullPath);
+    if (existing) {
+      if (reuse && existing.size === u8.byteLength) {
+        this.entries.delete(fullPath);
+        this.entries.set(fullPath, existing);
+        return existing.url;
+      }
+      this._revokeEntry(fullPath, existing);
+    }
+    const url = this.blobUrlApi.createObjectURL(new Blob([u8], { type: mime || mimeForPath(fullPath) }));
+    this.entries.set(fullPath, { url, size: u8.byteLength, mtimeMs, kind });
+    this.totalBytes += u8.byteLength;
+    this._evict(fullPath);
+    return url;
+  }
+
+  async ensure(fullPath, { kind = 'asset' } = {}) {
+    if (!fullPath) return '';
+    const st = await this.fs.stat(fullPath).catch(() => null);
+    if (!st || st.dir) {
+      this.revoke(fullPath);
+      return '';
+    }
+    const existing = this.entries.get(fullPath);
+    if (existing && existing.mtimeMs === st.mtimeMs && existing.size === st.size) {
+      this.entries.delete(fullPath);
+      this.entries.set(fullPath, existing);
+      return existing.url;
+    }
+    const bytes = await this.fs.readFile(fullPath).catch(() => null);
+    if (!bytes) {
+      this.revoke(fullPath);
+      return '';
+    }
+    return this.put(fullPath, bytes, mimeForPath(fullPath), { mtimeMs: st.mtimeMs, kind });
+  }
+
+  revoke(fullPath) {
+    const entry = this.entries.get(fullPath);
+    if (entry) this._revokeEntry(fullPath, entry);
+  }
+
+  revokePrefix(prefix) {
+    if (!prefix) return;
+    const slash = prefix + '/';
+    for (const [k, entry] of [...this.entries.entries()]) {
+      if (k === prefix || k.startsWith(slash)) this._revokeEntry(k, entry);
+    }
+  }
+
+  rekeyPrefix(oldPrefix, newPrefix) {
+    if (!oldPrefix || !newPrefix || oldPrefix === newPrefix) return;
+    const slash = oldPrefix + '/';
+    const moved = [];
+    for (const [k, entry] of [...this.entries.entries()]) {
+      if (k === oldPrefix || k.startsWith(slash)) {
+        this.entries.delete(k);
+        moved.push([newPrefix + k.slice(oldPrefix.length), entry]);
+      }
+    }
+    for (const [k, entry] of moved) {
+      const prev = this.entries.get(k);
+      if (prev) this._revokeEntry(k, prev);
+      this.entries.set(k, entry);
+    }
+  }
+
+  pruneKind(kind, keepPaths) {
+    for (const [k, entry] of [...this.entries.entries()]) {
+      if (entry.kind === kind && !keepPaths.has(k)) this._revokeEntry(k, entry);
+    }
+  }
+
+  dispose() {
+    for (const [k, entry] of [...this.entries.entries()]) this._revokeEntry(k, entry);
+  }
+
+  _revokeEntry(key, entry) {
+    this.entries.delete(key);
+    this.totalBytes = Math.max(0, this.totalBytes - entry.size);
+    try { this.blobUrlApi.revokeObjectURL(entry.url); } catch { /* ignore */ }
+  }
+
+  _evict(keepKey) {
+    for (const [k, entry] of [...this.entries.entries()]) {
+      if (this.entries.size <= this.maxEntries && this.totalBytes <= this.maxBytes) break;
+      if (k === keepKey) continue;
+      this._revokeEntry(k, entry);
+    }
+  }
+}
+
+// ---------- Browser file picker fallback ----------
+
+function defaultPickFiles({ accept = '', multiple = false } = {}) {
+  if (typeof document === 'undefined') return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (accept) input.accept = accept;
+    input.multiple = !!multiple;
+    input.style.display = 'none';
+    let settled = false;
+    const finish = (files) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener('change', async () => {
+      try {
+        const list = [...(input.files || [])];
+        const out = await Promise.all(list.map(async (f) => ({
+          name: f.name,
+          bytes: new Uint8Array(await f.arrayBuffer()),
+        })));
+        finish(out);
+      } catch {
+        finish([]);
+      }
+    });
+    input.addEventListener('cancel', () => finish([]));
+    document.body.append(input);
+    input.click();
+  });
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]).replace(/\n/g, '<br>');
+}
+
+function uint8ToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+async function readJsonFile(fs, file, fallback) {
+  try {
+    return JSON.parse(await fs.readText(file));
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- Local API factory ----------
+
+/**
+ * Build an in-page window.api backed by src/core/library.js and a Platform adapter.
+ * Registers a blob-URL resolver via setLibUrlResolver(); call dispose() on teardown.
+ */
+export async function createLocalApi({
+  platform,
+  stateFs = null,
+  version = '0.0.0',
+  platformName = 'web',
+  libraryLabel = 'Browser storage',
+  capabilities = null,
+  pro = { pro: true, reason: 'test build' },
+  test = false,
+  agreementTest = false,
+  blobUrlApi = globalThis.URL,
+  maxBlobEntries = DEFAULT_MAX_BLOB_ENTRIES,
+  maxBlobBytes = DEFAULT_MAX_BLOB_BYTES,
+  pickFiles = defaultPickFiles,
+  clipboard = globalThis.navigator && globalThis.navigator.clipboard,
+} = {}) {
+  if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
+  const appStateFs = stateFs || createMemoryPlatform().fs;
+  const library = new Library(platform);
+  await library.ensureRoot();
+
+  const blobs = new BlobUrlStore(platform.fs, {
+    blobUrlApi,
+    maxEntries: maxBlobEntries,
+    maxBytes: maxBlobBytes,
+  });
+  setLibUrlResolver((rel, file) => blobs.get(resolveLibPath(rel, file)));
+
+  // Settings (persisted in stateFs, separate from the library folder).
+  let settings = await readJsonFile(appStateFs, SETTINGS_FILE, {});
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = {};
+  let settingsWrite = Promise.resolve();
+
+  function updateSettings(partial) {
+    const run = settingsWrite.then(async () => {
+      const previous = settings;
+      const next = { ...previous, ...(partial || {}) };
+      if (partial && Object.hasOwn(partial, 'keys') && !validBindings(next.keys)) {
+        throw new Error('Invalid keyboard shortcuts.');
+      }
+      settings = next;
+      try {
+        await appStateFs.writeAtomic(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+      } catch (err) {
+        settings = previous;
+        throw err;
+      }
+      return { ...settings };
+    });
+    settingsWrite = run.catch(() => {});
+    return run;
+  }
+
+  // Chat history (persisted in stateFs/chats.json, same shape as desktop ChatHistory).
+  let chatWrite = Promise.resolve();
+  const readChats = async () => {
+    const j = await readJsonFile(appStateFs, CHATS_FILE, null);
+    return j && Array.isArray(j.chats) ? j.chats : [];
+  };
+  const writeChats = (fn) => {
+    const run = chatWrite.then(async () => {
+      const next = await fn(await readChats());
+      await appStateFs.writeAtomic(CHATS_FILE, JSON.stringify({ version: 1, chats: next }));
+    });
+    chatWrite = run.catch(() => {});
+    return run;
+  };
+
+  // Event registries.
+  const listeners = {
+    cloudStatus: new Set(),
+    cloudRequestSync: new Set(),
+    libraryChanged: new Set(),
+    chatEvent: new Set(),
+  };
+  const noopListener = () => {};
+
+  const caps = { ...allOffCapabilities(), ...(capabilities || {}) };
+  let openNotebooks = new Set();
+
+  async function warmNotebookSources(rel, nb) {
+    const files = new Set();
+    if (nb && nb.hasPdf) files.add((nb.sources && nb.sources.main && nb.sources.main.file) || 'source.pdf');
+    for (const s of Object.values((nb && nb.sources) || {})) {
+      if (s && s.file) files.add(s.file);
+    }
+    await Promise.all([...files].map((f) => blobs.ensure(resolveLibPath(rel, f), { kind: 'pdf' })));
+  }
+
+  async function warmPageAssets(rel, pages) {
+    const srcs = new Set();
+    for (const data of Object.values(pages || {})) {
+      for (const it of (data && data.items) || []) {
+        if (it && it.src && typeof it.src === 'string') srcs.add(it.src);
+      }
+    }
+    await Promise.all([...srcs].map((src) => blobs.ensure(resolveLibPath(rel, src), { kind: 'asset' })));
+  }
+
+  const api = {
+    // ---------- App & settings ----------
+    info: async () => ({
+      libraryRoot: libraryLabel,
+      settings: { ...settings },
+      version,
+      platform: platformName,
+      capabilities: { ...caps },
+      test: !!test,
+      agreementTest: !!agreementTest,
+      pro: { ...pro },
+    }),
+    setSettings: (partial) => updateSettings(partial),
+    setTheme: async (pref) => {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.style.colorScheme = pref === 'dark' ? 'dark' : pref === 'system' ? 'light dark' : 'light';
+      }
+    },
+    chooseLibrary: () => notSupported('chooseLibrary'),
+    showLibraryFolder: async () => 'Not supported in this build.',
+    closeReady: async () => {},
+    closeAck: async () => {},
+    notices: async () => '',
+    startupReport: async () => null,
+    exportSettings: () => notSupported('exportSettings'),
+    importSettings: () => notSupported('importSettings'),
+
+    // ---------- Library (notebooks, folders) ----------
+    list: async (rel = '') => {
+      const res = await library.listFolder(rel);
+      const activeCovers = new Set();
+      await Promise.all(res.notebooks.map(async (nb) => {
+        if (!nb.cover) return;
+        const p = resolveLibPath(nb.path, 'cover.png');
+        activeCovers.add(p);
+        await blobs.ensure(p, { kind: 'cover' });
+      }));
+      blobs.pruneKind('cover', activeCovers);
+      return res;
+    },
+    allFolders: () => library.listAllFolders(),
+    createFolder: (parentRel, name) => library.createFolder(parentRel, name),
+    createNotebook: (parentRel, opts) => library.createNotebook(parentRel, opts),
+    importDialog: async (parentRel) => {
+      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: true });
+      const out = [];
+      for (const f of picked || []) {
+        if (!f || !f.bytes) continue;
+        const bytes = toUint8Array(f.bytes);
+        const rel = await library.importPdf(parentRel, {
+          name: f.name || 'Imported.pdf',
+          copyTo: (target) => platform.fs.writeAtomic(target, bytes),
+        });
+        const srcPath = resolveLibPath(rel, 'source.pdf');
+        const st = await platform.fs.stat(srcPath).catch(() => null);
+        blobs.put(srcPath, bytes, 'application/pdf', { mtimeMs: st ? st.mtimeMs : 0, kind: 'pdf' });
+        out.push(rel);
+      }
+      return out;
+    },
+    importFiles: () => notSupported('importFiles'),
+    readNotebook: async (rel) => {
+      const nb = await library.readNotebook(rel);
+      await warmNotebookSources(rel, nb);
+      return nb;
+    },
+    writeNotebook: (rel, nb) => library.writeNotebook(rel, nb),
+    rename: async (rel, name) => {
+      const oldRel = normalizeRel(rel);
+      const nextRel = await library.rename(rel, name);
+      blobs.rekeyPrefix(oldRel, normalizeRel(nextRel));
+      return nextRel;
+    },
+    move: async (rel, destFolderRel) => {
+      const oldRel = normalizeRel(rel);
+      const nextRel = await library.move(rel, destFolderRel);
+      blobs.rekeyPrefix(oldRel, normalizeRel(nextRel));
+      return nextRel;
+    },
+    duplicate: (rel) => library.duplicateNotebook(rel),
+    trash: async (rel) => {
+      const norm = normalizeRel(rel);
+      await library.remove(rel);
+      blobs.revokePrefix(norm);
+    },
+    search: () => notSupported('search'),
+
+    // ---------- Pages & assets ----------
+    readPages: async (rel) => {
+      const ids = await library.listPageFiles(rel);
+      const pages = await library.readPages(rel, ids);
+      await warmPageAssets(rel, pages);
+      return pages;
+    },
+    writePage: (rel, pageId, data) => library.writePage(rel, pageId, data),
+    cleanupPages: (rel) => library.cleanupPages(rel),
+    readText: (rel, src) => library.readText(rel, src),
+    writeText: (rel, data, src) => library.writeText(rel, data, src),
+    writeAsset: async (rel, bytes, ext) => {
+      const u8 = toUint8Array(bytes);
+      const name = await library.writeAsset(rel, u8, ext);
+      const fullPath = resolveLibPath(rel, name);
+      const st = await platform.fs.stat(fullPath).catch(() => null);
+      blobs.put(fullPath, u8, mimeForPath(name), { mtimeMs: st ? st.mtimeMs : 0, kind: 'asset', reuse: true });
+      return name;
+    },
+    writeCover: async (rel, bytes) => {
+      const u8 = toUint8Array(bytes);
+      await library.writeCover(rel, u8);
+      const fullPath = resolveLibPath(rel, 'cover.png');
+      const st = await platform.fs.stat(fullPath).catch(() => null);
+      blobs.put(fullPath, u8, 'image/png', { mtimeMs: st ? st.mtimeMs : 0, kind: 'cover' });
+    },
+    addSourceDialog: async (rel) => {
+      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: false });
+      const first = picked && picked[0];
+      if (!first || !first.bytes) return null;
+      const bytes = toUint8Array(first.bytes);
+      const src = await library.addSource(rel, {
+        name: first.name || 'Document.pdf',
+        copyTo: (target) => platform.fs.writeAtomic(target, bytes),
+      });
+      const fullPath = resolveLibPath(rel, src.file);
+      const st = await platform.fs.stat(fullPath).catch(() => null);
+      blobs.put(fullPath, bytes, 'application/pdf', { mtimeMs: st ? st.mtimeMs : 0, kind: 'pdf' });
+      return src;
+    },
+    addSourceFile: () => notSupported('addSourceFile'),
+    pickImages: async () => {
+      const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true });
+      return (picked || []).filter((f) => f && f.bytes).map((f) => ({ name: f.name || 'image.png', bytes: toUint8Array(f.bytes) }));
+    },
+    readImageFile: () => notSupported('readImageFile'),
+    removeBackground: () => notSupported('removeBackground'),
+
+    // ---------- Export ----------
+    exportPdf: () => notSupported('exportPdf'),
+    exportTo: () => notSupported('exportTo'),
+    send: () => notSupported('send'),
+
+    // ---------- Sync & cloud ----------
+    cloudInfo: async () => ({
+      configured: false,
+      ownClient: false,
+      account: null,
+      status: { state: 'idle', message: 'Google Drive sync is not supported in this build yet.' },
+      auto: false,
+    }),
+    cloudConfigure: () => notSupported('cloudConfigure'),
+    cloudSignIn: () => notSupported('cloudSignIn'),
+    cloudSignOut: () => notSupported('cloudSignOut'),
+    cloudSync: () => notSupported('cloudSync'),
+    cloudOpenNotebooks: async (list) => {
+      const next = new Set(Array.isArray(list) ? list.map(normalizeRel).filter(Boolean) : []);
+      for (const prev of openNotebooks) {
+        if (!next.has(prev)) {
+          // Revoke non-cover blob URLs for notebooks that were closed.
+          const slash = prev + '/';
+          for (const [k, entry] of [...blobs.entries.entries()]) {
+            if (entry.kind !== 'cover' && (k === prev || k.startsWith(slash))) blobs.revoke(k);
+          }
+        }
+      }
+      openNotebooks = next;
+    },
+
+    // ---------- Recognition (OCR, handwriting, spelling) ----------
+    ocrStatus: async () => ({ installed: false, langs: [], workers: 0, files: {} }),
+    ocrRecognize: () => notSupported('ocrRecognize'),
+    ocrGoogle: () => notSupported('ocrGoogle'),
+    readOcr: (rel, src) => library.readOcr(rel, src),
+    writeOcr: (rel, data, src) => library.writeOcr(rel, data, src),
+    ocrSpell: () => notSupported('ocrSpell'),
+    inkRecognize: () => notSupported('inkRecognize'),
+    inkRecognizeLive: () => notSupported('inkRecognizeLive'),
+    inkGoogle: () => notSupported('inkGoogle'),
+    inkRecognizers: async () => [],
+
+    // ---------- Backup ----------
+    exportBackup: () => notSupported('exportBackup'),
+    importBackup: () => notSupported('importBackup'),
+    testExportBackup: () => notSupported('testExportBackup'),
+    testImportBackup: () => notSupported('testImportBackup'),
+    backupSnapshotNow: async () => ({ saved: [] }),
+    backupList: async () => [],
+    backupRestore: () => notSupported('backupRestore'),
+    backupOpenFolder: async () => 'Not supported in this build.',
+
+    // ---------- External PDFs ----------
+    extPending: async () => [],
+    extOpen: () => notSupported('extOpen'),
+    extPath: async () => null,
+    extWrite: () => notSupported('extWrite'),
+    extWriteAll: async () => [],
+    extPickFill: async () => null,
+
+    // ---------- Signatures & forms ----------
+    formFields: async () => [],
+    sigList: async () => [],
+    sigSave: () => notSupported('sigSave'),
+    sigRemove: async () => {},
+
+    // ---------- Other ----------
+    screenPixel: async () => null,
+    clipboardFiles: async () => [],
+    copyToClipboard: async ({ png, text, html } = {}) => {
+      const bytes = png ? toUint8Array(png) : null;
+      if (clipboard && typeof clipboard.write === 'function' && typeof ClipboardItem !== 'undefined') {
+        try {
+          const items = {
+            'text/plain': new Blob([text || ''], { type: 'text/plain' }),
+          };
+          const htmlBody = (bytes ? `<img src="data:image/png;base64,${uint8ToBase64(bytes)}">` : '')
+            + (text ? `<p>${escapeHtml(text)}</p>` : '')
+            + (html || '');
+          if (htmlBody) items['text/html'] = new Blob([htmlBody], { type: 'text/html' });
+          if (bytes) items['image/png'] = new Blob([bytes], { type: 'image/png' });
+          await clipboard.write([new ClipboardItem(items)]);
+          return !!bytes;
+        } catch { /* fall through to writeText */ }
+      }
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        await clipboard.writeText(String(text || ''));
+      }
+      return false;
+    },
+    copyText: async (text) => {
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        await clipboard.writeText(String(text || ''));
+      }
+    },
+    pathForFile: () => '',
+    setProKey: async () => ({ ...pro }),
+    listFonts: async () => {
+      const entries = await platform.fs.list('.fonts').catch(() => []);
+      const files = entries
+        .filter((e) => !e.dir && USER_FILE.test(e.name))
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+      const keep = new Set();
+      await Promise.all(files.map(async (f) => {
+        const p = resolveLibPath('.fonts', f);
+        keep.add(p);
+        await blobs.ensure(p, { kind: 'font' });
+      }));
+      blobs.pruneKind('font', keep);
+      return files;
+    },
+    addFonts: () => notSupported('addFonts'),
+    removeFont: () => notSupported('removeFont'),
+    openFontsFolder: async () => {},
+    getUpdate: async () => null,
+    installUpdate: () => notSupported('installUpdate'),
+
+    // ---------- Events ----------
+    onBeforeClose: noopListener,
+    onOpenFile: noopListener,
+    onUpdate: noopListener,
+    onUpdateProgress: noopListener,
+    onExtConflict: noopListener,
+    onExtError: noopListener,
+    onCloudStatus: (fn) => { if (typeof fn === 'function') listeners.cloudStatus.add(fn); },
+    onCloudRequestSync: (fn) => { if (typeof fn === 'function') listeners.cloudRequestSync.add(fn); },
+    onLibraryChanged: (fn) => { if (typeof fn === 'function') listeners.libraryChanged.add(fn); },
+
+    // ---------- AI, chat, speech, stickers ----------
+    aiInfo: async () => ({ providers: {}, keys: {}, used: 0 }),
+    aiSetKey: () => notSupported('aiSetKey'),
+    aiModels: () => notSupported('aiModels'),
+    aiRequest: () => notSupported('aiRequest'),
+    chatInfo: async () => ({ found: false, path: '', version: '' }),
+    chatSend: async (id) => {
+      queueMicrotask(() => {
+        for (const fn of listeners.chatEvent) {
+          try { fn(id, { kind: 'done', error: 'Chat CLI is not supported in this build.' }); } catch { /* ignore */ }
+        }
+      });
+      return false;
+    },
+    chatList: async () => (await readChats()).map(({ id, title, notebook, updated, sessionId }) => ({ id, title, notebook, updated, sessionId })),
+    chatGet: async (id) => (await readChats()).find((c) => c.id === id) || null,
+    chatSave: (chat) => {
+      if (!chat || typeof chat.id !== 'string' || !/^[\w-]{1,64}$/.test(chat.id)) {
+        return Promise.reject(new Error('bad chat'));
+      }
+      return writeChats((chats) => [
+        { ...chat, updated: platform.now() },
+        ...chats.filter((c) => c.id !== chat.id),
+      ].slice(0, MAX_CHATS));
+    },
+    chatDelete: (id) => writeChats((chats) => chats.filter((c) => c.id !== id)),
+    chatStop: async () => {},
+    onChatEvent: (fn) => { if (typeof fn === 'function') listeners.chatEvent.add(fn); },
+    speechInfo: async () => speechInfoPayload(),
+    speechStatus: async () => ({ downloaded: false, size: 0 }),
+    speechDownload: () => notSupported('speechDownload'),
+    speechRemove: async () => {},
+    speechTranscribe: () => notSupported('speechTranscribe'),
+    onSpeechProgress: noopListener,
+    stickerPack: () => notSupported('stickerPack'),
+    stickerPicture: () => notSupported('stickerPicture'),
+    stickerRemove: async () => {},
+
+    // ---------- Reference reader (desktop-only) ----------
+    readerOpen: () => notSupported('readerOpen'),
+    readerDock: () => notSupported('readerDock'),
+    readerUndock: () => notSupported('readerUndock'),
+    readerClose: async () => {},
+    readerPick: async () => null,
+    readerReport: async () => {},
+    readerYield: async () => {},
+    onReaderZone: noopListener,
+    onReaderState: noopListener,
+    onReaderDocked: noopListener,
+    onReaderUndocked: noopListener,
+
+    // ---------- Study session (desktop-only) ----------
+    studyStart: () => notSupported('studyStart'),
+    studyState: async () => null,
+    studyCapture: async () => {},
+    studyToggle: () => notSupported('studyToggle'),
+    studyNote: async () => {},
+    studyRemove: async () => {},
+    studyFinish: () => notSupported('studyFinish'),
+    studyImage: () => notSupported('studyImage'),
+    studyBarHeight: async () => {},
+    snipDone: async () => {},
+    onStudyState: noopListener,
+    onStudyPaused: noopListener,
+    onStudyHotkey: noopListener,
+    onStudyError: noopListener,
+    onStudyDone: noopListener,
+    onSnipRect: noopListener,
+    onSnipImage: noopListener,
+
+    // ---------- Claude MCP (desktop-only) ----------
+    mcpSetEnabled: async (on) => {
+      if (!on) return false;
+      return notSupported('mcpSetEnabled');
+    },
+    mcpInstallClaude: () => notSupported('mcpInstallClaude'),
+    mcpTest: async () => ({ files: [], pipe: false, bridge: null, tools: 0, error: 'MCP is not supported in this build.' }),
+    onMcpCall: noopListener,
+    mcpResult: () => {},
+  };
+
+  const dispose = () => {
+    blobs.dispose();
+    setLibUrlResolver(null);
+    for (const set of Object.values(listeners)) set.clear();
+  };
+
+  return { api, library, blobs, dispose };
+}
+
+/**
+ * Bootstrap window.api in the browser using IndexedDB-backed memory platforms
+ * for the library and app state.
+ */
+export async function installWebApi(opts = {}) {
+  const [platform, statePlatform] = await Promise.all([
+    openIndexedDbPlatform({ dbName: opts.libraryDbName || 'studynotes-library' }),
+    openIndexedDbPlatform({ dbName: opts.stateDbName || 'studynotes-state' }),
+  ]);
+  const local = await createLocalApi({
+    ...opts,
+    platform,
+    stateFs: statePlatform.fs,
+  });
+  globalThis.window.api = local.api;
+  const cleanup = () => {
+    local.dispose();
+    platform.close();
+    statePlatform.close();
+  };
+  if (typeof globalThis.window.addEventListener === 'function') {
+    globalThis.window.addEventListener('pagehide', cleanup, { once: true });
+  }
+  return { ...local, platform, statePlatform, dispose: cleanup };
+}
