@@ -25,7 +25,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `info` | none | `{ libraryRoot, settings, version, platform, test }` | Returns the library folder, the saved settings, the app version and the platform. | needed |
+| `info` | none | `{ libraryRoot, settings, version, platform, test, pro }` | Returns the library folder, the saved settings, the app version and the platform. | needed |
 | `setSettings` | `settings` (partial object) | the merged settings object | Merges settings and writes the config file. If supplied, `keys` replaces the shortcut overrides and updates the global study binding. Invalid or unavailable bindings reject the update. | needed |
 | `setTheme` | `pref` (`'dark'`, `'system'` or other = light) | nothing | Sets the native window theme and its background colour. | needed |
 | `chooseLibrary` | none | new library path, or `null` if cancelled | Opens a folder dialog and switches the library to the chosen folder. | desktop-only |
@@ -150,6 +150,7 @@ back into the PDF file itself.
 | `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
+| `setProKey` | `key` | `{ pro, reason, name?, expires? }` | Saves a StudyNotes Pro key and returns what it unlocks (checked offline). | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
 | `removeFont` | `file` | file names | Deletes one of the user's fonts. | desktop-only |

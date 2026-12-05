@@ -5,6 +5,7 @@
 - Text boxes have H1–H3 paragraph styles. The Contents sidebar lists those headings and each imported PDF outline, lets you add another PDF, and inserts a linked contents page you can update after edits or reordering.
 
 **Reference reader and study sessions**
+- StudyNotes Pro (groundwork): Settings → General has a field for a Pro key; keys are checked on this PC, without the internet. Nothing is locked yet; test builds always have everything.
 - Text bar: a compact size stepper (− 14 +; right-click the number for the common sizes). Menus from the floating bars are dark like them and open below the bar. The font list has groups, a search field and a tick on the current font. Your own fonts: "+ Add a font…" (.ttf / .otf) – they are kept in the library and embedded in the PDF export.
 - Keyboard shortcuts: Ctrl+Space toggles live handwriting to text. Reassign or reset the study session, PDF window, AI assistant, handwriting, and tool keys in Settings → General. StudyNotes-specific shortcuts have a badge, and used combinations are refused.
 - Speech to text: choose between five local Whisper models – Base (~80 MB), Small (~250 MB), Medium (~990 MB), Large v3 Turbo (~1.1 GB, strongest multilingual for Russian, German, English and more) and Distil Small (~175 MB, fast, English only) – with download sizes shown in Settings and one-click removal of downloaded models to free space.

@@ -96,6 +96,9 @@ class ExtensionHost {
 
   activate(id) {
     const e = this.entries.get(id);
+    // a Pro add-on needs StudyNotes Pro (always there in test builds and development)
+    const pro = this.app && this.app.info && this.app.info.pro;
+    if (e.def.pro && !(pro && pro.pro)) { e.enabled = false; e.error = 'needs StudyNotes Pro'; return; }
     e.error = null;
     e.enabled = true;
     try {

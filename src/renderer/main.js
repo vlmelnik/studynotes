@@ -7,7 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
-import { setLang } from './i18n.js';
+import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
@@ -19,6 +19,29 @@ import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
 
 class App {
+  // Settings → General: the StudyNotes Pro key and what it unlocks
+  proField() {
+    const st = h('small', { class: 'hint wrap' });
+    const show = (p) => {
+      p = p || {};
+      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
+        : p.pro ? tr('StudyNotes Pro is on') + (p.name ? ' – ' + p.name : '') + (p.expires ? ` (${tr('until')} ${p.expires})` : '')
+          : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}: ${tr(p.reason)}. ${tr('Free features only.')}`
+            : tr('Without a key: the free features. ');
+    };
+    show(this.info.pro);
+    const input = h('input', { type: 'text', class: 'ai-base no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', 'aria-label': 'StudyNotes Pro key', spellcheck: 'false' });
+    const apply = async () => {
+      const p = await window.api.setProKey(input.value);
+      this.settings.proKey = input.value.replace(/\s+/g, '');
+      this.info.pro = p;
+      show(p);
+      if (p.pro) toast(tr('StudyNotes Pro is on – restart StudyNotes to switch on the Pro add-ons.'));
+    };
+    return h('div', { class: 'field' }, h('span', {}, 'StudyNotes Pro'),
+      h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
+  }
+
   async init() {
     this.info = await window.api.info();
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
@@ -457,6 +480,7 @@ class App {
     // Sections on the left, one shown at a time (built when first opened).
     const sections = [
       ['general', 'General', 'settings', () => [
+        this.proField(),
         h('div', { class: 'field' }, h('span', {}, 'Language'),
           h('div', { class: 'row' }, ...[['en', 'English'], ['ru', 'Русский']].map(([v, label]) => h('button', {
             class: `chip no-i18n${(s.lang || 'en') === v ? ' active' : ''}`, dataset: { lang: v },

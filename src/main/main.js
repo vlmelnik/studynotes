@@ -196,12 +196,27 @@ function handle(name, fn) {
   ipcMain.handle(name, async (_e, ...args) => fn(...args));
 }
 
+// ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
+const licence = require('./licence');
+function proState() {
+  // (tests lock it with STUDYNOTES_PRO_LOCKED to check the locked app)
+  if (!app.isPackaged && !process.env.STUDYNOTES_PRO_LOCKED) return { pro: true, reason: 'development' };
+  // (development only: tests sign keys with their own pair – a built app always uses the real public key)
+  const testKey = !app.isPackaged ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
+  return licence.state((!app.isPackaged && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion(), (config.settings || {}).proKey || '', testKey || undefined);
+}
+handle('licence:set', async (key) => {
+  config.settings = { ...config.settings, proKey: String(key || '').replace(/\s+/g, '') };
+  await saveConfig();
+  return proState();
+});
 handle('app:info', () => ({
   libraryRoot: library.root,
   settings: config.settings,
   version: app.getVersion(),
   platform: process.platform,
   test: TEST_MODE,
+  pro: proState(),
 }));
 // Window frame / title bar follow the app theme.
 handle('app:setTheme', (pref) => {
