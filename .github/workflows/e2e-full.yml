@@ -1,0 +1,186 @@
+# Full end-to-end test suite on Linux (real Electron app under xvfb).
+# Runs nightly on a schedule, on demand via workflow_dispatch, and on pull
+# requests carrying the `full-e2e` label.
+name: Full E2E
+
+on:
+  schedule:
+    # Nightly at 03:00 UTC.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: 'Optional comma-separated suite filter (e.g. smoke,v19); empty runs all'
+        required: false
+        default: ''
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches-ignore: ['upload/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-full-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e-full:
+    if: >-
+      github.event_name != 'pull_request' || (
+        contains(github.event.pull_request.labels.*.name, 'full-e2e') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'full-e2e') &&
+        !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'guest-contrib/'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # onnxruntime-node's install script downloads extra binaries; the CPU
+      # binary ships in the package, so skip it.
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: System tools (pdftotext, pdfinfo, xvfb)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils xvfb
+      - run: npm run build
+      - name: Run full e2e suites
+        shell: bash
+        env:
+          SUITE_FILTER: ${{ inputs.suites }}
+          STUDYNOTES_CONTENTS_SCREENSHOT: test/out/contents.png
+        run: |
+          set +e
+          set -o pipefail
+
+          mkdir -p test/out/logs
+
+          # Suites that cannot run on headless Linux CI (key: path from package.json
+          # test:e2e, value: short reason). Do not weaken checks to force a pass.
+          declare -A SKIP_REASONS=(
+          )
+
+          mapfile -t SUITES < <(node -e '
+            const pkg = require("./package.json");
+            for (const part of pkg.scripts["test:e2e"].split("&&")) {
+              const m = part.trim().match(/^node\s+(.+)$/);
+              if (m) console.log(m[1].trim());
+            }
+          ')
+
+          if [ "${#SUITES[@]}" -eq 0 ]; then
+            echo "::error::Could not parse any suites from package.json scripts.test:e2e"
+            exit 1
+          fi
+
+          matches_filter() {
+            local suite="$1"
+            [ -z "$SUITE_FILTER" ] && return 0
+            local base="${suite#test/e2e/}"
+            local stem="${base%.js}"
+            local IFS=','
+            for raw in $SUITE_FILTER; do
+              local tok
+              tok="$(echo "$raw" | xargs)"
+              [ -z "$tok" ] && continue
+              if [ "$suite" = "$tok" ] || [ "$base" = "$tok" ] || [ "$stem" = "$tok" ]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          passed=0
+          failed=0
+          skipped=0
+          rows=()
+          fail_details=()
+
+          for suite in "${SUITES[@]}"; do
+            if ! matches_filter "$suite"; then
+              continue
+            fi
+
+            if [[ -n "${SKIP_REASONS[$suite]+x}" ]]; then
+              reason="${SKIP_REASONS[$suite]}"
+              echo "SKIP  $suite — $reason"
+              skipped=$((skipped + 1))
+              rows+=("| \`$suite\` | SKIP | $reason | - |")
+              continue
+            fi
+
+            slug="${suite#test/e2e/}"
+            log_file="test/out/logs/${slug//\//__}.log"
+            start_ts=$(date +%s)
+
+            echo "::group::$suite"
+            timeout --kill-after=30s 480s \
+              xvfb-run -a -s "-screen 0 1600x1000x24" \
+              node "$suite" 2>&1 | tee "$log_file"
+            rc=$?
+            echo "::endgroup::"
+
+            dur=$(( $(date +%s) - start_ts ))
+            checks="$(grep -E '[0-9]+/[0-9]+ checks passed' "$log_file" | tail -n 1 | tr '|' '/')"
+
+            if [ "$rc" -eq 0 ]; then
+              passed=$((passed + 1))
+              rows+=("| \`$suite\` | PASS | ${checks:-ok} | ${dur}s |")
+            else
+              failed=$((failed + 1))
+              if [ "$rc" -eq 124 ]; then
+                status="FAIL (timeout)"
+                echo "::error::Suite $suite timed out after 480s"
+              else
+                status="FAIL (exit $rc)"
+                echo "::error::Suite $suite failed (exit $rc)"
+              fi
+              rows+=("| \`$suite\` | $status | ${checks:-exit $rc} | ${dur}s |")
+
+              snippet="$(grep -E '^FAIL  ' "$log_file" | head -n 20)"
+              if [ -z "$snippet" ]; then
+                snippet="$(tail -n 20 "$log_file")"
+              fi
+              fail_details+=("#### \`$suite\` ($status)"$'\n\n```text\n'"$snippet"$'\n```')
+            fi
+          done
+
+          total=$((passed + failed + skipped))
+          {
+            echo "## Full E2E Results"
+            echo ""
+            echo "**Passed:** $passed | **Failed:** $failed | **Skipped:** $skipped | **Total:** $total"
+            echo ""
+            echo "| Suite | Result | Checks | Duration |"
+            echo "| --- | --- | --- | --- |"
+            for row in "${rows[@]}"; do
+              echo "$row"
+            done
+            if [ "${#fail_details[@]}" -gt 0 ]; then
+              echo ""
+              echo "### Failure details"
+              echo ""
+              for detail in "${fail_details[@]}"; do
+                echo "$detail"
+                echo ""
+              done
+            fi
+          } | tee test/out/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$failed" -gt 0 ]; then
+            exit 1
+          fi
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-full-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test/out
+          if-no-files-found: ignore
+          retention-days: 14
