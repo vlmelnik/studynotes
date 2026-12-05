@@ -26,7 +26,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
 | `info` | none | `{ libraryRoot, settings, version, platform, test }` | Returns the library folder, the saved settings, the app version and the platform. | needed |
-| `setSettings` | `settings` (partial object) | the merged settings object | Merges the given keys into the saved settings and writes the config file. | needed |
+| `setSettings` | `settings` (partial object) | the merged settings object | Merges settings and writes the config file. If supplied, `keys` replaces the shortcut overrides and updates the global study binding. Invalid or unavailable bindings reject the update. | needed |
 | `setTheme` | `pref` (`'dark'`, `'system'` or other = light) | nothing | Sets the native window theme and its background colour. | needed |
 | `chooseLibrary` | none | new library path, or `null` if cancelled | Opens a folder dialog and switches the library to the chosen folder. | desktop-only |
 | `showLibraryFolder` | none | string (empty on success, else an error message) | Opens the library folder in the system file manager. | desktop-only |
@@ -150,6 +150,10 @@ back into the PDF file itself.
 | `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
+| `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
+| `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
+| `removeFont` | `file` | file names | Deletes one of the user's fonts. | desktop-only |
+| `openFontsFolder` | none | nothing | Opens the `.fonts` folder in Explorer. | desktop-only |
 | `getUpdate` | none | `{ version, name, url, size, page }` or `null` | The newer release found on GitHub, if any (checked at most once a day). | desktop-only |
 | `installUpdate` | none | `true` when the installer was started | Downloads the newer installer, starts it and closes the app. | desktop-only |
 
@@ -175,7 +179,7 @@ Each method registers a listener and returns nothing. They are plain
 | `aiRequest` | `{ provider, model, baseUrl, monthlyLimit }`, `{ system, user }` | `{ text, model, usage }` | One AI request (counted and logged without content). | needed |
 | `chatInfo` | `path` (optional) | `{ found, path, version }` | Finds the user's Claude Code (`claude`). | desktop-only |
 | `chatSend` | `id`, `{ prompt, sessionId, model, bin, attachments? }` | `true` | One chat turn with Claude Code; events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
-| `speechInfo` | – | `{ models, languages }` | Speech-to-text models (base, small) and languages. | desktop-only |
+| `speechInfo` | – | `{ models, details, languages }` | Speech-to-text models (`base`, `small`, `medium`, `large-v3-turbo`, `distil-small-en`), their metadata (`name`, `label`, `sizeMB`, `multilingual`) and languages. | desktop-only |
 | `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
 | `speechDownload` | `model`, `progressId` | status | Downloads a model once (progress through `onSpeechProgress`). | desktop-only |
 | `speechRemove` | `model` | – | Deletes a downloaded model. | desktop-only |
@@ -199,7 +203,7 @@ Each method registers a listener and returns nothing. They are plain
 | `studyStart` | `{ topic, prompt, rel }` | state | Starts a study session: bar on top, clipboard collected, Ctrl+Shift+1/2/3. | desktop-only |
 | `studyState` | – | state or `null` | The running session. | desktop-only |
 | `studyCapture` | kind: region or page | – | Captures from the screen. | desktop-only |
-| `studyToggle` | `{ topic, prompt, rel }` | state | Ctrl+E: starts, pauses or goes on with the session. | desktop-only |
+| `studyToggle` | optional `{ topic, prompt, rel }` | state | Starts, pauses or resumes a study session. Starting requires a notebook path. | desktop-only |
 | `studyNote` | text | – | Adds an own note. | desktop-only |
 | `studyRemove` | id | – | Removes an item. | desktop-only |
 | `studyFinish` | `cancel` | state | Ends the session; the main window gets `study:done`. | desktop-only |
@@ -208,7 +212,7 @@ Each method registers a listener and returns nothing. They are plain
 | `snipDone` | rect or `null` | – | The region drawn on the screenshot. | desktop-only |
 | `onStudyState` | `(state)` | – | The bar gets the session. | desktop-only |
 | `onStudyPaused` | `(state with fresh items)` | – | The session was paused; the new items go into the chat. | desktop-only |
-| `onStudyHotkey` | `()` | – | Ctrl+E was pressed anywhere and no session runs. | desktop-only |
+| `onStudyHotkey` | `(running, key)` | – | The global study shortcut was pressed while the main window was focused or when no session was running. `key` is null when the window is unfocused. | desktop-only |
 | `onStudyError` | `(message)` | – | A capture failed. | desktop-only |
 | `onStudyDone` | `(state)` | – | The session came back to the main window. | desktop-only |
 | `onSnipRect` | `(rect)` | – | The rectangle of a Ctrl + drag region while drawing. | desktop-only |

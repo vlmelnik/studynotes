@@ -5,6 +5,7 @@
 import { h, showMenu, closeMenu } from './ui.js';
 import { icon } from './icons.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { addFonts } from './user-fonts.js';
 import { boxStyle, BOX_PRESETS } from '../shared/textbox.js';
 import { extensions } from './extensions.js';
 import { sanitizeHtml } from './editor-objects.js';
@@ -12,7 +13,26 @@ import { richToPlain } from '../shared/richtext.js';
 
 export const TEXT_SIZES = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96];
 
-// Size field: type any number, ▲▼ step through the common sizes, ▾ lists them.
+// The font list: search, groups, every font in its own face, a tick on the current one.
+const FONT_GROUPS = [['sans', 'Sans'], ['serif', 'Serif'], ['hand', 'Handwriting'], ['mono', 'Monospace'], ['other', 'Other'], ['user', 'My fonts']];
+export function fontMenu(anchor, current, pick) {
+  const items = [];
+  for (const [kind, title] of FONT_GROUPS) {
+    const list = Object.entries(FONTS).filter(([, f]) => (FONT_GROUPS.some(([k]) => k === f.kind) ? f.kind : 'other') === kind);
+    if (!list.length) continue;
+    items.push({ header: title }, ...list.map(([id, f]) => ({ label: f.label, checked: id === current, labelStyle: { fontFamily: `"${f.css}"` }, onClick: () => pick(id) })));
+  }
+  items.push('sep',
+    { label: '+ Add a font…', accent: true, onClick: () => addFonts().then((id) => { if (id) pick(id); }).catch(() => {}) },
+    { label: 'Open the fonts folder', accent: true, onClick: () => window.api.openFontsFolder() });
+  const m = showMenu(items, 0, 0, anchor, { search: 'Search fonts' });
+  m.classList.add('font-menu');
+  m.addEventListener('mousedown', (e) => { if (!e.target.closest('.menu-search')) e.preventDefault(); }); // keep the text selection
+  return m;
+}
+
+// Size field (compact stepper, approved design 2026-12-05): − and + step through the
+// common sizes, the number can be typed, the wheel steps finer.
 // Used for text and for pen / highlighter / eraser (with their own lists).
 export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, min = 4, max = 400, title = 'Text size – type any number', unit = '' } = {}) {
   const round = (n) => Math.round(n * 10) / 10;
@@ -30,16 +50,15 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     if (next) apply(next);
   };
   const keep = (e) => e.preventDefault(); // keep the text selection
-  const arrows = h('div', { class: 'size-arrows' },
-    h('button', { title: 'Bigger', onmousedown: keep, onclick: () => step(1), html: '<svg viewBox="0 0 10 6"><path d="M1 5l4-4 4 4"/></svg>' }),
-    h('button', { title: 'Smaller', onmousedown: keep, onclick: () => step(-1), html: '<svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4"/></svg>' }));
-  const drop = h('button', { class: 'size-drop', title: 'Common sizes', onmousedown: keep, html: '<svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4"/></svg>',
-    onclick: (e) => {
-      const m = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => apply(s) })), 0, 0, e.currentTarget.parentElement);
-      m.classList.add('dark-menu', 'size-list');
-      m.addEventListener('mousedown', keep);
-    } });
-  const ctl = h('div', { class: 'size-ctl' }, input, drop, arrows);
+  const btn = (dir, title, path) => h('button', { class: 'size-step', title, 'aria-label': title, onmousedown: keep, onclick: () => step(dir), html: `<svg viewBox="0 0 10 10"><path d="${path}"/></svg>` });
+  // (right-click on the number: the list of common sizes)
+  input.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const m = showMenu(list.map((s) => ({ label: String(s) + unit, checked: Math.abs(s - value) < 0.01, onClick: () => apply(s) })), 0, 0, ctl);
+    m.classList.add('size-list');
+    m.addEventListener('mousedown', keep);
+  });
+  const ctl = h('div', { class: 'size-ctl' }, btn(-1, 'Smaller', 'M2 5h6'), input, btn(1, 'Bigger', 'M2 5h6M5 2v6'));
   // Mouse wheel over the size field: finer steps than the list
   let acc = 0;
   ctl.addEventListener('wheel', (e) => {
@@ -259,10 +278,7 @@ export class TextBar {
     show('presets');
   }
 
-  fontMenu(anchor, current, pick) {
-    showMenu(Object.entries(FONTS).map(([id, f]) => ({ label: f.label, checked: id === current, onClick: () => pick(id) })), 0, 0, anchor)
-      .querySelectorAll('.mi-label').forEach((el, k) => { el.style.fontFamily = `"${Object.values(FONTS)[k].css}"`; });
-  }
+  fontMenu(anchor, current, pick) { fontMenu(anchor, current, pick); }
 
   moreMenu(anchor) {
     const ed = this.editor;

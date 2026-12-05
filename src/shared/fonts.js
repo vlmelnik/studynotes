@@ -59,4 +59,25 @@ function fontFaceCss(baseUrl) {
   return out.join('\n');
 }
 
-module.exports = { FONTS, DEFAULT_FONT, fontFile, fontFaceCss };
+// The user's own fonts (.ttf / .otf in the library's .fonts folder): added at runtime
+// on screen and in the export. id "u-…" – a notebook that uses one shows the
+// default font where the file is missing (another PC); the text itself stays.
+const USER_FILE = /^[\w .()+-]{1,120}\.(ttf|otf)$/i;
+function userFontId(file) {
+  let h = 2166136261; // FNV-1a: a short stable id from the file name
+  for (const ch of String(file).toLowerCase()) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return 'u-' + h.toString(36);
+}
+function addUserFonts(files) {
+  for (const id of Object.keys(FONTS)) if (FONTS[id].kind === 'user') delete FONTS[id];
+  const added = [];
+  for (const file of files || []) {
+    if (!USER_FILE.test(file)) continue;
+    const id = userFontId(file);
+    FONTS[id] = { label: file.replace(/\.(ttf|otf)$/i, ''), css: `SN User ${id}`, kind: 'user', noSubset: true, files: { r: 'user:' + file } };
+    added.push(id);
+  }
+  return added;
+}
+
+module.exports = { FONTS, DEFAULT_FONT, fontFile, fontFaceCss, addUserFonts, userFontId, USER_FILE };

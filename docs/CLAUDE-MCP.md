@@ -16,7 +16,7 @@ plugins for Obsidian (Claudian):
 1. Install Claude Code and sign in once: run `claude` in a terminal.
 2. **Settings → AI assistant → How to connect: Claude Code** → **Find Claude Code**
    (or enter its path). Choose a model if you like.
-3. In a notebook press **Ctrl+J**: the chat opens on the right.
+3. In a notebook press **Ctrl+J** (the default AI assistant shortcut). The chat opens on the right.
 
 In the chat you can attach pictures, PDFs and text files (paper clip, drag and
 drop, Ctrl+V); pictures and PDFs go to Claude as attachments, text files as

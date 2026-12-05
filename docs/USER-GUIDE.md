@@ -69,6 +69,8 @@ Folder layout, one folder per notebook:
 
 ## Shortcuts
 
+In **Settings → General → Keyboard shortcuts**, click a key and press the new combination. **Esc** cancels, and **Reset to default** restores the original key. The **StudyNotes** badge marks handwriting-to-text, the PDF window, and the study session. The table below shows defaults.
+
 | Keys | Action |
 |---|---|
 | V | Select tool |
@@ -79,9 +81,13 @@ Folder layout, one folder per notebook:
 | Ctrl + wheel, Ctrl + / − | Zoom |
 | Ctrl + 0 | Fit width |
 | Ctrl + Z / Ctrl + Y | Undo / Redo |
-| Ctrl + C / X / V / D, Del | Copy / Cut / Paste / Duplicate / Delete selection |
+| Ctrl + C / X / V, Ctrl + Shift + D, Del | Copy / Cut / Paste / Duplicate / Delete selection |
+| Ctrl + Space | Toggle live handwriting to text |
+| Ctrl + D | Open a PDF in the reference reader |
+| Ctrl + E | Start, pause, or resume a study session, even in another app |
+| Ctrl + J | Toggle the AI assistant |
 | Ctrl + F | Search in notebook |
-| Ctrl + B | Show / hide page thumbnails |
+| Ctrl + Shift + B | Show / hide page thumbnails |
 | PgUp / PgDn | Previous / next page |
 | Ctrl + W, Ctrl + Tab | Close tab, next tab |
 | Alt + wheel | Resize the selection, or the size of the current tool |

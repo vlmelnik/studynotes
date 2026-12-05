@@ -2,7 +2,7 @@
 // as big as you like; after a short pause the words are read and appear in
 // the text line of the page – on the ruled lines, in the notes style – as if
 // typed (they come out of a blur, left to right) and the ink shrinks into the
-// line. One Ctrl+Z brings the ink back. Off by default (⋯ menu or Ctrl+Shift+H).
+// line. One Ctrl+Z brings the ink back. Off by default (⋯ menu or Ctrl+Space).
 //
 // When is a group read? While the pen hovers over the page (between letters,
 // over an i-dot) it waits longer, so a word with a pause in it stays one

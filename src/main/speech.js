@@ -8,12 +8,8 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { DEFAULT_MODEL, MODELS, LANGUAGES, requiredOnnxFiles, resolveLanguage, transcribeOptions } = require('../shared/speech-models');
 
-const MODELS = {
-  base: { id: 'onnx-community/whisper-base', label: 'Base (about 80 MB, fast)' },
-  small: { id: 'onnx-community/whisper-small', label: 'Small (about 250 MB, more accurate)' },
-};
-const LANGUAGES = ['german', 'english', 'russian', 'french', 'spanish', 'italian', 'ukrainian', 'polish', 'turkish'];
 const MAX_SECONDS = 2 * 60 * 60;
 
 class Speech {
@@ -21,17 +17,20 @@ class Speech {
     this.dir = dir;
     this.pipes = new Map(); // model key -> Promise<pipeline>
     this.fake = process.env.STUDYNOTES_SPEECH_FAKE === '1';
+    this.fakeRemoved = new Set();
   }
 
   modelDir(key) { return path.join(this.dir, ...MODELS[key].id.split('/')); }
 
   async status(key) {
     if (!MODELS[key]) throw new Error('Unknown model');
-    if (this.fake) return { downloaded: true, size: 1 };
+    if (this.fake) return this.fakeRemoved.has(key) ? { downloaded: false, size: 0 } : { downloaded: true, size: 1 };
     let size = 0;
     const walk = async (d) => { for (const e of await fsp.readdir(d, { withFileTypes: true }).catch(() => [])) { const p = path.join(d, e.name); if (e.isDirectory()) await walk(p); else size += (await fsp.stat(p)).size; } };
     await walk(this.modelDir(key));
-    return { downloaded: fs.existsSync(path.join(this.modelDir(key), 'onnx', 'decoder_model_merged_quantized.onnx')), size };
+    const onnxDir = path.join(this.modelDir(key), 'onnx');
+    const downloaded = requiredOnnxFiles(key).every((f) => fs.existsSync(path.join(onnxDir, f)));
+    return { downloaded, size };
   }
 
   // the pipeline for a model, downloading it first if needed; progress(0..1, file)
@@ -44,7 +43,7 @@ class Speech {
         env.allowLocalModels = false;
         const files = new Map();
         return pipeline('automatic-speech-recognition', MODELS[key].id, {
-          dtype: 'q8',
+          dtype: MODELS[key].dtype || 'q8',
           progress_callback: (ev) => {
             if (ev.status === 'progress' && ev.total) {
               files.set(ev.file, [ev.loaded, ev.total]);
@@ -62,13 +61,15 @@ class Speech {
   }
 
   async download(key, progress) {
-    if (this.fake) { progress(1, 'fake'); return this.status(key); }
+    if (!MODELS[key]) throw new Error('Unknown model');
+    if (this.fake) { this.fakeRemoved.delete(key); progress(1, 'fake'); return this.status(key); }
     await this.load(key, progress);
     return this.status(key);
   }
 
   async remove(key) {
     if (!MODELS[key]) throw new Error('Unknown model');
+    if (this.fake) { this.fakeRemoved.add(key); return; }
     const p = this.pipes.get(key);
     this.pipes.delete(key);
     if (p) { try { await (await p).dispose(); } catch { /* not loaded */ } }
@@ -76,15 +77,16 @@ class Speech {
   }
 
   /** samples: Float32Array (16 kHz mono) → text */
-  async transcribe(samples, { model = 'base', language = 'german' } = {}, progress = () => {}) {
+  async transcribe(samples, { model = DEFAULT_MODEL, language = 'german' } = {}, progress = () => {}) {
     if (!(samples instanceof Float32Array) || !samples.length) throw new Error('No audio.');
     if (samples.length / 16000 > MAX_SECONDS) throw new Error('The recording is longer than 2 hours.');
-    const lang = LANGUAGES.includes(language) ? language : 'german';
+    if (!MODELS[model]) throw new Error('Unknown model');
+    const lang = resolveLanguage(model, language);
     if (this.fake) return `fake transcript: ${(samples.length / 16000).toFixed(1)} s, ${lang}, ${model}`;
     const asr = await this.load(model, progress);
-    const r = await asr(samples, { language: lang, task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+    const r = await asr(samples, transcribeOptions(model, language));
     return String((r && r.text) || '').trim();
   }
 }
 
-module.exports = { Speech, MODELS, LANGUAGES };
+module.exports = { Speech, MODELS, LANGUAGES, DEFAULT_MODEL };

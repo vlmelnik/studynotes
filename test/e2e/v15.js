@@ -117,12 +117,12 @@ const launch = (extraArgs = []) => launchApp({ tmp, args: extraArgs });
     await win.press('.tool-size', 'Enter');
     await win.waitForTimeout(150);
     const s1 = await ed(() => window.__app.toolState.pen.size);
-    await win.click('.opt-bar .size-ctl .size-drop, .size-ctl .size-drop >> nth=0');
+    await win.click('.size-ctl input >> nth=0', { button: 'right' }); // the list of common sizes
     const list = await win.locator('.size-list .menu-item').allTextContents();
     await win.keyboard.press('Escape');
     await ed(() => window.__app.active.setTool('eraser'));
     await win.waitForTimeout(150);
-    await win.click('.size-ctl .size-arrows button >> nth=0');
+    await win.click('.size-ctl .size-step >> nth=1'); // +
     const e1 = await ed(() => window.__app.toolState.eraser.size);
     await shot(win, '05-eraser-bar');
     check('C: pen/eraser get the text-style size field; pen up to 60', s1 === 45 && list.includes('60') && e1 === 30, `pen ${s1}, list ${list.join(',')}, eraser ${e1}`);

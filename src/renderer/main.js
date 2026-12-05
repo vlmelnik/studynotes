@@ -1,6 +1,7 @@
 // App shell: tabs (Library + open notebooks), notebook loading, settings.
 import { h, toast, errorText, modal, debounce, confirmDialog, shortcutKey, keySignature, describeKey } from './ui.js';
 import { icon } from './icons.js';
+import { loadUserFonts } from './user-fonts.js';
 import { LibraryView } from './library-view.js';
 import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
@@ -11,9 +12,11 @@ import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, withProgress } from './speech.js';
+import { formatModelSize, formatApproxSize } from '../shared/speech-models.js';
 import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
+import { shortcutTable } from './shortcut-settings.js';
 
 class App {
   async init() {
@@ -21,6 +24,7 @@ class App {
     this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     this.applyTheme();
     setLang(this.settings.lang || 'en');
+    await loadUserFonts(); // (before notebooks render their text)
     window.api.onCloudStatus((st) => this.onCloudStatus(st));
     window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });
@@ -29,7 +33,10 @@ class App {
     // 1.7: the highlighter is a free marker now (straight lines with Shift); settings saved by older versions asked for straight bars
     if (!this.toolState.hl.free) this.toolState.hl = { ...this.toolState.hl, straight: false, snap: false, free: true };
     if (this.toolState.tool === 'hand') this.toolState.tool = 'pen';
-    this.saveSettings = debounce(() => window.api.setSettings({ ...this.settings, toolState: this.toolState }), 400);
+    this.saveSettings = debounce(() => {
+      const { keys, ...settings } = this.settings; // shortcuts are saved immediately by their own controls
+      return window.api.setSettings({ ...settings, toolState: this.toolState });
+    }, 400);
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
@@ -40,7 +47,11 @@ class App {
     this.reader = new ReaderDock(this);
     window.api.onStudyDone((st) => reviewStudy(this, st));
     window.api.onStudyPaused((st) => studyPaused(this, st).catch((err) => console.error('study paused', err)));
-    window.api.onStudyHotkey(() => startStudy(this.active && !this.active.isBoard ? this.active : null));
+    window.api.onStudyHotkey((running, key) => {
+      if (key && this.shortcutCapture) { this.shortcutCapture.record(key); return; }
+      if (running) window.api.studyToggle().catch((err) => toast(errorText(err), { error: true }));
+      else startStudy(this.active && !this.active.isBoard ? this.active : null);
+    });
     if (this.settings.mcp) this.mcp.setEnabled(true).catch((err) => { this.settings.mcp = false; toast(String(err.message || err), { error: true }); });
     this.opening = new Set(); // rels being loaded right now
     this.active = null; // null = library
@@ -402,7 +413,7 @@ class App {
     const t = e.target;
     const typing = t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
     if (typing || !this.active) return;
-    if (e.key === ' ') {
+    if (e.key === ' ' && !ctrl && !e.altKey) {
       e.preventDefault();
       this.active.tools.spaceHeld = true;
       this.active.el.classList.add('space-pan');
@@ -460,6 +471,7 @@ class App {
             onclick: (e) => { this.setTheme(v); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label)))),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
+        h('div', { class: 'field' }, h('span', {}, 'Keyboard shortcuts'), shortcutTable(this, true)),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
         check('Mouse can draw', 'mouseDraws', 'Turn off to scroll with the mouse and draw only with the pen'),
@@ -503,7 +515,7 @@ class App {
     const nav = h('nav', { class: 'settings-nav' });
     const show = (key) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
-      if (!built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
+      if (sec[0] === 'general' || !built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
       pane.replaceChildren(built.get(sec[0]));
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
@@ -517,6 +529,7 @@ class App {
       width: 920,
       body: h('div', { class: 'settings' }, nav, pane),
       actions: [{ label: 'Done', primary: true, result: true }],
+      onClose: () => this.shortcutCapture?.stop(),
     });
   }
 
@@ -624,7 +637,7 @@ class App {
     const codexOnly = h('div', {},
       h('ol', { class: 'steps' },
         h('li', {}, 'Install Codex: in a terminal run "npm install -g @openai/codex", then "codex" and sign in with your ChatGPT account (Free, Plus or Pro).'),
-        h('li', {}, 'Press Ctrl+J in a notebook: the chat opens on the right.')),
+        h('li', {}, 'Open the AI assistant in a notebook to chat.')),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.cxPath || '', placeholder: 'found automatically', 'aria-label': 'Codex path', onchange: (e) => { ai.cxPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
@@ -633,7 +646,7 @@ class App {
     const agyOnly = h('div', {},
       h('ol', { class: 'steps' },
         h('li', {}, 'Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account (Gemini plan).'),
-        h('li', {}, 'Press Ctrl+J in a notebook: the chat opens on the right.')),
+        h('li', {}, 'Open the AI assistant in a notebook to chat.')),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.agPath || '', placeholder: 'found automatically', 'aria-label': 'Antigravity path', onchange: (e) => { ai.agPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
@@ -649,7 +662,7 @@ class App {
     claudeOnly.append(
       h('ol', { class: 'steps' },
         h('li', {}, 'Install Claude Code and sign in once: in a terminal run "claude", then log in with your Claude account.'),
-        h('li', {}, 'Switch on "AI button in notebooks" above and press Ctrl+J in a notebook: the chat opens on the right.')),
+        h('li', {}, 'Switch on "AI button in notebooks" above, then open the AI assistant in a notebook.')),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.ccPath || '', placeholder: 'found automatically', 'aria-label': 'Claude Code path', onchange: (e) => { ai.ccPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'),
@@ -683,7 +696,7 @@ class App {
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
       h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => { ai.enabled = v; save(); }, 'AI assistant'),
-        h('div', {}, h('b', {}, 'AI button in notebooks (Ctrl+J)'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
+        h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Ask about your notes, summarise, explain, glossaries, exam questions, underline key terms. You see what is sent; changes are previewed and undone with Ctrl+Z.'))),
       status,
       h('div', { class: 'settings-h3' }, 'How to connect'),
       wayBtns, wayBody,
@@ -762,27 +775,69 @@ class App {
     const sp = s.speech = speechSettings(s);
     const spState = h('small', { class: 'addon-state' }, '');
     const spLine = h('small', { class: 'hint wrap' }, '');
+    const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
     const spModel = h('select', { class: 'rec-select', 'aria-label': 'Speech model', onchange: () => { sp.model = spModel.value; this.saveSettings(); spRefresh(); } });
     const spLang = h('select', { class: 'rec-select', 'aria-label': 'Language of the recordings', onchange: () => { sp.language = spLang.value; this.saveSettings(); } });
     const spBtn = h('button', { class: 'btn small' }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
+    const spOthers = h('div', { class: 'sp-others', hidden: true });
+    let spInfo = null;
+    let spSeq = 0;
     const spRefresh = async () => {
-      const st = await window.api.speechStatus(sp.model).catch(() => null);
+      const seq = ++spSeq;
+      const modelKey = sp.model;
+      const meta = spInfo && spInfo.details && spInfo.details[modelKey];
+      const englishOnly = !!(meta && meta.multilingual === false);
+      spLang.disabled = englishOnly;
+      spLangNote.hidden = !englishOnly;
+      const st = await window.api.speechStatus(modelKey).catch(() => null);
+      if (seq !== spSeq) return;
       const ok = !!(st && st.downloaded);
+      const hasFiles = !!(st && st.size > 0);
       spState.textContent = ok ? 'On this computer · offline' : 'Model not downloaded yet';
-      spLine.textContent = ok ? `${(st.size / 1e6).toFixed(0)} MB in the StudyNotes data folder.` : 'Downloaded once from Hugging Face, then everything stays on this computer.';
-      spBtn.hidden = ok; spDel.hidden = !ok;
+      spLine.textContent = ok
+        ? `${formatModelSize(st.size)} in the StudyNotes data folder.`
+        : (meta ? `About ${formatApproxSize(meta.sizeMB)} download from Hugging Face; after that everything stays on this computer.` : 'Downloaded once from Hugging Face, then everything stays on this computer.');
+      spBtn.hidden = ok; spDel.hidden = !ok && !hasFiles;
+      if (spInfo) {
+        const keys = Object.keys(spInfo.models).filter((k) => k !== modelKey);
+        const statuses = await Promise.all(keys.map(async (k) => [k, await window.api.speechStatus(k).catch(() => null)]));
+        if (seq !== spSeq) return;
+        const otherDownloaded = statuses.filter(([, x]) => x && (x.downloaded || x.size > 0));
+        if (otherDownloaded.length) {
+          spOthers.replaceChildren(
+            h('small', { class: 'hint' }, 'Other downloaded models'),
+            ...otherDownloaded.map(([k, x]) => {
+              const m = spInfo.details && spInfo.details[k];
+              const name = (m && m.name) || k;
+              const del = h('button', { class: 'btn ghost small', onclick: async () => { del.disabled = true; await window.api.speechRemove(k).catch(() => {}); spRefresh(); } }, 'Remove');
+              return h('div', { class: 'row sp-other-row' }, h('span', { class: 'sp-other-name no-i18n' }, name), h('small', { class: 'hint' }, formatModelSize(x.size)), del);
+            }),
+          );
+          spOthers.hidden = false;
+        } else {
+          spOthers.replaceChildren();
+          spOthers.hidden = true;
+        }
+      }
     };
     spBtn.onclick = async () => {
+      const key = sp.model;
       spBtn.disabled = true;
       try {
-        await withProgress((id) => window.api.speechDownload(sp.model, id), (f) => { spLine.textContent = `Downloading… ${Math.round(f * 100)}%`; });
+        await withProgress((id) => window.api.speechDownload(key, id), (f) => { if (sp.model === key) spLine.textContent = `Downloading… ${Math.round(f * 100)}%`; });
       } catch (err) { toast(errorText(err), { error: true }); }
       spBtn.disabled = false;
       spRefresh();
     };
-    spDel.onclick = async () => { await window.api.speechRemove(sp.model).catch(() => {}); spRefresh(); };
+    spDel.onclick = async () => {
+      spDel.disabled = true;
+      try { await window.api.speechRemove(sp.model).catch(() => {}); } finally { spDel.disabled = false; }
+      spRefresh();
+    };
     window.api.speechInfo().then((info) => {
+      spInfo = info;
+      if (!info.models[sp.model]) sp.model = 'base';
       for (const [k, label] of Object.entries(info.models)) spModel.append(h('option', { value: k, selected: sp.model === k }, label));
       const names = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
       for (const l of info.languages) spLang.append(h('option', { value: l, selected: sp.language === l }, names[l] || l));
@@ -797,7 +852,8 @@ class App {
         settings: [
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), spModel),
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), spLang),
-          h('div', { class: 'row wrap' }, spBtn, spDel), spLine,
+          spLangNote,
+          h('div', { class: 'row wrap' }, spBtn, spDel), spLine, spOthers,
         ],
       }),
       card({
@@ -1014,6 +1070,7 @@ class App {
         for (const k of ['pen', 'hl', 'eraser', 'shape', 'text', 'laser']) this.toolState[k] = { ...def[k], ...(s.toolState[k] || {}) };
       }
       for (const { editor } of this.editors) editor.renderOptions();
+      this.refreshShortcutLabels();
       toast('Settings imported');
     } catch (err) { toast('Import failed: ' + err.message, { error: true }); }
   }
@@ -1064,19 +1121,15 @@ class App {
     });
   }
 
+  refreshShortcutLabels() {
+    for (const { editor } of this.editors) editor.updateShortcutLabels();
+  }
+
   showShortcuts() {
-    const rows = [
-      ['V', 'Select & move'], ['P / H / E', 'Pen / Highlighter / Eraser'], ['L / S / T', 'Lasso / Shapes / Text'], ['Space + drag', 'Pan (any tool)'], ['Shift + wheel', 'Scroll fast'], ['Shift + drag (highlighter)', 'Straight line'],
-      ['Middle mouse drag', 'Pan'], ['Ctrl + wheel', 'Zoom'], ['Ctrl + 0', 'Fit width'], ['Ctrl + Shift + H', 'Handwriting becomes text (live)'], ['Ctrl + Z / Ctrl + Y', 'Undo / Redo'],
-      ['Ctrl + C / X', 'Copy / Cut selection'], ['Ctrl + Shift + D', 'Duplicate selection'], ['Ctrl + D', 'PDF window (read a PDF next to the notes)'], ['Ctrl + E', 'Study session: start, pause, go on (also in other apps)'], ['Ctrl + drag / Alt + click / Alt + S', 'In a study session: a region / a window / the screen'], ['Ctrl + V', 'Paste pictures, text, tables, files'], ['Ctrl + A', 'Select everything on the page'],
-      ['Del', 'Delete selection'], ['Ctrl + B / I / U', 'Bold / italic / underline'], ['Ctrl + F', 'Search in notebook'],
-      ['Ctrl + Shift + B', 'Show / hide pages'], ['PgUp / PgDn', 'Previous / next page'], ['Ctrl + W', 'Close tab'], ['Ctrl + Tab', 'Next tab'],
-      ['Pen eraser end / barrel button', 'Erase'], ['Hold the pen button', 'Erase, then back to the pen'], ['Alt + wheel', 'Resize selection or tool size'],
-    ];
     modal({
       title: 'Keyboard shortcuts',
       width: 520,
-      body: h('table', { class: 'shortcuts' }, ...rows.map(([k, v]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, v)))),
+      body: shortcutTable(this),
       actions: [{ label: 'Close', primary: true, result: true }],
     });
   }
