@@ -87,7 +87,9 @@ class Library {
     const notebooks = [];
     for (const e of entries) {
       if (!e.dir || e.name.startsWith('.')) continue;
-      const child = paths.join(dir, e.name);
+      // a folder name the portable paths refuse (e.g. "A: Physics" made on Linux) is skipped, not fatal
+      let child;
+      try { child = paths.join(dir, e.name); } catch { continue; }
       const nbFile = paths.join(child, NOTEBOOK_FILE);
       if (await exists(this.fs, nbFile)) {
         const nb = await readJson(this.fs, nbFile, null);
@@ -318,7 +320,9 @@ class Library {
   // the Recycle Bin.
   async cleanupPages(rel, remove = (f) => this.fs.removeFile(f)) {
     const nb = await this.readNotebook(rel);
-    const nbTime = (await this.fs.stat(paths.join(normalizeRel(rel), NOTEBOOK_FILE))).mtimeMs;
+    const nbStat = await this.fs.stat(paths.join(normalizeRel(rel), NOTEBOOK_FILE));
+    if (!nbStat) throw Object.assign(new Error(`ENOENT: ${NOTEBOOK_FILE} is gone`), { code: 'ENOENT' });
+    const nbTime = nbStat.mtimeMs;
     const used = new Set(nb.pages.map((p) => p.id));
     const removed = [];
     for (const id of await this.listPageFiles(rel)) {

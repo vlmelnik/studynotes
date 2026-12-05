@@ -146,8 +146,10 @@ function createNodePlatform(rootDir) {
         // Like the existing library and sync code: symlinks and other special
         // entries are not followed.
         if (!e.isFile() && !e.isDirectory()) continue;
-        const st = await statAbs(path.join(a, e.name));
-        if (!st) continue; // removed meanwhile
+        let st;
+        // (removed meanwhile, or locked / not readable – e.g. a sync placeholder: left out, like the old readdir-only listing did)
+        try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
+        if (!st) continue;
         out.push({ name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs });
       }
       return out.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));

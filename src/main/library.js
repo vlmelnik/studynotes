@@ -35,11 +35,11 @@ class Library extends CoreLibrary {
     return { name: path.basename(file), copyTo: (target) => fsp.copyFile(file, this.abs(target)) };
   }
 
-  importPdf(parent, file, title) {
+  async importPdf(parent, file, title) {
     return super.importPdf(parent, this._pdfSource(file), title);
   }
 
-  addSource(rel, file) {
+  async addSource(rel, file) {
     return super.addSource(rel, this._pdfSource(file));
   }
 
