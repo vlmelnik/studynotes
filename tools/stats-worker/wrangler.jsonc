@@ -6,6 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": false },
+  "vars": { "GOOGLE_CLIENT_ID": "REPLACE_WITH_GOOGLE_OAUTH_CLIENT_ID" },
   "triggers": { "crons": ["0 * * * *"] },
   "d1_databases": [
     { "binding": "STATS_DB", "database_name": "studynotes-stats", "database_id": "REPLACE_WITH_D1_DATABASE_ID" }

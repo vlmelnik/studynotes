@@ -72,4 +72,4 @@ async function download(inst, { fetch, dir, onProgress = () => {} }) {
   return file;
 }
 
-module.exports = { newer, pickInstaller, checkUpdate, download, LATEST };
+module.exports = { newer, pickInstaller, checkUpdate, download, LATEST, UPDATE_WORKER_URL };

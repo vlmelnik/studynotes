@@ -28,7 +28,7 @@ class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
   hasCap(name) { return hasCap(this.info, name); }
 
-  /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
+  /** StudyNotes Pro: an activated key, a test build or development. */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
   /** A Pro feature (src/shared/pro-features.js) is about to start: true with Pro, otherwise a short note with a way to the key. */
@@ -44,32 +44,100 @@ class App {
 
   // Settings → About: the StudyNotes Pro key and what it unlocks
   proField() {
-    const st = h('small', { class: 'hint wrap pro-status' });
-    const show = (p) => {
-      p = p || {};
-      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
-        : p.pro ? tr('StudyNotes Pro is on') + (p.name ? ' – ' + p.name : '') + (p.expires ? ` (${tr('until')} ${p.expires})` : '')
-          : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}: ${tr(p.reason)}. ${tr('Free features only.')}`
-            : tr('Without a key: the free features. ');
-    };
-    show(this.info.pro);
+    const st = h('small', { class: 'hint wrap pro-status', role: 'status' });
     const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', spellcheck: 'false' });
-    const apply = async () => {
-      const p = await window.api.setProKey(input.value);
-      this.settings.proKey = input.value.replace(/\s+/g, '');
-      this.info.pro = p;
-      for (const { editor } of this.editors) {
-        if (!p.pro) editor.aiPanel.close();
-        editor.fitToolbarButtons();
-        editor.renderOptions();
-      }
-      show(p);
-      // Pro removed: the Claude app connection closes now, not at the next start
-      if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
+    let signedIn = false;
+    let linkOnMove = false;
+    const activate = h('button', { class: 'btn small', onclick: () => submit(signedIn) }, 'Activate');
+    const local = h('button', { class: 'btn small', hidden: true, onclick: () => submit(false) }, 'Activate for this computer only');
+    const move = h('button', { class: 'btn small', hidden: true, onclick: () => submit(linkOnMove, true) }, 'Move Pro to this computer');
+    const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
+    const binding = h('small', { class: 'hint wrap' }, tr('Activation binds Pro to this computer.'));
+    if (this.hasCap('driveSync')) {
+      activate.disabled = true;
+      window.api.cloudInfo().then((info) => {
+        signedIn = !!info.account && !info.ownClient;
+        if (signedIn) {
+          activate.textContent = tr('Activate with Google');
+          binding.textContent = tr('Activating with Google links Pro to your signed-in account.');
+          local.hidden = false;
+        }
+        restore.hidden = !signedIn || this.hasPro();
+      }).catch(() => {}).finally(() => { activate.disabled = false; });
+    }
+    const newDevice = () => tr('This computer looks new to StudyNotes Pro.');
+    const googleRestore = () => tr('Sign in with the Google account linked to Pro to restore it immediately.');
+    const show = (p) => {
+      restore.hidden = !signedIn || p.pro;
+      move.hidden = true;
+      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
+        : p.pro ? tr(p.accountBound ? 'Activated with your Google account; works on all your devices' : 'Activated on this computer')
+          : p.reason === 'activation_required' ? tr('Activate your key to unlock StudyNotes Pro.')
+            : p.reason === 'device_changed' ? `${newDevice()} ${googleRestore()}`
+              : p.reason === 'revoked' ? tr('This Pro key has been revoked.')
+              : p.reason === 'superseded' ? tr('Pro was moved to another computer or the activation was reset.')
+                : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}. ${tr(p.reason)}.`
+                  : tr('Without a key: the free features.');
     };
+    this.refreshProField = (p) => { if (st.isConnected) show(p); };
+    const submit = (useGoogle, transfer = false) => {
+      linkOnMove = useGoogle;
+      return run(() => window.api.activatePro(input.value, transfer, useGoogle));
+    };
+    const run = async (request) => {
+      const controls = [input, activate, local, move, restore];
+      for (const control of controls) control.disabled = true;
+      try {
+        const { state, key, code, reason, canTransfer, transferAt } = await request();
+        if (key !== undefined) this.settings.proKey = input.value = key;
+        this.applyProState(state);
+        show(state);
+        if (!code) return;
+        const messages = {
+          revoked: 'This Pro key has been revoked.',
+          superseded: 'Pro was moved to another computer or the activation was reset.',
+          offline: 'Activation is unavailable. Check your connection and try again.',
+          device_storage: 'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.',
+          agreement: 'Accept the StudyNotes agreement before activating Pro.',
+          google_sign_in: 'Sign in again in Google Drive settings, then try again.',
+          no_licence: 'No Pro key is linked to this Google account.',
+          invalid_response: 'The activation could not be verified.',
+          invalid_device: 'The computer could not be verified. Check its date and time and try again.',
+          replayed_request: 'This activation request was already used. Try again.',
+        };
+        if (code === 'in_use') {
+          const date = transferAt && new Date(transferAt).toLocaleDateString();
+          st.textContent = date && !canTransfer
+            ? `${newDevice()} ${tr('You can move Pro on')} ${date}.`
+            : canTransfer ? newDevice() : `${newDevice()} ${googleRestore()}`;
+          move.hidden = !canTransfer;
+        } else {
+          st.textContent = tr(messages[code] || reason || 'The key does not work');
+        }
+      } catch {
+        st.textContent = tr('Activation is unavailable. Check your connection and try again.');
+      } finally {
+        for (const control of controls) control.disabled = false;
+      }
+    };
+    input.addEventListener('input', () => { move.hidden = true; });
+    show(this.info.pro);
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
-      h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
+      h('small', { class: 'hint wrap' }, 'StudyNotes stores your signed key and device or account binding, and verifies a Google ID token when you choose Google activation.'),
+      binding, h('div', { class: 'row wrap' }, input, activate, local, move, restore), st);
+  }
+
+  applyProState(p) {
+    const changed = this.hasPro() !== p.pro;
+    this.info.pro = p;
+    if (!changed) return;
+    for (const { editor } of this.editors) {
+      if (!p.pro) editor.aiPanel.close();
+      editor.fitToolbarButtons();
+      editor.renderOptions();
+    }
+    if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
   }
 
   proNote(openPro) {
@@ -110,6 +178,10 @@ class App {
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
+    window.api.onProChanged((state) => {
+      this.applyProState(state);
+      this.refreshProField?.(state);
+    });
     this.extensions = extensions;
     extensions.init(this); // after settings and saveSettings exist
     // Claude (MCP): the pipe opens only when the user switched it on
@@ -662,6 +734,7 @@ class App {
     const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
+      if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
       guide?.dispose();
       guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
       built.delete('guide');

@@ -44,7 +44,8 @@ function pageIsEmpty(d) {
 
 // Settings file exchanged between versions.
 function makeSettingsExport(settings, appVersion) {
-  return { format: 'studynotes-settings', version: SETTINGS_VERSION, appVersion, exported: new Date().toISOString(), settings };
+  const { proKey, proActivation, proAccountBound, ...exported } = settings || {};
+  return { format: 'studynotes-settings', version: SETTINGS_VERSION, appVersion, exported: new Date().toISOString(), settings: exported };
 }
 
 function readSettingsImport(obj) {
