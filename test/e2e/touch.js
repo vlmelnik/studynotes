@@ -135,8 +135,12 @@ const { launch } = require('./harness/app');
     await ed(() => {
       const btn = document.querySelector('.page-end-btn');
       window.addPageEvents = [];
+      const scroller = btn.closest('.viewer');
       for (const type of ['pointerdown', 'pointerup', 'click']) {
-        btn.addEventListener(type, (e) => window.addPageEvents.push(`${e.type}:${e.pointerType}`), { once: true });
+        scroller.addEventListener(type, (e) => {
+          window.addPageEvents.push({ type, pointer: e.pointerType, target: e.target.tagName, button: btn.contains(e.target),
+            primary: e.isPrimary, prevented: e.defaultPrevented });
+        }, { once: true });
       }
     });
     // Let Chromium synthesize the full tap, including the button's activation.
@@ -144,8 +148,9 @@ const { launch } = require('./harness/app');
     await win.waitForFunction((count) => window.__app.active.pages.length > count, endBefore, { timeout: 1000 }).catch(() => {});
     const endAfter = await ed(() => window.__app.active.pages.length);
     const addPageEvents = await ed(() => window.addPageEvents);
-    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1 && addPageEvents.includes('pointerdown:touch'),
-      `pages ${endBefore} → ${endAfter}, events ${addPageEvents.join(', ')}`);
+    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1 &&
+      addPageEvents.some((e) => e.type === 'pointerdown' && e.button && e.pointer === 'touch'),
+      `pages ${endBefore} → ${endAfter}, events ${JSON.stringify(addPageEvents)}`);
 
     await addPage.scrollIntoViewIfNeeded();
     const first = await buttonCenter();
