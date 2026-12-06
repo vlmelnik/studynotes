@@ -29,7 +29,7 @@ function pointerAt(events, time) {
     const d1 = clamp((next[axis] - a[axis]) * 0.4, -delta, delta);
     return lerp(a[axis], b[axis], ease(t)) + d0 * t * (t - 1) ** 2 + d1 * t ** 2 * (t - 1);
   };
-  return { x: point('x'), y: point('y') };
+  return { x: point('x'), y: point('y'), drawing: a.drawing };
 }
 
 function rounded(x, y, w, h, radius) {
@@ -45,7 +45,10 @@ const light = ctx.createRadialGradient(width * 0.14, 0, 20, width * 0.14, 0, wid
 light.addColorStop(0, '#ffffffae');
 light.addColorStop(1, '#ffffff00');
 
-const cursorPath = new Path2D('M0 0 L6 36 L14 27 L22 39 L28 35 L20 23 L33 22 Z');
+// Original SVG paths. The arrow head and the pen nib both sit on the event coordinates.
+const arrowPath = new Path2D('M0 0 Q1 -1 2 0 L23 15 Q25 17 22 17 L14 18 L18 26 Q19 28 17 29 L15 30 Q13 31 12 29 L8 21 L3 27 Q1 29 1 26 Z');
+const penPath = new Path2D('M0 0 Q-1 0 0 -2 L4 -11 L16 -24 Q18 -26 20 -24 L23 -21 Q25 -19 23 -17 L11 -5 Z');
+const penBand = new Path2D('M4 -11 L11 -5 M14 -22 L21 -15');
 
 function drawCursor(pointer, scale, time, events, opacity) {
   ctx.save();
@@ -65,17 +68,22 @@ function drawCursor(pointer, scale, time, events, opacity) {
   const pos = scale(pointer);
   ctx.globalAlpha = opacity;
   ctx.translate(pos.x, pos.y);
-  ctx.rotate(-0.09);
-  ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#16335e';
-  ctx.lineWidth = 2.8;
+  const shape = pointer.drawing ? penPath : arrowPath;
+  ctx.fillStyle = '#21252c';
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.4;
   ctx.lineJoin = 'round';
-  ctx.shadowColor = '#1f345366';
-  ctx.shadowBlur = 9;
-  ctx.shadowOffsetY = 3;
-  ctx.fill(cursorPath);
+  ctx.shadowColor = '#151d3377';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.fill(shape);
   ctx.shadowColor = 'transparent';
-  ctx.stroke(cursorPath);
+  ctx.stroke(shape);
+  if (pointer.drawing) {
+    ctx.strokeStyle = '#b9c3cf';
+    ctx.lineWidth = 0.9;
+    ctx.stroke(penBand);
+  }
   ctx.restore();
 }
 
@@ -100,7 +108,7 @@ function drawCaption(keys, time) {
   ctx.restore();
 }
 
-function drawScene(video, timeline, time, follow) {
+function drawScene(video, timeline, time, follow, opening) {
   ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = light;
@@ -113,7 +121,7 @@ function drawScene(video, timeline, time, follow) {
   follow.y = lerp(follow.y, pointer.y, 0.085);
   const base = Math.min((width - 164) / iw, (height - 110) / ih);
   const scale = base * zoom;
-  const focus = clamp((zoom - 1) / 0.75, 0, 1);
+  const focus = clamp(zoom - 1, 0, 0.75);
   const dx = width / 2 - lerp(iw / 2, follow.x, focus * 0.78) * scale;
   const dy = height / 2 - lerp(ih / 2, follow.y + 38, focus * 0.75) * scale;
   const w = iw * scale, h = ih * scale, r = 19 * zoom;
@@ -128,13 +136,20 @@ function drawScene(video, timeline, time, follow) {
   ctx.shadowColor = 'transparent';
   ctx.clip();
   ctx.drawImage(video, 0, 0, iw, ih, dx, dy, w, h);
+  if (opening) {
+    const mix = ease((time - timeline.duration + timeline.loopFade + 0.12) / timeline.loopFade);
+    if (mix > 0) {
+      ctx.globalAlpha = mix;
+      ctx.drawImage(opening, 0, 0, iw, ih, dx, dy, w, h);
+    }
+  }
   ctx.restore();
   rounded(dx, dy, w, h, r);
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = '#ffffffce';
   ctx.stroke();
 
-  const opacity = ease((time - 0.76) / 0.22) * ease((timeline.duration - time - 0.42) / 0.44);
+  const opacity = ease((time - timeline.events[0].time) / 0.16) * ease((timeline.duration - time - 0.40) / 0.30);
   drawCursor(pointer, ({ x, y }) => ({ x: dx + x * scale, y: dy + y * scale }), time, timeline.events, opacity);
   drawCaption(timeline.captions, time);
 }
@@ -190,8 +205,9 @@ window.renderGuide = async (timeline) => {
   const offset = await sceneOffset(video);
   if (video.duration - offset < timeline.duration) throw new Error('Raw guide video ended before the last shot');
 
+  const opening = timeline.loopFade ? await createImageBitmap(video) : null;
   const follow = { ...timeline.events[0] };
-  drawScene(video, timeline, 0, follow);
+  drawScene(video, timeline, 0, follow, opening);
   const fps = 30;
   const stream = canvas.captureStream(0);
   const [track] = stream.getVideoTracks();
@@ -205,7 +221,7 @@ window.renderGuide = async (timeline) => {
       let frames = 0;
       const frame = () => {
         const time = Math.min(timeline.duration, video.currentTime - offset);
-        drawScene(video, timeline, time, follow);
+        drawScene(video, timeline, time, follow, opening);
         track.requestFrame();
         frames++;
         if (time < timeline.duration) setTimeout(frame, Math.max(0, start + frames * 1000 / fps - performance.now()));
@@ -217,6 +233,7 @@ window.renderGuide = async (timeline) => {
     video.pause();
     recorder.stop();
     stream.getTracks().forEach((track) => track.stop());
+    opening?.close();
   }
   return (await data).data;
 };
