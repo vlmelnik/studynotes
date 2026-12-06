@@ -33,6 +33,24 @@ const { at } = require('./harness/page');
     for (const theme of ['light', 'dark']) {
       await ed((t) => window.__app.setTheme(t), theme);
       await shot(`notebook-${theme}`);
+      check(`three-digit sizes fit beside larger steppers in ${theme} at minimum window width`, await ed(() => {
+        const input = document.querySelector('.tool-size');
+        const control = input.closest('.size-ctl');
+        const field = input.getBoundingClientRect();
+        const chevron = control.querySelector('.size-chevron').getBoundingClientRect();
+        const [up, down] = [...control.querySelectorAll('.size-steppers button')].map((b) => b.getBoundingClientRect());
+        const style = getComputedStyle(input);
+        const left = field.left + parseFloat(style.paddingLeft);
+        const right = field.right - parseFloat(style.paddingRight);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = `${style.fontSize} ${style.fontFamily}`;
+        return field.width > 0 && style.textAlign === 'center' &&
+          Math.abs((left + right) / 2 - (field.left + chevron.left) / 2) <= 1 &&
+          right - left >= ctx.measureText('399.9').width &&
+          right <= chevron.left && chevron.right <= up.left && up.right <= field.right &&
+          up.width >= 20 && up.height >= 15 && down.height >= 15 &&
+          up.top >= field.top && up.bottom <= down.top && down.bottom <= field.bottom;
+      }));
       check(`sidebar labels and tooltips fit in ${theme} at minimum window width`, await ed(() => {
         const bar = document.querySelector('.thumb-filter');
         return bar.scrollWidth <= bar.clientWidth && [...bar.children].every((b) => b.title && b.scrollWidth <= b.clientWidth);
@@ -275,6 +293,31 @@ const { at } = require('./harness/page');
     check('dismissing the text box with Escape closes its size list', await sizeMenu.count() === 0 &&
       await ed(() => !window.__app.active.textEdit));
 
+    for (const viewport of [{ width: 1500, height: 940 }, { width: 700, height: 500 }]) {
+      await win.setViewportSize(viewport);
+      await ed(() => window.__app.showSettings('pen'));
+      const dialog = win.getByRole('dialog', { name: 'Settings' });
+      const tabs = dialog.locator('.settings-tab');
+      const frame = await dialog.boundingBox();
+      const nav = await dialog.locator('.settings-nav').boundingBox();
+      check(`Settings fits inside the ${viewport.width}px viewport`, frame.x >= 0 && frame.y >= 0 &&
+        frame.x + frame.width <= viewport.width && frame.y + frame.height <= viewport.height);
+      for (const tab of await tabs.all()) {
+        const key = await tab.getAttribute('data-key');
+        await tab.click();
+        check(`Settings frame and tab list stay put on ${key} at ${viewport.width}px`,
+          JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame) &&
+          JSON.stringify(await dialog.locator('.settings-nav').boundingBox()) === JSON.stringify(nav));
+      }
+      await dialog.locator('[data-key=shortcuts]').click();
+      check(`Keyboard shortcuts scroll inside Settings at ${viewport.width}px`, await dialog.evaluate((box) => {
+        const pane = box.querySelector('.settings-pane');
+        pane.scrollTop = pane.scrollHeight;
+        return pane.scrollTop > 0 && box.scrollTop === 0;
+      }));
+      await dialog.getByRole('button', { name: 'Done' }).click();
+    }
+    await win.setViewportSize({ width: 1500, height: 940 });
     await ed(() => window.__app.showSettings('general'));
     await shot('settings-general');
     check('General has no key field and keyboard shortcuts have a tab', await win.getByLabel('StudyNotes Pro key').count() === 0 &&

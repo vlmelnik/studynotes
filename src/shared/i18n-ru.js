@@ -237,6 +237,7 @@ const words = {
   'Ask about your notes, get summaries or explanations, and generate practice questions. You can preview suggested edits before applying them to your notebook.': 'Задавайте вопросы по заметкам, получайте краткие пересказы, объяснения и вопросы для самопроверки. Предложенные изменения можно просмотреть перед применением к тетради.',
   'Shows the AI assistant button in the notebook toolbar.': 'Показывает кнопку ИИ-ассистента на панели инструментов тетради.',
   'Increase size': 'Увеличить размер',
+  'Choose a chat in Telegram to send the attached PDF': 'Выберите чат в Telegram, чтобы отправить прикреплённый PDF',
   'Decrease size': 'Уменьшить размер',
   'On': 'Вкл.',
   'Off': 'Выкл.',

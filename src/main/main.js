@@ -508,7 +508,9 @@ handle('lib:send', async (rel, pageIds, via, label) => {
   const dir = path.join(os.tmpdir(), 'StudyNotes-send');
   await fsp.mkdir(dir, { recursive: true });
   const name = safeName(notebook.title) + (label ? ' - ' + safeName(label) : '') + '.pdf';
-  const file = path.join(dir, name);
+  // Telegram may still be waiting for a chat when another export of the same notebook starts.
+  const exportDir = via === 'telegram' ? await fsp.mkdtemp(path.join(dir, 'telegram-')) : dir;
+  const file = path.join(exportDir, name);
   await exportTo(rel, notebook, pageIds, file);
   if (via === 'mail') return { file, ...(await sendMail(file, notebook.title + (label ? ' – ' + label : ''), shell)) };
   return { file, ...(await sendTelegram(file, shell)) };

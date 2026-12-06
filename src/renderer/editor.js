@@ -1313,6 +1313,8 @@ export class Editor {
       if (via === 'mail') {
         if (r.method === 'fallback') toast('No mail program found to attach to – a new e-mail opened and the PDF is shown in Explorer. Drag it into the e-mail.', { timeout: 9000 });
         else toast(`New e-mail opened in ${r.method === 'outlook' ? 'Outlook' : 'Thunderbird'} with the PDF attached`, { timeout: 4000 });
+      } else if (r.attached) {
+        toast('Choose a chat in Telegram to send the attached PDF', { timeout: 9000 });
       } else if (r.copied) {
         toast('Telegram is opening – choose a chat and press Ctrl+V to send the PDF', { timeout: 9000 });
       } else {
