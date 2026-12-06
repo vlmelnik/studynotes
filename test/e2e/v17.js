@@ -18,7 +18,7 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
 
 
 (async () => {
-  const sections = (process.env.ONLY || 'A,B,C,D,E,F,G,H,I,J,K,M,X,Y,U,L').split(',');
+  const sections = (process.env.ONLY || 'A,B,C,D,E,F,DARK,G,H,I,J,K,M,X,Y,U,L').split(',');
   let { app, win, ed } = await launch();
   const rel = await ed(async () => { const r = await window.api.createNotebook('', { title: 'v17', paper: 'blank', pageCount: 4 }); await window.__app.openNotebook(r); return r; });
   await win.waitForTimeout(600);
@@ -330,6 +330,69 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     const d = await pageData();
     check('F: lasso option "Text area": rectangle on a scan converts only that line', offered > 0 && d.texts.length === 1 && d.texts[0].text === 'Second line becomes text',
       JSON.stringify({ offered, t: d.texts.map((q) => q.text) }));
+  }
+
+  // ===================================================================== DARK. successive Text area selections on a dark picture
+  if (sections.includes('DARK')) {
+    await ed(async () => {
+      const e = window.__app.active;
+      const cv = document.createElement('canvas');
+      cv.width = 1200; cv.height = 520;
+      const ctx = cv.getContext('2d');
+      ctx.scale(4, 4);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 300, 130);
+      ctx.fillStyle = '#f00'; ctx.font = 'bold 47px sans-serif';
+      ctx.fillText('GARDEN', 18, 59);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 27px sans-serif';
+      ctx.fillText('FLOWERS', 18, 110);
+      const blob = await new Promise((resolve) => cv.toBlob(resolve, 'image/png'));
+      const src = await window.api.writeAsset(e.rel, new Uint8Array(await blob.arrayBuffer()), 'png');
+      e.viewer.fitWidth(); e.viewer.scrollToPage(0);
+      e.setPageData(e.pages[0].id, { strokes: [], texts: [], items: [{ id: 'dark-picture', type: 'img', x: 60, y: 120, w: 300, h: 130, src, lay: 'f', z: 1 }] });
+      e.setTool('lasso');
+      const convert = e.makePageEditable.bind(e);
+      e.makePageEditable = (...args) => { window.__darkPictureOcr = convert(...args); return window.__darkPictureOcr; };
+    });
+    await win.locator('.opt-chip', { hasText: 'Text area' }).click();
+    const convert = async (start, end) => {
+      await ed(() => { delete window.__darkPictureOcr; });
+      await draw([start, end], { steps: 6 });
+      await ed(() => window.__darkPictureOcr);
+      return (await pageData()).texts.map((t) => t.text.trim().toUpperCase());
+    };
+    const first = await convert([63, 125], [355, 190]);
+    check('DARK: red lettering becomes editable', first.length === 1 && first[0] === 'GARDEN', JSON.stringify(first));
+    const maxChannel = await ed(async () => {
+      const e = window.__app.active;
+      const items = e.pageData(e.pages[0].id).items;
+      const cv = document.createElement('canvas');
+      cv.width = 1200; cv.height = 260;
+      const ctx = cv.getContext('2d');
+      ctx.scale(4, 4);
+      // Recompose just the pictures in the same order as the page, excluding text boxes.
+      for (const el of document.querySelectorAll('.img-item')) {
+        const it = items.find((item) => item.id === el.dataset.id);
+        if (!it) continue;
+        const img = await createImageBitmap(await (await fetch(e.assetUrl(it.src))).blob());
+        ctx.drawImage(img, it.x - 60, it.y - 120, it.w, it.h);
+        img.close();
+      }
+      const { data } = ctx.getImageData(0, 0, cv.width, cv.height);
+      let max = 0;
+      for (let i = 0; i < data.length; i += 4) max = Math.max(max, data[i], data[i + 1], data[i + 2]);
+      return max;
+    });
+    check('DARK: the picture under the editable lettering is black', maxChannel <= 20, `max RGB channel ${maxChannel}`);
+    const start = await ed(() => {
+      const e = window.__app.active;
+      const box = e.viewer.view(0).el.querySelector('.textbox');
+      if (!box) return [63, 125];
+      const p = e.viewer.pageClientRect(0), b = box.getBoundingClientRect();
+      return [(b.left - p.left - 2) / e.viewer.zoom, (b.top - p.top) / e.viewer.zoom];
+    });
+    const second = await convert(start, [355, 246]);
+    check('DARK: a second selection reads only the remaining word', second.length === 2 && second[0] === 'GARDEN' && second[1] === 'FLOWERS', JSON.stringify(second));
+    await ed(() => { delete window.__app.active.makePageEditable; delete window.__darkPictureOcr; });
   }
 
   // ===================================================================== G. PDF page: lasso on printed text → editable (only that part is rendered)

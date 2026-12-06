@@ -7,7 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
-import { maybeShowAgreement, showAgreement } from './agreement.js';
+import { AGREEMENT, maybeShowAgreement, showAgreement } from './agreement.js';
 import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
@@ -18,9 +18,10 @@ import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
-import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
+import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
+import { showProWindow, onProTransition } from './pro-window.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 
@@ -31,11 +32,19 @@ class App {
   /** StudyNotes Pro: an activated key, a test build or development. */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
-  /** A Pro feature (src/shared/pro-features.js) is about to start: true with Pro, otherwise a short note with a way to the key. */
+  openPro() {
+    if (this.agreementPending) { this.deferredShowcase = true; return; }
+    showProWindow(this.info.pro, { openKey: () => {
+      if (this.showSettingsSection) this.showSettingsSection('about').querySelector('.pro-key').focus();
+      else this.showSettings('about');
+    } });
+  }
+
+  /** Start a Pro feature or offer a link to the Pro window. */
   needPro(id) {
     if (this.hasPro()) return true;
     const f = proFeature(id);
-    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Enter a Pro key'), onClick: () => this.showSettings('about') } });
+    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Get StudyNotes Pro'), onClick: () => this.openPro() } });
     return false;
   }
 
@@ -139,19 +148,19 @@ class App {
       editor.renderOptions();
     }
     if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
+    if (this.agreementPending) this.deferredUnlock = p.pro;
+    else onProTransition(p);
   }
 
   proNote(openPro) {
     if (this.hasPro()) return h('small', { class: 'hint pro-thanks' }, 'StudyNotes Pro is on – thank you');
     return h('div', { class: 'pro-note row wrap' }, h('b', {}, 'Unlock with StudyNotes Pro'),
-      h('button', { class: 'btn small', onclick: openPro }, 'Enter a Pro key'));
+      h('button', { class: 'btn small', onclick: openPro }, 'Get StudyNotes Pro'));
   }
 
-  // what Pro is and what it unlocks (Settings → About)
+  // Settings → About explains the key next to its controls.
   proAbout() {
-    return h('div', { class: 'pro-about' },
-      h('small', { class: 'hint wrap' }, 'A one-time Pro key supports the development of StudyNotes and unlocks these features for good:'),
-      h('ul', { class: 'pro-list' }, ...PRO_FEATURES.map((f) => h('li', {}, h('b', {}, f.name), h('small', {}, f.what)))));
+    return h('small', { class: 'hint wrap' }, 'A one-time Pro key supports StudyNotes and unlocks all Pro features.');
   }
 
   async init() {
@@ -180,6 +189,14 @@ class App {
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
+    if (!this.info.readOnly && (!this.info.test || this.info.agreementTest) && (this.settings.agreement || 0) < AGREEMENT) {
+      this.agreementPending = maybeShowAgreement(this).then(() => {
+        this.agreementPending = null;
+        if (this.deferredUnlock) onProTransition(this.info.pro);
+        else if (this.deferredShowcase) this.openPro();
+        this.deferredUnlock = this.deferredShowcase = false;
+      });
+    }
     window.api.onProChanged((state) => {
       this.applyProState(state);
       this.refreshProField?.(state);
@@ -238,7 +255,7 @@ class App {
     // one after the other: the agreement first, "What's new" once it is accepted
     // (skip when opened read-only, since acceptance cannot be saved)
     if (!this.info.readOnly) {
-      const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+      const agreed = this.agreementPending || Promise.resolve();
       agreed.then(() => maybeShowWhatsNew(this));
     }
     // PDF files opened with StudyNotes from Explorer.
@@ -733,7 +750,7 @@ class App {
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
     let guide;
-    const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
+    const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
@@ -751,10 +768,13 @@ class App {
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
       guide?.focus();
+      return pane;
     };
     for (const [key, label, ic] of sections) {
       nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: 'settings-ic', html: icon(ic, 18) }), h('span', {}, label)));
     }
+    nav.append(h('button', { class: 'settings-tab', dataset: { key: 'pro' }, onclick: openPro },
+      h('span', { class: 'settings-ic', html: icon('star', 18) }), h('span', { class: 'no-i18n' }, 'StudyNotes Pro')));
     this.showSettingsSection = show;
     show(tab, guideId);
     modal({
@@ -768,7 +788,8 @@ class App {
         this.shortcutCapture?.stop();
       },
     });
-    guide?.focus();
+    if (tab === 'pro') openPro();
+    else guide?.focus();
   }
 
   // ---------- AI assistant (Settings → AI assistant) ----------
@@ -810,7 +831,7 @@ class App {
         line(r.bridge === 'ok' && r.tools > 0, r.bridge === 'ok' ? `The bridge answers: ${r.tools} tools` : `The bridge: ${r.error || 'no answer'}`));
     };
     const claudeBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.hasPro()) { toast(tr('Part of StudyNotes Pro')); return; } this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
+      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.needPro('mcp')) return; this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
       h('ol', { class: 'steps' },
         h('li', {}, 'Switch it on (above).'),
         h('li', {}, 'Click "Connect Claude Desktop".'),

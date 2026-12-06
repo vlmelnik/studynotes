@@ -6,13 +6,13 @@ import { googleLine } from '../shared/ocr-text.js';
 import { OCR_DATA_ERROR } from '../shared/ocr-errors.js';
 import { splitColumns, justifiedLines, graphicMarks, besideMark, underlinedWords } from '../shared/scan-layout.js';
 import { toast, confirmDialog, errorText } from './ui.js';
-import { uid } from './tools.js';
+import { itemBBox, uid } from './tools.js';
 import { stacked } from '../shared/stacking.js';
 import { FONTS } from '../shared/fonts.js';
 import { lineWarp, pageWarps, lineLight } from './scan-geo.js';
 import { lineInk, cleanLines, normalizeLight } from '../shared/scan-clean.js';
 import { findBlocks } from '../shared/scan-blocks.js';
-import { pointInPolygon, round2 } from '../shared/geometry.js';
+import { pointInPolygon, rectsIntersect, round2 } from '../shared/geometry.js';
 import { handwrittenPage, sampleLines, CLASSIC, PRIOR, familiesFor, HAND, edgeSoftness, strokeWeight, boldWords, wordWeights, boldByWords, bestOf, familyChoice, boldLines, chooseFonts, narrowLangs, strayScript, romanStart, fixCase, fixUmlauts, paperColor, isDark, darkShare, mergeLines, invert, invertHex, skewOf, dilateMask, joinParagraphs } from '../shared/scan-text.js';
 import { LINE_H, escHtml } from '../shared/util.js';
 import { bandCuts } from '../shared/scan-bands.js';
@@ -75,8 +75,9 @@ async function rasterize(editor, index, r, S) {
       part.width = part.height = 0;
     }
   }
-  for (const it of data.items) {
-    if (it.type !== 'img' || it.x > r.x1 || it.y > r.y1 || it.x + it.w < r.x0 || it.y + it.h < r.y0) continue;
+  const bounds = [r.x0, r.y0, r.x1, r.y1];
+  for (const { kind, obj: it } of [...stacked(data, 'b'), ...stacked(data, 'f')]) {
+    if (kind !== 'item' || it.type !== 'img' || !rectsIntersect(itemBBox(it), bounds)) continue;
     const img = await loadImage(editor.assetUrl(it.src)).catch(() => null);
     if (!img) continue;
     ctx.save();
@@ -85,6 +86,7 @@ async function rasterize(editor, index, r, S) {
     ctx.globalAlpha = it.o != null ? it.o : 1;
     ctx.drawImage(img, (-it.w / 2) * S, (-it.h / 2) * S, it.w * S, it.h * S);
     ctx.restore();
+    img.close();
   }
   return { canvas, ctx };
 }
@@ -441,9 +443,10 @@ async function editableRun(editor, index, page, area) {
   // on a notebook page only the pictures can hold printed text: read just
   // them (the white page around a photo would confuse the light correction)
   if (page.kind !== 'pdf') {
-    const pics = editor.pageData(page.id).items.filter((it) => it.type === 'img' && it.x < r.x1 && it.x + it.w > r.x0 && it.y < r.y1 && it.y + it.h > r.y0);
+    const bounds = [r.x0, r.y0, r.x1, r.y1];
+    const pics = editor.pageData(page.id).items.filter((it) => it.type === 'img').map(itemBBox).filter((b) => rectsIntersect(b, bounds));
     if (pics.length) {
-      const b = [Math.min(...pics.map((it) => it.x)), Math.min(...pics.map((it) => it.y)), Math.max(...pics.map((it) => it.x + it.w)), Math.max(...pics.map((it) => it.y + it.h))];
+      const b = [Math.min(...pics.map((p) => p[0])), Math.min(...pics.map((p) => p[1])), Math.max(...pics.map((p) => p[2])), Math.max(...pics.map((p) => p[3]))];
       r = { x0: Math.max(r.x0, b[0]), y0: Math.max(r.y0, b[1]), x1: Math.min(r.x1, b[2]), y1: Math.min(r.y1, b[3]) };
     }
   }
@@ -611,7 +614,7 @@ async function editableRun(editor, index, page, area) {
     }
     mark('reads');
     if (area && area.poly) lines = lines.filter((l) => pointInPolygon(...toPage(...back((l.bbox.x0 + l.bbox.x1) / 2, (l.bbox.y0 + l.bbox.y1) / 2)), area.poly));
-    if (!lines.length) { busy.remove(); toast('No printed text found here'); return; }
+    if (!lines.length) { busy.remove(); toast('Could not read the text here'); return; }
     // dictionary check: look-alike letters of the wrong script ("Tak" → "Так"),
     // similar letters, a lost space after a preposition
     try {
@@ -744,7 +747,7 @@ async function editableRun(editor, index, page, area) {
       const hf = HAND.slice().sort((x, y) => hTotal(y) - hTotal(x))[0];
       kAll.forEach((sc, k) => { const hc = kHand[k] && (bestOf(sc, hf, (c) => !c.b && !c.i) || bestOf(sc, hf)); if (hc) fonts[k] = { ...hc, hand: true }; });
     }
-    if (!lines.length) { busy.remove(); toast('No printed text found here'); return; }
+    if (!lines.length) { busy.remove(); toast('Could not read the text here'); return; }
     // underlined words: a thin line of ink under the letters
     const unders = lines.map((l, k) => {
       if (fonts[k].hand || !l.words || !l.words.length || !l.baseline) return null;
@@ -827,16 +830,19 @@ async function editableRun(editor, index, page, area) {
     const before = editor.pageData(page.id);
     const [px0, py0] = toPage(u[0], u[1]);
     const item = { id: uid(), type: 'img', x: round2(px0), y: round2(py0), w: round2((u[2] - u[0]) / S), h: round2((u[3] - u[1]) / S), src, lay: 'b', scan: 1 };
-    // the cleaned paper goes right above the pictures it was made from, so
-    // tables or text sent to the back stay visible over it
+    // Keep the patch above its source picture, including front-layer stickers.
     const backLayer = stacked(before, 'b');
-    const covers = (o) => o.type === 'img' && o.x < item.x + item.w && o.x + o.w > item.x && o.y < item.y + item.h && o.y + o.h > item.y;
-    let below = -Infinity, k0 = -1;
-    backLayer.forEach((e, k) => { if (e.kind === 'item' && covers(e.obj)) { below = e.key; k0 = k; } });
-    const next = backLayer[k0 + 1];
-    if (below === -Infinity) item.z = backLayer.length ? backLayer[0].key - 1 : 0; // only the PDF under it: lowest
-    else item.z = next ? (below + next.key) / 2 : below + 1;
-    const topF = Math.max(0, Math.ceil(stacked(before, 'f').reduce((m, e) => Math.max(m, e.key), 0)));
+    const frontLayer = stacked(before, 'f');
+    const patchBox = itemBBox(item);
+    const covers = ({ kind, obj }) => kind === 'item' && obj.type === 'img' && rectsIntersect(itemBBox(obj), patchBox);
+    const frontIndex = frontLayer.findLastIndex(covers);
+    const layer = frontIndex >= 0 ? frontLayer : backLayer;
+    const sourceIndex = frontIndex >= 0 ? frontIndex : backLayer.findLastIndex(covers);
+    item.lay = frontIndex >= 0 ? 'f' : 'b';
+    const below = layer[sourceIndex], next = layer[sourceIndex + 1];
+    if (!below) item.z = next ? next.key - 1 : 0; // only the PDF under it
+    else item.z = next ? (below.key + next.key) / 2 : below.key + 1;
+    const topF = Math.max(0, Math.ceil(frontLayer.at(-1)?.key ?? 0), item.lay === 'f' ? Math.ceil(item.z) : 0);
     let zf = topF + 1;
     const texts = lines.map((l, k) => {
       const f = fonts[k], geo = geos[k];
