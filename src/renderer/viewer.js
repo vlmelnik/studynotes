@@ -852,6 +852,17 @@ export class Viewer {
     }, 160);
   }
 
+  // Two-finger pinch step (see shared/pinch.js): zoom keeping the content
+  // under (fromX, fromY) fixed, then move it to (toX, toY). Live like a
+  // touchpad pinch: stretched bitmaps now, sharp once the fingers rest.
+  pinchTo(z, fromX, fromY, toX, toY) {
+    this._zAnim = null;
+    this.setZoom(z, fromX, fromY);
+    this.scroller.scrollLeft -= toX - fromX;
+    this.scroller.scrollTop -= toY - fromY;
+    this.scheduleUpdate();
+  }
+
   fitWidth(silent) {
     if (this.isBoard) return this.zoomTo(1);
     const vw = this.scroller.clientWidth || 800;

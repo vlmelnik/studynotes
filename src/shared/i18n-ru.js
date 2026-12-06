@@ -98,6 +98,8 @@ const words = {
   'Rotate page right 90°': 'Повернуть страницу вправо на 90°', 'Rotate page left 90°': 'Повернуть страницу влево на 90°', 'Duplicate page': 'Дублировать страницу',
   'Go to page…': 'Перейти к странице…', 'Go to page': 'Перейти к странице', 'Mouse draws: on': 'Мышь рисует: вкл.', 'Mouse draws: off': 'Мышь рисует: выкл.',
   'Mouse can draw': 'Мышь может рисовать', 'Mouse scrolls, only the pen draws': 'Мышь прокручивает, рисует только перо',
+  'Draw with finger': 'Рисовать пальцем',
+  'Off: a finger scrolls and taps, two fingers zoom, and only the pen and mouse draw. On: one finger draws, two fingers zoom and scroll': 'Выкл.: палец прокручивает и нажимает, двумя пальцами – масштаб, рисуют только перо и мышь. Вкл.: один палец рисует, двумя пальцами – масштаб и прокрутка',
   'Paste keeps formatting: on': 'Вставка с форматированием: вкл.', 'Paste keeps formatting: off': 'Вставка с форматированием: выкл.',
   'Pasted text keeps bold / italic / lists': 'Вставленный текст сохраняет жирный / курсив / списки', 'Text is pasted as plain text': 'Текст вставляется без форматирования',
   'Dark mode: on': 'Тёмная тема: вкл.', 'Dark mode: off': 'Тёмная тема: выкл.', 'Keyboard shortcuts': 'Сочетания клавиш',
