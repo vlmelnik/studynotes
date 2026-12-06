@@ -290,7 +290,7 @@ class DriveRemote extends CoreDriveRemote {
       const res = await this._request(`${API}/files/${encodeURIComponent(id)}/export?mimeType=text%2Fplain`);
       // (Google's export starts with a separator line "________________"
       // under the picture: not text that was read)
-      return (await res.text()).replace(/^﻿/, '').replace(/\r/g, '').replace(/^(\s*_{4,}\s*\n)+/, '').trim();
+      return (await res.text()).replace(/^\uFEFF/, '').replace(/\r/g, '').replace(/^(\s*_{4,}\s*\n)+/, '').trim();
     } finally {
       await this._request(`${API}/files/${encodeURIComponent(id)}`, { method: 'DELETE', okStatuses: [404] }).catch(() => {});
     }

@@ -13,7 +13,8 @@ const GOOGLE_CSP = {
   'script-src': ['https://accounts.google.com/gsi/client'],
   'style-src': ['https://accounts.google.com/gsi/style'],
   'frame-src': ['https://accounts.google.com/gsi/'],
-  'connect-src': ['https://accounts.google.com/gsi/', 'https://www.googleapis.com'],
+  // Drive API and resumable upload sessions (their Location stays under /upload/drive/v3/).
+  'connect-src': ['https://accounts.google.com/gsi/', 'https://www.googleapis.com/drive/v3/', 'https://www.googleapis.com/upload/drive/v3/'],
 };
 
 // Appends sources to one CSP directive; a missing directive starts from default-src.

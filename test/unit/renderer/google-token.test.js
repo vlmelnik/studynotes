@@ -52,8 +52,10 @@ test('GIS loads only when sign-in starts; sign-in asks for drive.file with an ac
   assert.equal(gis.requests[0].prompt, 'select_account');
   assert.equal(tokens.signedIn, true);
 });
+// An explicit sync (a click) may show a Google pop-up; a background one never does.
+const CLICK = { allowPrompt: true };
 
-test('a valid token is reused; near expiry it is renewed without a prompt', async () => {
+test('a valid token is reused; near expiry an explicit sync renews it without a prompt', async () => {
   const { gis, tokens, clock } = await setup();
   await tokens.signIn();
   tokens.setHint('student@example.com');
@@ -63,18 +65,30 @@ test('a valid token is reused; near expiry it is renewed without a prompt', asyn
   assert.equal(gis.requests.length, 1);
 
   clock.t += 2_000; // less than a minute left
-  assert.equal(await tokens.getAccessToken(), 'tok2');
+  assert.equal(await tokens.getAccessToken(CLICK), 'tok2');
   assert.deepEqual(gis.requests[1], { prompt: '', login_hint: 'student@example.com' });
   assert.equal(gis.loads, 1, 'the script and token client are created once');
 });
 
-test('force=true (after a 401) renews even a fresh token; parallel callers share one request', async () => {
-  const { gis, tokens } = await setup();
+test('a background sync never opens Google, even right after a click', async () => {
+  const { gis, tokens, clock } = await setup(); // canPrompt() is true here
   await tokens.signIn();
-  const [a, b] = await Promise.all([tokens.getAccessToken({ force: true }), tokens.getAccessToken({ force: true })]);
+  clock.t += 3600_000;
+  await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN', message: /click Sync now/ });
+  await assert.rejects(tokens.getAccessToken({ force: true }), { code: 'NOT_SIGNED_IN' });
+  assert.equal(gis.requests.length, 1);
+});
+
+test('force=true (after a 401) drops the cached token first; parallel callers share one request', async () => {
+  const { gis, tokens } = await setup([undefined, undefined, { error: 'server_error' }]);
+  await tokens.signIn();
+  const [a, b] = await Promise.all([tokens.getAccessToken({ force: true, ...CLICK }), tokens.getAccessToken({ force: true, ...CLICK })]);
   assert.equal(a, 'tok2');
   assert.equal(b, 'tok2');
   assert.equal(gis.requests.length, 2);
+  // the renewal after the next 401 fails: the rejected token must not come back
+  await assert.rejects(tokens.getAccessToken({ force: true, ...CLICK }), { code: 'NOT_SIGNED_IN' });
+  await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN' });
 });
 
 test('the user closing the pop-up or denying access is a cancelled sign-in', async () => {
@@ -82,7 +96,7 @@ test('the user closing the pop-up or denying access is a cancelled sign-in', asy
     const { gis, tokens } = await setup([reply]);
     await assert.rejects(tokens.signIn(), { code: 'AUTH_CANCELLED' });
     assert.equal(tokens.signedIn, false);
-    await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN' });
+    await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' });
     assert.equal(gis.requests.length, 1, 'no silent retry after a cancelled sign-in');
     // a second attempt works
     assert.equal(await tokens.signIn(), 'tok2');
@@ -90,8 +104,12 @@ test('the user closing the pop-up or denying access is a cancelled sign-in', asy
 });
 
 test('blocked pop-up, missing Drive permission and other failures have their own codes', async () => {
-  let { tokens } = await setup([{ popup: 'popup_failed_to_open' }]);
+  let { tokens, clock } = await setup([{ popup: 'popup_failed_to_open' }]);
   await assert.rejects(tokens.signIn(), { code: 'AUTH_POPUP_BLOCKED' });
+  ({ tokens, clock } = await setup([undefined, { popup: 'popup_failed_to_open' }]));
+  await tokens.signIn();
+  clock.t += 3600_000;
+  await assert.rejects(tokens.getAccessToken(CLICK), { code: 'AUTH_POPUP_BLOCKED' }, 'a blocked renewal is reported as blocked too');
   ({ tokens } = await setup([{ access_token: 'x', expires_in: 3600, scope: 'openid' }]));
   await assert.rejects(tokens.signIn(), { code: 'AUTH_SCOPE' });
   assert.equal(tokens.signedIn, false);
@@ -103,28 +121,54 @@ test('blocked pop-up, missing Drive permission and other failures have their own
 
 test('a failed silent renewal asks for a click; without user activation no pop-up is tried', async () => {
   let active = true;
-  const { gis, tokens, clock } = await setup([undefined, { error: 'interaction_required' }], { canPrompt: () => active });
+  const { gis, tokens, clock } = await setup([undefined, { error: 'server_error' }], { canPrompt: () => active });
   await tokens.signIn();
   clock.t += 3600_000;
-  await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN', message: /click Sync now/ });
+  await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN', message: /click Sync now/ });
   assert.equal(tokens.signedIn, true, 'the account stays; a click renews it');
 
   active = false;
-  await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN' });
-  assert.equal(gis.requests.length, 2, 'a timer tick must not open a pop-up');
+  await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' });
+  assert.equal(gis.requests.length, 2, 'without user activation no pop-up is tried');
 
   active = true;
-  assert.equal(await tokens.getAccessToken(), 'tok3');
+  assert.equal(await tokens.getAccessToken(CLICK), 'tok3');
+  assert.equal(gis.requests[2].prompt, '');
+});
+
+test('when Google needs the user, the next click signs in interactively instead of looping', async () => {
+  for (const error of ['consent_required', 'login_required', 'interaction_required', 'access_denied']) {
+    const { gis, tokens, clock } = await setup([undefined, { error }]);
+    await tokens.signIn();
+    tokens.setHint('student@example.com');
+    clock.t += 3600_000;
+    await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' }, error);
+    assert.equal(await tokens.getAccessToken(CLICK), 'tok3', error);
+    assert.deepEqual(gis.requests[2], { prompt: 'select_account', login_hint: 'student@example.com' }, error);
+    clock.t += 3600_000;
+    assert.equal(await tokens.getAccessToken(CLICK), 'tok4', error);
+    assert.equal(gis.requests[3].prompt, '', `${error}: silent again after a good sign-in`);
+  }
 });
 
 test('restore() after a reload renews silently for the remembered account; signOut forgets the token', async () => {
   const { gis, tokens } = await setup();
   tokens.restore({ email: 'student@example.com' });
-  assert.equal(await tokens.getAccessToken(), 'tok1');
+  assert.equal(await tokens.getAccessToken(CLICK), 'tok1');
   assert.deepEqual(gis.requests[0], { prompt: '', login_hint: 'student@example.com' });
   tokens.signOut();
   assert.equal(tokens.signedIn, false);
-  await assert.rejects(tokens.getAccessToken(), { code: 'NOT_SIGNED_IN' });
+  await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' });
+});
+
+test('signOut rejects a Google request still waiting and ignores its late answer', async () => {
+  const { tokens } = await setup([{ hang: true }]);
+  const p = tokens.signIn();
+  await new Promise((r) => setImmediate(r));
+  tokens.signOut();
+  await assert.rejects(p, { code: 'NOT_SIGNED_IN' });
+  assert.equal(tokens.signedIn, false);
+  await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' });
 });
 
 test('loadGis adds the script once and fails cleanly when it cannot load', async () => {

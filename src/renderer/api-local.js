@@ -391,11 +391,15 @@ export async function createLocalApi({
     maxEntries: maxBlobEntries,
     maxBytes: maxBlobBytes,
   });
-  const updateOpenNotebooks = (list) => {
-    blobs.setPinnedPrefixes(Array.isArray(list) ? list : []);
+  // Two callers pin notebooks: the editor (open and still preparing ones,
+  // via lib-url.js) and Drive sync (open ones). Neither may unpin the other's.
+  const pins = { editor: [], sync: [] };
+  const pinNotebooks = (who, list) => {
+    pins[who] = Array.isArray(list) ? list : [];
+    blobs.setPinnedPrefixes([...pins.editor, ...pins.sync]);
   };
   setLibUrlResolver((rel, file) => blobs.get(resolveLibPath(rel, file)));
-  setOpenLibNotebooksHandler(updateOpenNotebooks);
+  setOpenLibNotebooksHandler((list) => pinNotebooks('editor', list));
 
   // Settings (persisted in stateFs, separate from the library folder).
   let settings = await readJsonFile(appStateFs, SETTINGS_FILE, {});
@@ -795,7 +799,7 @@ export async function createLocalApi({
     },
     cloudSync: (opts) => (cloud ? cloud.sync(opts || {}) : notSupported('cloudSync')),
     cloudOpenNotebooks: async (list) => {
-      updateOpenNotebooks(list);
+      pinNotebooks('sync', list);
       if (cloud) cloud.setOpenNotebooks(list);
     },
 

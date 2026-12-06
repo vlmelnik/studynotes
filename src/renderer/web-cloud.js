@@ -6,6 +6,10 @@
 //
 // Kept in app state (never in the library, never tokens): the signed-in
 // account label and the sync state file.
+//
+// Signing out (or disposing) starts a new generation. A sync pass of an older
+// generation may still finish its current request, but it can no longer
+// write the sync state, report a status or announce library changes.
 
 import syncMod from '../core/sync.js';
 import driveMod from '../core/drive.js';
@@ -22,6 +26,10 @@ async function readJson(fs, file) {
   try { return JSON.parse(await fs.readText(file)); } catch { return null; }
 }
 
+function staleError() {
+  return Object.assign(new Error('Signed out during the sync'), { code: 'SIGNED_OUT' });
+}
+
 export class WebCloud extends SyncScheduler {
   /**
    * @param {object} o
@@ -31,7 +39,7 @@ export class WebCloud extends SyncScheduler {
    * @param {Function} [o.fetch]
    * @param {() => boolean} o.auto     automatic sync setting
    * @param {(st: object) => void} o.onStatus
-   * @param {() => void} [o.requestSync]       timer tick: the app saves open notebooks, then calls sync()
+   * @param {() => void} [o.requestSync]       timer tick: the app saves open notebooks, then calls sync({ background: true })
    * @param {() => void} [o.onLibraryChanged]
    */
   constructor(o) {
@@ -41,6 +49,8 @@ export class WebCloud extends SyncScheduler {
     this.account = undefined; // undefined = not loaded yet, null = signed out
     this.openNotebooks = [];
     this.remoteState = {};
+    this.generation = 0;
+    this.allowPrompt = false; // may the running pass show a Google pop-up?
   }
 
   async _loadAccount() {
@@ -68,8 +78,10 @@ export class WebCloud extends SyncScheduler {
 
   remote() {
     if (!this._remote) {
+      const tokens = this.o.tokens;
       this._remote = new DriveRemote({
-        auth: this.o.tokens,
+        // Background passes must never open a Google pop-up.
+        auth: { getAccessToken: (opts = {}) => tokens.getAccessToken({ ...opts, allowPrompt: this.allowPrompt }) },
         fetch: this.o.fetch || ((...a) => globalThis.fetch(...a)),
         state: this.remoteState,
         roles: ['sync'],
@@ -104,31 +116,51 @@ export class WebCloud extends SyncScheduler {
     return acc;
   }
 
-  async signOut() {
+  // Forgets the sign-in. The running pass loses its token at once and, being
+  // of an older generation now, can no longer write state or report.
+  _forget() {
+    this.generation++;
     this.stopTimer();
     this.o.tokens.signOut();
+    this.account = null;
     this._remote = null;
     this.remoteState = {};
-    this.account = null;
+  }
+
+  async signOut() {
+    this._forget();
+    // Wait for the old pass, so nothing it does afterwards can bring the files back.
+    await Promise.all([this.running, this.next].map((p) => p && p.catch(() => {})));
     await this.o.stateFs.removeFile(SYNC_STATE_FILE).catch(() => {});
     await this.o.stateFs.removeFile(ACCOUNT_FILE).catch(() => {});
-    this.setStatus({ state: 'off', message: '', last: null });
+    this.setStatus({ state: 'off', message: '', last: null, progress: null });
   }
 
   setOpenNotebooks(list) {
     this.openNotebooks = Array.isArray(list) ? list.map(String) : [];
   }
 
-  async _sync() {
+  /**
+   * One pass. opts.background: started by the timer, not by the user, so a
+   * Google pop-up is never allowed (the browser would block it anyway).
+   */
+  async _sync(opts = {}) {
     if (!(await this._loadAccount())) return null;
-    this.setStatus({ state: 'syncing', message: 'Syncing…', progress: null });
+    const gen = this.generation;
+    const live = () => gen === this.generation;
+    const status = (patch) => { if (live()) this.setStatus(patch); };
+    const changed = () => { if (live() && this.o.onLibraryChanged) this.o.onLibraryChanged(); };
+    // A pass from before a sign-out must not write the sync state.
+    const stateFs = { ...this.o.stateFs, writeAtomic: (p, d) => (live() ? this.o.stateFs.writeAtomic(p, d) : Promise.reject(staleError())) };
     const inOpen = (rel) => this.openNotebooks.some((nb) => rel === nb || rel.startsWith(nb + '/'));
+    let touched = false; // local files may have changed
+    this.allowPrompt = !opts.background;
+    status({ state: 'syncing', message: 'Syncing…', progress: null });
     try {
       const remote = this.remote();
-      await remote.init();
       const summary = await syncLibrary({
         platform: this.o.platform,
-        stateFs: this.o.stateFs,
+        stateFs,
         statePath: SYNC_STATE_FILE,
         remote,
         rootLabel: 'browser storage',
@@ -136,9 +168,12 @@ export class WebCloud extends SyncScheduler {
         // nothing is written into them while they are open.
         uploadOnly: inOpen,
         onProgress: (p) => {
-          if (p && p.total) this.setStatus({ state: 'syncing', message: `Syncing ${Math.min(p.done + 1, p.total)} / ${p.total}…`, progress: { done: p.done, total: p.total } });
+          if (!p) return;
+          if (/^(download|trashLocal|conflict)$/.test(p.action)) touched = true;
+          if (p.total) status({ state: 'syncing', message: `Syncing ${Math.min(p.done + 1, p.total)} / ${p.total}…`, progress: { done: p.done, total: p.total } });
         },
       });
+      if (!live()) return null;
       if (remote.cleanup) await remote.cleanup().catch(() => {});
       const n = summary.uploaded + summary.downloaded + summary.deletedLocal + summary.deletedRemote;
       const errors = (summary.errors || []).length;
@@ -147,21 +182,37 @@ export class WebCloud extends SyncScheduler {
       parts.push(n ? `${n} change(s) synced` : 'Up to date');
       if (summary.deferred) parts.push('changes from your other device arrive when you close the open notebook');
       if (errors) parts.push(`${errors} file(s) failed, will retry`);
-      this.setStatus({ state: errors ? 'warning' : 'idle', last: Date.now(), message: parts.join(' · '), summary, progress: null });
-      if ((summary.downloaded || summary.deletedLocal) && this.o.onLibraryChanged) this.o.onLibraryChanged();
+      status({ state: errors ? 'warning' : 'idle', last: Date.now(), message: parts.join(' · '), summary, progress: null });
+      if (summary.downloaded || summary.deletedLocal) changed();
       return summary;
     } catch (err) {
+      if (!live()) return null;
+      // A pass that stopped half-way may already have changed local files.
+      if (touched) changed();
       const code = err.code || '';
       if (code === 'NOT_SIGNED_IN') {
         // The token ran out and Google needs a click to renew it.
-        this.setStatus({ state: 'warning', message: 'Google sign-in expired – click Sync now to continue', progress: null });
+        status({ state: 'warning', message: 'Google sign-in expired – click Sync now to continue', progress: null });
         return null;
       }
-      const message = code === 'AUTH_REVOKED' ? 'Signed out – please sign in to Google again'
-        : code === 'MASS_DELETE' ? 'Stopped: one side looks empty, nothing was deleted. Check your library and Drive.'
-          : `Sync failed: ${err.message}`;
-      this.setStatus({ state: 'error', message, progress: null });
+      if (code === 'AUTH_POPUP_BLOCKED') {
+        status({ state: 'warning', message: err.message, progress: null });
+        return null;
+      }
+      if (code === 'AUTH_REVOKED') {
+        // Access is gone for good: sign out so Settings offers sign-in again
+        // and the timer stops retrying. The sync state stays for that sign-in.
+        this._forget();
+        await this.o.stateFs.removeFile(ACCOUNT_FILE).catch(() => {});
+        this.setStatus({ state: 'error', message: 'Signed out – please sign in to Google again', progress: null });
+        return null;
+      }
+      const message = code === 'MASS_DELETE' ? 'Stopped: one side looks empty, nothing was deleted. Check your library and Drive.'
+        : `Sync failed: ${err.message}`;
+      status({ state: 'error', message, progress: null });
       return null;
+    } finally {
+      this.allowPrompt = false;
     }
   }
 
@@ -170,10 +221,11 @@ export class WebCloud extends SyncScheduler {
   schedule() {
     this.stopTimer();
     if (!this.account || !this.o.auto()) return;
-    this.startTimer(() => (this.o.requestSync ? this.o.requestSync() : this.sync()));
+    this.startTimer(() => (this.o.requestSync ? this.o.requestSync() : this.sync({ background: true })));
   }
 
   dispose() {
+    this.generation++;
     this.stopTimer();
   }
 }

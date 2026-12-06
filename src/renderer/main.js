@@ -163,7 +163,8 @@ class App {
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
       window.api.onCloudStatus((st) => this.onCloudStatus(st));
-      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
+      // (the 15-minute timer: a background sync never opens a Google window)
+      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true, background: true }));
     }
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });
     this.toolState = { ...defaultToolState(), ...(this.settings.toolState || {}) };
@@ -325,14 +326,14 @@ class App {
   }
 
   // Save every open notebook, then sync with Google Drive (if signed in).
-  async syncAll({ quiet = false } = {}) {
+  async syncAll({ quiet = false, background = false } = {}) {
     if (!this.hasCap('driveSync')) return false;
     const info = await window.api.cloudInfo().catch(() => null);
     if (!info || !info.account) return false;
     if (!quiet) toast('Syncing with Google Drive…', { timeout: 1200 });
     await Promise.all(this.editors.map(({ editor }) => editor.flush().catch(() => {})));
     this.updateTabs();
-    await window.api.cloudSync();
+    await window.api.cloudSync(background ? { background: true } : undefined);
     return true;
   }
 
@@ -1284,7 +1285,8 @@ class App {
         auto.addEventListener('change', saveCfg);
       } else {
         const signIn = async () => {
-          await saveCfg();
+          // (web: nothing to save, and an await here could cost the click its pop-up permission)
+          if (info.ownClientSupported !== false) await saveCfg();
           status.textContent = info.signInHint || 'Your browser opens – sign in to Google and allow access, then come back here.';
           try { await window.api.cloudSignIn(); toast('Signed in to Google Drive'); render(); } catch (err) { status.textContent = 'Sign-in failed: ' + err.message; }
         };
