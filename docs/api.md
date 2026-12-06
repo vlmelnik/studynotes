@@ -85,12 +85,14 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `cloudInfo` | none | `{ configured, ownClient, account, status, auto }` | Returns the sync set-up, the signed-in account and the current status. | needed |
-| `cloudConfigure` | `cfg` (Drive settings) | same as `cloudInfo` | Saves the Drive settings and re-arms the sync timer. | needed |
-| `cloudSignIn` | none | `{ account, info }` | Signs in to Google through the browser. | needed |
-| `cloudSignOut` | none | same as `cloudInfo` | Signs out, deletes the stored token and the sync state. | needed |
+| `cloudInfo` | none | `{ configured, ownClient, account, status, auto }`; the web build adds `ownClientSupported: false`, `licence: false` and `signInHint` | Returns the sync set-up, the signed-in account and the current status. | needed |
+| `cloudConfigure` | `cfg` (Drive settings) | same as `cloudInfo` | Saves the Drive settings and re-arms the sync timer. On web only `auto` applies. | needed |
+| `cloudSignIn` | none | `{ account, info }` | Signs in to Google through the browser. On web, Google Identity Services opens a pop-up; call it from a click. | needed |
+| `cloudSignOut` | none | same as `cloudInfo` | Signs out, deletes the stored token and the sync state. On web the token was only in memory. | needed |
 | `cloudSync` | `opts` | sync result | Runs a sync; a call during a running sync queues one more run. | needed |
 | `cloudOpenNotebooks` | `list` (array of `rel`) | nothing | Tells the sync which notebooks are open in the editor. | needed |
+
+In the web build these methods work only when it was built with a Google client id (see [web-sync.md](web-sync.md)); otherwise `capabilities.driveSync` is false and they reject as not supported.
 
 ## Recognition (OCR, handwriting, spelling)
 

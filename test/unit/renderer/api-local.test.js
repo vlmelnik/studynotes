@@ -699,6 +699,25 @@ test('desktop index.html keeps font-src without blob:, and web build scopes font
   const webFontSrc = /font-src\s+[^;"]+/.exec(webHtml);
   assert.ok(webFontSrc, 'web index.html must declare font-src');
   assert.equal(webFontSrc[0].includes('blob:'), true, `web font-src must include blob: (${webFontSrc[0]})`);
+  assert.doesNotMatch(webHtml, /google/, 'no Google sources without a client id');
+});
+
+test('web build with a Google client id allows only Google sign-in and the Drive API in its CSP', async () => {
+  const { rewriteWebIndexHtml, build } = require('../../../scripts/build');
+  const desktopHtml = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'renderer', 'index.html'), 'utf8');
+  const html = rewriteWebIndexHtml(desktopHtml, { googleClientId: 'web-client.apps.googleusercontent.com' });
+  const csp = Object.fromEntries(/content="([^"]*)"/.exec(/<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(html)[0])[1]
+    .split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+  assert.ok(csp['script-src'].includes('https://accounts.google.com/gsi/client'));
+  assert.ok(csp['style-src'].includes('https://accounts.google.com/gsi/style'));
+  assert.deepEqual(csp['frame-src'], ["'self'", 'sn:', 'https://accounts.google.com/gsi/']);
+  assert.ok(csp['connect-src'].includes('https://www.googleapis.com'));
+  assert.ok(csp['connect-src'].includes('https://accounts.google.com/gsi/'));
+  assert.ok(csp['font-src'].includes('blob:'));
+  const google = Object.values(csp).flat().filter((s) => /google/.test(s));
+  assert.ok(google.every((s) => /^https:\/\/(accounts\.google\.com\/gsi\/|www\.googleapis\.com)/.test(s)), google.join(' '));
+  assert.doesNotMatch(desktopHtml, /google/, 'the desktop page stays unchanged');
+  await assert.rejects(build({ web: true, outDir: path.join(require('node:os').tmpdir(), 'sn-never-built'), googleClientId: 'x"; alert(1)' }), /client id/);
 });
 
 test('installWebApi reloads on persisted pageshow (bfcache restore after pagehide cleanup)', async () => {

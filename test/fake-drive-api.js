@@ -80,6 +80,7 @@ class FakeDriveApi {
     if (fi >= 0) { const [x] = this.fail.splice(fi, 1); return json({ error: { message: 'injected' } }, x.status); }
 
     if (u.host === 'upload.session') return this._chunk(u, opts);
+    if (u.pathname === '/drive/v3/about' && method === 'GET') return json({ user: { emailAddress: 'student@example.com', displayName: 'Test Student' } });
     const m = /^\/(upload\/)?drive\/v3\/files(?:\/([^/]+))?$/.exec(u.pathname);
     if (!m) throw new Error('fake drive: unexpected ' + url);
     const upload = !!m[1], id = m[2] && decodeURIComponent(m[2]);

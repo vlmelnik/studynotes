@@ -56,7 +56,8 @@ class App {
     if (this.hasCap('driveSync')) {
       activate.disabled = true;
       window.api.cloudInfo().then((info) => {
-        signedIn = !!info.account && !info.ownClient;
+        // (licence: false = this host cannot link Pro to the Google account)
+        signedIn = !!info.account && !info.ownClient && info.licence !== false;
         if (signedIn) {
           activate.textContent = tr('Activate with Google');
           binding.textContent = tr('Activating with Google links Pro to your signed-in account.');
@@ -1284,14 +1285,14 @@ class App {
       } else {
         const signIn = async () => {
           await saveCfg();
-          status.textContent = 'Your browser opens – sign in to Google and allow access, then come back here.';
+          status.textContent = info.signInHint || 'Your browser opens – sign in to Google and allow access, then come back here.';
           try { await window.api.cloudSignIn(); toast('Signed in to Google Drive'); render(); } catch (err) { status.textContent = 'Sign-in failed: ' + err.message; }
         };
         rows.push(
           h('div', { class: 'row' }, h('button', { class: 'btn btn-primary', onclick: signIn }, 'Sign in with Google')),
           h('small', { class: 'hint' }, 'Your notes are synced with your own Google Drive. StudyNotes only sees the files it created itself, nothing else in your Drive.'),
-          // Own Google client (optional, for experts).
-          h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
+          // Own Google client (optional, for experts; not in the web build).
+          info.ownClientSupported !== false && h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
             h('summary', {}, 'Advanced: use your own Google client ID'),
             id, secret,
             h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.driveHelp() }, 'How to get a client ID')),

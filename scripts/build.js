@@ -7,19 +7,54 @@ const root = path.join(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
 const pdfjs = path.join(root, 'node_modules', 'pdfjs-dist');
 
-function rewriteWebIndexHtml(html) {
+// Google Identity Services (sign-in) and the Drive API, allowed only in a
+// web build that has a Google client id.
+const GOOGLE_CSP = {
+  'script-src': ['https://accounts.google.com/gsi/client'],
+  'style-src': ['https://accounts.google.com/gsi/style'],
+  'frame-src': ['https://accounts.google.com/gsi/'],
+  'connect-src': ['https://accounts.google.com/gsi/', 'https://www.googleapis.com'],
+};
+
+// Appends sources to one CSP directive; a missing directive starts from default-src.
+function addCspSources(html, directive, sources) {
+  const csp = /(http-equiv="Content-Security-Policy"\s+content=")([^"]*)(")/.exec(html);
+  if (!csp) throw new Error('Expected a Content-Security-Policy meta tag in src/renderer/index.html');
+  const parts = csp[2].split(';').map((d) => d.trim()).filter(Boolean);
+  const i = parts.findIndex((d) => d.split(/\s+/)[0] === directive);
+  if (i >= 0) {
+    const have = new Set(parts[i].split(/\s+/));
+    parts[i] = [parts[i], ...sources.filter((s) => !have.has(s))].join(' ');
+  } else {
+    const def = parts.find((d) => d.split(/\s+/)[0] === 'default-src');
+    parts.push([directive, ...(def ? def.split(/\s+/).slice(1) : []), ...sources].join(' '));
+  }
+  return html.slice(0, csp.index) + csp[1] + parts.join('; ') + csp[3] + html.slice(csp.index + csp[0].length);
+}
+
+function rewriteWebIndexHtml(html, { googleClientId = '' } = {}) {
   let replaced = false;
-  const out = String(html).replace(/(font-src\s+[^;"]+)/, (match) => {
+  let out = String(html).replace(/(font-src\s+[^;"]+)/, (match) => {
     replaced = true;
     return /\bblob:/.test(match) ? match : `${match.trimEnd()} blob:`;
   });
   if (!replaced) throw new Error('Expected font-src CSP directive in src/renderer/index.html');
+  if (googleClientId) {
+    for (const [directive, sources] of Object.entries(GOOGLE_CSP)) out = addCspSources(out, directive, sources);
+  }
   return out;
 }
 
-async function build({ web = false, minify = false, proOpen = false } = {}) {
+// A Web OAuth client id is public, but it ends up in code: accept only its shape.
+function checkGoogleClientId(id) {
+  if (id && !/^[A-Za-z0-9._-]{1,200}$/.test(id)) throw new Error('STUDYNOTES_WEB_GOOGLE_CLIENT_ID does not look like a Google client id');
+  return id || '';
+}
+
+async function build({ web = false, minify = false, proOpen = false, googleClientId = '', outDir = null } = {}) {
   const outName = web ? 'dist-web' : 'dist';
-  const dist = path.join(root, outName);
+  const dist = outDir ? path.resolve(outDir) : path.join(root, outName);
+  googleClientId = web ? checkGoogleClientId(googleClientId) : '';
 
   fs.rmSync(dist, { recursive: true, force: true });
   fs.mkdirSync(dist, { recursive: true });
@@ -57,6 +92,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
     define: web ? {
       __STUDYNOTES_VERSION__: JSON.stringify(pkg.version),
       __STUDYNOTES_PRO_OPEN__: JSON.stringify(Boolean(proOpen)),
+      __STUDYNOTES_WEB_GOOGLE_CLIENT_ID__: JSON.stringify(googleClientId),
     } : undefined,
     logLevel: 'warning',
   });
@@ -64,7 +100,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   if (!fs.existsSync(path.join(dist, 'app.css'))) fs.writeFileSync(path.join(dist, 'app.css'), '');
   const indexSrc = path.join(root, 'src', 'renderer', 'index.html');
   const indexDst = path.join(dist, 'index.html');
-  if (web) fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8')));
+  if (web) fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8'), { googleClientId }));
   else fs.copyFileSync(indexSrc, indexDst);
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
@@ -80,7 +116,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
     const src = path.join(pdfjs, dir);
     if (fs.existsSync(src)) fs.cpSync(src, path.join(dist, dir), { recursive: true });
   }
-  console.log(`built ${outName}/`);
+  console.log(`built ${outDir ? dist : outName + '/'}${googleClientId ? ' (Google Drive sync on)' : ''}`);
 }
 
 module.exports = { build, rewriteWebIndexHtml };
@@ -90,5 +126,6 @@ if (require.main === module) {
     web: process.argv.includes('--web'),
     minify: process.argv.includes('--minify'),
     proOpen: process.argv.includes('--pro-open') || process.env.STUDYNOTES_WEB_PRO_OPEN === '1',
+    googleClientId: (process.env.STUDYNOTES_WEB_GOOGLE_CLIENT_ID || '').trim(),
   }).catch((err) => { console.error(err); process.exit(1); });
 }

@@ -33,3 +33,16 @@ The plan does not touch the filesystem. Next, wire it into the desktop and
 Android adapters. Recheck destination availability when applying the plan,
 and handle rollback or recovery if the second rename fails. Verify the
 case-only path on both platforms before replacing the existing library logic.
+
+## 2026-12-06 — Google Drive sync in the web build
+
+The web build syncs with Google Drive when built with
+`STUDYNOTES_WEB_GOOGLE_CLIENT_ID`. Sign-in uses Google Identity Services
+(token model, `drive.file`), tokens stay in memory, and the shared engine and
+Drive client (`src/core/sync.js`, `src/core/drive.js`) keep the desktop's
+folder layout. The desktop-only `PDF/` and `Backups/` folders are skipped.
+Setup in Google Cloud, the same-project requirement and open points:
+[web-sync.md](web-sync.md).
+
+For Capacitor, GIS pop-ups do not work in the WebView: a native sign-in
+plugin must provide the same token provider interface.

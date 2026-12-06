@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Web build: Google Drive sync with the same Drive folders as the desktop, when the build has a Google web client id (see docs/web-sync.md). Sign-in uses Google Identity Services; tokens stay in memory.
+
 - Beta and release candidate builds can update to newer test or stable releases. Stable builds only receive stable updates.
 
 - Text boxes have H1–H3 paragraph styles. The Contents sidebar lists those headings and each imported PDF outline, lets you add another PDF, and inserts a linked contents page you can update after edits or reordering.

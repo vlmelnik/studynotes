@@ -18,6 +18,9 @@ const { PDFDocument } = require('pdf-lib');
 const { check, errors, finish } = require('./harness/report');
 const { at } = require('./harness/page');
 const { exitsWithRunner } = require('./harness/orphan-check');
+const { build } = require('../../scripts/build');
+const { FakeDriveApi } = require('../fake-drive-api');
+const { DriveRemote } = require('../../src/core/drive');
 
 async function readDownloadedPdf(download) {
   if (!download) return { pageCount: 0, text: '' };
@@ -173,6 +176,133 @@ function makePng(width, height, [r, g, b, a]) {
   ]);
 }
 
+// Google Identity Services stand-in: hands out one fixed token per request.
+const FAKE_TOKEN = 'fake-web-access-token';
+const FAKE_GIS = `(() => {
+  window.__gis = { requests: [] };
+  window.google = { accounts: { oauth2: { initTokenClient(cfg) {
+    window.__gis.config = { client_id: cfg.client_id, scope: cfg.scope };
+    return { requestAccessToken(opts) {
+      window.__gis.requests.push(opts || {});
+      setTimeout(() => cfg.callback({ access_token: ${JSON.stringify(FAKE_TOKEN)}, expires_in: 3600, scope: cfg.scope, token_type: 'Bearer' }), 10);
+    } };
+  } } } };
+})();`;
+// FakeDriveApi reads these request headers by their canonical spelling.
+const DRIVE_HEADERS = { 'content-type': 'Content-Type', 'content-range': 'Content-Range', 'x-upload-content-length': 'X-Upload-Content-Length', 'x-upload-content-type': 'X-Upload-Content-Type', authorization: 'Authorization' };
+
+// A second web build with a fake client id, served from its own origin. The
+// GIS script and the Drive API are answered by route interception, so the
+// page's real CSP, CORS handling and fetch code run unchanged.
+async function driveSyncSection(browser, tmp) {
+  const clientId = 'fake-web-client.apps.googleusercontent.com';
+  const dist = path.join(tmp, 'dist-web-sync');
+  await build({ web: true, outDir: dist, googleClientId: clientId });
+  const { server, url } = await startStaticServer(dist);
+  const drive = new FakeDriveApi();
+  let gisLoads = 0;
+  const unauthorized = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  try {
+    const page = await context.newPage();
+    const consoleErrors = [];
+    page.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
+    page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    await context.route('https://accounts.google.com/**', (route) => {
+      if (new URL(route.request().url()).pathname !== '/gsi/client') return route.abort();
+      gisLoads++;
+      return route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_GIS });
+    });
+    await context.route('https://www.googleapis.com/**', async (route) => {
+      const req = route.request();
+      const cors = {
+        'access-control-allow-origin': url,
+        'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE',
+        'access-control-allow-headers': 'authorization, content-type, content-range, x-upload-content-length, x-upload-content-type',
+        'access-control-expose-headers': 'location, range',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const headers = {};
+      for (const [k, v] of Object.entries(req.headers())) headers[DRIVE_HEADERS[k] || k] = v;
+      if (headers.Authorization !== `Bearer ${FAKE_TOKEN}`) {
+        unauthorized.push(`${req.method()} ${req.url()}`);
+        return route.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: '{"error":{"message":"no token"}}' });
+      }
+      const res = await drive.fetch(req.url(), { method: req.method(), headers, body: req.postDataBuffer() || undefined });
+      const out = { ...cors };
+      res.headers.forEach((v, k) => { out[k] = v; });
+      return route.fulfill({ status: res.status, headers: out, body: Buffer.from(await res.arrayBuffer()) });
+    });
+
+    await page.goto(url + '/index.html', { waitUntil: 'load' });
+    await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+    const agree = page.locator('.modal-actions .btn-primary', { hasText: 'Accept and continue' });
+    if (await agree.isVisible().catch(() => false)) {
+      await agree.click();
+      await page.waitForSelector('.modal-backdrop', { state: 'detached', timeout: 10000 });
+    }
+    const boot = await page.evaluate(() => ({
+      driveSync: window.__app.info.capabilities.driveSync,
+      cloudBtn: !!document.querySelector('.cloud-btn'),
+      gis: !!window.google,
+    }));
+    check('drive: with a client id the sync UI shows and Google loads only on sign-in',
+      boot.driveSync === true && boot.cloudBtn && !boot.gis && gisLoads === 0, JSON.stringify({ ...boot, gisLoads }));
+
+    const rel = await page.evaluate(async () => {
+      const r = await window.api.createNotebook('', { title: 'Synced in Browser', paper: 'lined', pageCount: 1 });
+      const nb = await window.api.readNotebook(r);
+      await window.api.writePage(r, nb.pages[0].id, { strokes: [], items: [], texts: [{ id: 't1', x: 20, y: 20, w: 200, h: 30, text: 'Hello Drive' }] });
+      window.__app.showSettings('sync');
+      return r;
+    });
+    await page.locator('.drive-field button', { hasText: 'Sign in with Google' }).click();
+    await page.locator('.drive-account', { hasText: 'student@example.com' }).waitFor({ timeout: 10000 });
+    const signIn = await page.evaluate(() => ({ config: window.__gis.config, requests: window.__gis.requests, advanced: !!document.querySelector('.own-client') }));
+    check('drive: sign-in through GIS asks for drive.file only and shows the Drive account',
+      gisLoads === 1 && signIn.config.client_id === clientId && signIn.config.scope === 'https://www.googleapis.com/auth/drive.file'
+        && signIn.requests.length === 1 && signIn.requests[0].prompt === 'select_account' && !signIn.advanced,
+      JSON.stringify(signIn));
+
+    await page.locator('.drive-field button', { hasText: 'Sync now' }).click();
+    await page.waitForFunction(() => /^Synced /.test((document.querySelector('.cloud-label') || {}).textContent || ''), null, { timeout: 15000 })
+      .catch(() => {});
+    const uploaded = drive.byPath(`${rel}/notebook.json`);
+    const folders = drive.live().filter((f) => f.mimeType === 'application/vnd.google-apps.folder').map((f) => drive.folderPath(f.id));
+    const pageFile = drive.live().find((f) => (drive.pathOf(f) || '').startsWith(`${rel}/pages/`));
+    check('drive: Sync now uploads the notebook into the desktop folder layout, without PDF/ or Backups/',
+      !!uploaded && !!pageFile && /Hello Drive/.test(pageFile.bytes.toString())
+        && folders.includes(`StudyNotes Library/Sync data (do not edit)/${rel}`)
+        && !folders.some((f) => /\/(PDF|Backups)$/.test(f)),
+      JSON.stringify(folders));
+
+    // Another device adds a notebook on Drive; the next sync brings it in.
+    const other = new DriveRemote({ auth: { getAccessToken: async () => FAKE_TOKEN }, fetch: drive.fetch, state: {}, sleep: async () => {} });
+    for (const f of drive.live().filter((x) => (drive.pathOf(x) || '').startsWith(rel + '/'))) {
+      await other.upload('From Desktop/' + drive.pathOf(f).slice(rel.length + 1), f.bytes);
+    }
+    const second = await page.evaluate(async () => {
+      const summary = await window.api.cloudSync();
+      const listed = (await window.api.list('')).notebooks.map((n) => n.path).sort();
+      const nb = await window.api.readNotebook('From Desktop');
+      const pages = await window.api.readPages('From Desktop');
+      // (the automatic first sync may have fetched it already: check the result, not the count)
+      return { errors: summary && summary.errors, listed, text: pages[nb.pages[0].id].texts[0].text };
+    });
+    check('drive: a notebook from another device arrives with its pages',
+      !!second.errors && second.errors.length === 0 && second.listed.includes('From Desktop') && second.text === 'Hello Drive',
+      JSON.stringify(second));
+
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+    check('drive: no token in local or session storage and every Drive request carried the token',
+      !stored.includes(FAKE_TOKEN) && unauthorized.length === 0, JSON.stringify({ stored, unauthorized }));
+    check('drive: zero console errors (CSP allows GIS and the Drive API)', consoleErrors.length === 0, JSON.stringify(consoleErrors));
+  } finally {
+    await context.close();
+    await new Promise((r) => server.close(r));
+  }
+}
+
 if (process.argv[2] === '--chromium-driver') {
   // The IPC channel closes even when the runner is hard-killed. Exiting
   // here runs Playwright's process-tree cleanup for any launched Chromium.
@@ -237,6 +367,13 @@ if (process.argv[2] === '--chromium-driver') {
         && bootInfo.pro && bootInfo.pro.pro === false && bootInfo.pro.reason === 'no key',
       JSON.stringify(bootInfo)
     );
+    const noSyncUi = await ed(() => ({
+      cloudBtn: !!document.querySelector('.cloud-btn'),
+      gis: !!document.querySelector('script[src*="accounts.google.com"]'),
+      csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
+    }));
+    check('drive: without a client id the sync UI is hidden and Google is not allowed or loaded',
+      !noSyncUi.cloudBtn && !noSyncUi.gis && !/google/.test(noSyncUi.csp), JSON.stringify(noSyncUi));
 
     // ---------- 2. Create and open a notebook ----------
     const rel = await ed(async () => {
@@ -795,6 +932,9 @@ if (process.argv[2] === '--chromium-driver') {
 
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
+
+    // ---------- 10. Google Drive sync: client id, fake GIS and fake Drive ----------
+    await driveSyncSection(browser, tmp);
   } finally {
     if (session) await session.close();
     await new Promise((r) => server.close(r));
