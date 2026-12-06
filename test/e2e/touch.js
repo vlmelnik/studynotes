@@ -130,8 +130,8 @@ const { launch } = require('./harness/app');
       const b = await addPage.boundingBox();
       return [b.x + b.width / 2, b.y + b.height / 2];
     };
-    const endBtn = await buttonCenter();
-    await win.waitForFunction(([x, y]) => document.elementFromPoint(x, y)?.closest('.page-end-btn'), endBtn);
+    const [x, y] = await buttonCenter();
+    await win.waitForFunction(([x, y]) => document.elementFromPoint(x, y)?.closest('.page-end-btn'), [x, y]);
     await ed(() => {
       const btn = document.querySelector('.page-end-btn');
       window.addPageEvents = [];
@@ -139,13 +139,13 @@ const { launch } = require('./harness/app');
         btn.addEventListener(type, (e) => window.addPageEvents.push(`${e.type}:${e.pointerType}`), { once: true });
       }
     });
-    await touch('touchStart', [endBtn]);
-    await win.waitForFunction(() => window.addPageEvents.includes('pointerdown:touch'));
-    await lift();
+    // Let Chromium synthesize the full tap, including the button's activation.
+    await cdp.send('Input.synthesizeTapGesture', { x, y, gestureSourceType: 'touch' });
     await win.waitForFunction((count) => window.__app.active.pages.length > count, endBefore, { timeout: 1000 }).catch(() => {});
     const endAfter = await ed(() => window.__app.active.pages.length);
     const addPageEvents = await ed(() => window.addPageEvents);
-    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1, `pages ${endBefore} → ${endAfter}, events ${addPageEvents.join(', ')}`);
+    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1 && addPageEvents.includes('pointerdown:touch'),
+      `pages ${endBefore} → ${endAfter}, events ${addPageEvents.join(', ')}`);
 
     await addPage.scrollIntoViewIfNeeded();
     const first = await buttonCenter();
