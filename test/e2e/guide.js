@@ -79,7 +79,10 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     check('locked Pro topics show the Pro tag and a way to enter a key',
       await topic.locator('.pro-tag').isVisible() && await topic.getByRole('button', { name: 'Get StudyNotes Pro' }).isVisible());
     await topic.getByRole('button', { name: 'Get StudyNotes Pro' }).click();
-    check('the Pro button opens About and focuses the key', await settings.getByLabel('StudyNotes Pro key')
+    const pro = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
+    check('the guide opens the Pro showcase', await pro.isVisible());
+    await pro.getByRole('button', { name: 'I have a key', exact: true }).click();
+    check('I have a key opens About and focuses the key', await settings.getByLabel('StudyNotes Pro key')
       .evaluate((el) => el === document.activeElement));
     await settings.getByRole('button', { name: 'Done' }).click();
     await ed(() => window.__app.openGuide('ai'));

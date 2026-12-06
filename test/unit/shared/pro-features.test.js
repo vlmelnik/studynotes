@@ -16,3 +16,9 @@ test('Pro features: unique ids, a name and a line each, all in Russian too', () 
     assert.ok(words[f.what], `RU: ${f.what}`);
   }
 });
+
+test('every Pro feature has a distinct icon id', () => {
+  const icons = PRO_FEATURES.map((f) => f.icon);
+  for (const id of icons) assert.match(id, /^[a-z][a-zA-Z]*$/);
+  assert.strictEqual(new Set(icons).size, PRO_FEATURES.length);
+});
