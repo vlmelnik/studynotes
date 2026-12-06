@@ -34,11 +34,18 @@ process.stdin.on('end', async () => {
   const flags = `flags: strict=${args.includes('--strict-mcp-config')} blocked=${(opt('--disallowedTools') || '').includes('Bash')} allowed=${(opt('--allowedTools') || '').split(',').length} prompt-file=${fs.existsSync(opt('--append-system-prompt-file') || '')}`;
   if (/Study session "/.test(prompt)) {
     const lines = (prompt.split('Material (')[1] || '').split('\n').filter((l) => /^\[/.test(l));
-    const ref = (/^\[(a\d+)\] \((?:region|page|window)/m.exec(prompt) || [])[1];
+    const picLine = lines.find((l) => /^\[(a\d+)\] \((?:region|page|window)/.test(l) && !/\(text source\)/.test(l))
+      || lines.find((l) => /^\[(a\d+)\] \((?:region|page|window)/.test(l));
+    const ref = picLine ? (/^\[(a\d+)\]/.exec(picLine) || [])[1] : null;
+    const textMarks = lines.filter((l) => /\(text source\)/.test(l)).length;
+    const picMarks = lines.filter((l) => /\(picture\)/.test(l)).length;
+    const explicit = /never insert it as an image/.test(prompt);
     const path = (/path: ([^)]+)\)/.exec(prompt) || [])[1];
     const page = Number((/at page (\d+)/.exec(prompt) || [])[1]);
-    const r = text(await rpc('tools/call', { name: 'write_notes', arguments: { notebook: path, page, place: 'next_page', blocks: [{ type: 'heading', level: 1, text: 'Study notes' }, { type: 'image', ref, caption: 'from the session' }] } }));
-    out({ type: 'assistant', message: { content: [{ type: 'text', text: `study: images=${content.filter((b) => b.type === 'image').length} lines=${lines.length} wishes=${/The user's wishes: focus on formulas/.test(prompt)} ${r}` }] } });
+    const blocks = [{ type: 'heading', level: 1, text: 'Study notes' }];
+    if (ref) blocks.push({ type: 'image', ref, caption: 'from the session' });
+    const r = text(await rpc('tools/call', { name: 'write_notes', arguments: { notebook: path, page, place: 'next_page', blocks } }));
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `study: images=${content.filter((b) => b.type === 'image').length} lines=${lines.length} wishes=${/The user's wishes: focus on formulas/.test(prompt)} textMarks=${textMarks} picMarks=${picMarks} explicit=${explicit} ${r}` }] } });
   } else if (/transcript test/.test(prompt)) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + ((/fake transcript: [^\n]+/.exec(prompt) || ['nothing'])[0]) }] } });
   } else if (/picture test/.test(prompt)) {

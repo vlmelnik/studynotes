@@ -1,11 +1,11 @@
 // Study session in the main window: the start dialog, and at the end the
 // review of what was collected – then Claude files it into the notebook as
 // nicely laid-out notes, or StudyNotes lays it out itself (no AI).
-import { h, modal, toast } from './ui.js';
+import { h, modal, toast, shortcutKey } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { uid } from './tools.js';
-import { groups, forPrompt, removeItem } from '../shared/capture-session.js';
+import { groups, itemRole, removeItem, setRole, setAllRoles, studyPrompt } from '../shared/capture-session.js';
 import { layoutNotes, notesStyle } from '../shared/notes-layout.js';
 import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
 import { micButton } from './dictation.js';
@@ -46,36 +46,129 @@ const fileName = (it) => `${it.kind}-${it.id}.png`;
 
 /** The session came back: show what was collected, then file it. */
 export async function reviewStudy(app, st) {
-  let session = { topic: st.topic, prompt: st.prompt, startedAt: Date.now() - st.summary.minutes * 60000, items: st.items };
+  const mins = st.summary && Number.isFinite(st.summary.minutes) ? st.summary.minutes : 0;
+  let session = { topic: st.topic || '', prompt: st.prompt || '', startedAt: Date.now() - mins * 60000, items: (st.items || []).map((it) => ({ ...it })) };
   const urls = [];
+  const objUrls = new Map(); // hash -> blob URL
   const bytes = new Map(); // hash -> Uint8Array
-  const pic = async (hash) => { if (!bytes.has(hash)) bytes.set(hash, new Uint8Array(await window.api.studyImage(hash))); return bytes.get(hash); };
+  const preset = st.images || null;
+  const decodePreset = (v) => {
+    if (v instanceof Uint8Array) return v;
+    if (v instanceof ArrayBuffer) return new Uint8Array(v);
+    if (Array.isArray(v)) return new Uint8Array(v);
+    if (typeof v === 'string') return Uint8Array.from(atob(v), (c) => c.charCodeAt(0));
+    return null;
+  };
+  const pic = async (hash) => {
+    if (!bytes.has(hash)) {
+      const fromPreset = preset && (preset instanceof Map ? preset.get(hash) : preset[hash]);
+      const data = fromPreset ? decodePreset(fromPreset) : null;
+      bytes.set(hash, data || new Uint8Array(await window.api.studyImage(hash)));
+    }
+    return bytes.get(hash);
+  };
+  const picUrl = async (hash) => {
+    if (!objUrls.has(hash)) {
+      const u = URL.createObjectURL(new Blob([await pic(hash)], { type: 'image/png' }));
+      urls.push(u);
+      objUrls.set(hash, u);
+    }
+    return objUrls.get(hash);
+  };
+  const ed = await openFor(app, st.rel);
+  const canAI = !!(ed && ed.aiPanel.ready() && ed.aiPanel.isChat);
   const topic = { value: st.topic };
   const wish = wishesField(app, st.prompt, 'Wishes for the notes');
   const prompt = wish.ta;
+  const countEl = h('div', { class: 'hint' });
+  const allTextBtn = canAI ? h('button', { type: 'button', class: 'btn study-all-text', onclick: () => { session = setAllRoles(session, 'text'); syncRoles(); } }, 'All as text') : null;
+  const allPicBtn = canAI ? h('button', { type: 'button', class: 'btn study-all-pic', onclick: () => { session = setAllRoles(session, 'picture'); syncRoles(); } }, 'All as pictures') : null;
+  const roleAll = canAI ? h('div', { class: 'study-role-all' }, allTextBtn, allPicBtn) : null;
+  const roleHint = canAI ? h('div', { class: 'hint study-role-hint' }, 'Text pictures are read by the AI and become text in your notes; pictures are inserted as pictures.') : null;
   const list = h('div', { class: 'study-items' });
+  const applyTileRole = (tile, role) => {
+    const isText = role === 'text';
+    tile.classList.toggle('is-text', isText);
+    tile.dataset.role = role;
+    const sw = tile.querySelector('.study-role');
+    if (sw) {
+      sw.setAttribute('aria-pressed', String(isText));
+      sw.title = isText
+        ? tr('Read as text source – click or press T to insert as picture')
+        : tr('Insert as picture – click or press T to use as text source');
+      const ic = sw.querySelector('.study-role-ic');
+      const lb = sw.querySelector('.study-role-label');
+      if (ic) ic.innerHTML = icon(isText ? 'text' : 'image', 13);
+      if (lb) lb.textContent = isText ? tr('Text') : tr('Picture');
+    }
+  };
+  const syncRoles = () => {
+    countEl.textContent = `${session.items.length} ${tr('items')} · ${mins} min`;
+    const pics = session.items.filter((it) => it.image);
+    const hasPics = pics.length > 0;
+    if (roleAll) roleAll.hidden = !hasPics;
+    if (roleHint) roleHint.hidden = !hasPics;
+    if (!canAI) return;
+    if (allTextBtn && allPicBtn) {
+      allTextBtn.classList.toggle('active', hasPics && pics.every((it) => itemRole(it) === 'text'));
+      allPicBtn.classList.toggle('active', hasPics && pics.every((it) => itemRole(it) === 'picture'));
+    }
+    const byId = new Map(pics.map((it) => [it.id, itemRole(it)]));
+    for (const tile of list.querySelectorAll('.study-item.pic')) {
+      const role = byId.get(tile.dataset.id);
+      if (role) applyTileRole(tile, role);
+    }
+  };
+  const toggleRole = (id) => {
+    const cur = session.items.find((x) => x.id === id);
+    if (!cur || !cur.image) return;
+    session = setRole(session, id, itemRole(cur) === 'text' ? 'picture' : 'text');
+    syncRoles();
+  };
   const draw = () => {
     list.replaceChildren(...groups(session).map((g) => h('div', { class: 'study-group' },
       h('div', { class: 'study-group-title no-i18n' }, g.label),
       h('div', { class: 'study-group-items' }, ...g.items.map((it) => {
-        const rm = h('button', { class: 'icon-btn study-rm', title: tr('Leave out'), 'aria-label': `${tr('Leave out')} ${it.id}`, html: icon('close', 12), onclick: () => { session = removeItem(session, it.id); draw(); } });
+        const rm = h('button', {
+          type: 'button', class: 'icon-btn study-rm', title: tr('Leave out'), 'aria-label': `${tr('Leave out')} ${it.id}`,
+          html: icon('close', 12),
+          onclick: (e) => { e.stopPropagation(); session = removeItem(session, it.id); draw(); },
+        });
         if (it.image) {
           const img = h('img', { alt: it.kind });
-          pic(it.image.hash).then((b) => { const u = URL.createObjectURL(new Blob([b], { type: 'image/png' })); urls.push(u); img.src = u; }, () => {});
-          return h('div', { class: 'study-item pic', dataset: { id: it.id } }, img, rm);
+          picUrl(it.image.hash).then((u) => { img.src = u; }, () => {});
+          if (!canAI) return h('div', { class: 'study-item pic', dataset: { id: it.id } }, img, rm);
+          const sw = h('button', {
+            type: 'button', class: 'study-role',
+            onclick: (e) => { e.stopPropagation(); toggleRole(it.id); },
+          }, h('span', { class: 'study-role-ic' }), h('span', { class: 'study-role-label' }));
+          const tile = h('div', {
+            class: 'study-item pic can-role', tabindex: '0', dataset: { id: it.id },
+            onclick: () => { tile.focus(); toggleRole(it.id); },
+            onkeydown: (e) => {
+              if (e.target === rm) return;
+              if (!e.ctrlKey && !e.metaKey && !e.altKey && shortcutKey(e) === 't') {
+                e.preventDefault(); e.stopPropagation(); toggleRole(it.id);
+              } else if (e.target === tile && (e.key === ' ' || e.key === 'Enter')) {
+                e.preventDefault(); e.stopPropagation(); toggleRole(it.id);
+              }
+            },
+          }, img, sw, rm);
+          applyTileRole(tile, itemRole(it));
+          return tile;
         }
         return h('div', { class: `study-item txt${it.kind === 'note' ? ' note' : ''} no-i18n`, dataset: { id: it.id } }, h('span', {}, (it.text || '').slice(0, 280)), rm);
       })))));
     if (!session.items.length) list.append(h('div', { class: 'hint' }, 'Nothing was collected.'));
+    syncRoles();
   };
   draw();
-  const ed = await openFor(app, st.rel);
-  const canAI = !!(ed && ed.aiPanel.ready() && ed.aiPanel.isChat);
   const dlg = modal({
     title: 'Study session – file into the notebook', width: 760,
     body: h('div', { class: 'study-review' },
-      h('div', { class: 'hint' }, `${session.items.length} ${tr('items')} · ${st.summary.minutes} min`),
+      h('div', { class: 'study-head' }, countEl, roleAll),
       wish.el,
+      roleHint,
       list,
       canAI ? null : h('small', { class: 'hint wrap' }, 'For notes written by Claude, set up the AI assistant with Claude Code (Settings → AI assistant). Without it StudyNotes lays the material out as it is.')),
     actions: [
@@ -117,16 +210,7 @@ async function withClaude(ed, session, topic, prompt, pic) {
   await panel.addFiles(await Promise.all(pics.map(async (it) => new File([await pic(it.image.hash)], fileName(it), { type: 'image/png' }))));
   const added = panel.files.slice(before);
   const ids = new Map(pics.map((it, i) => [it.id, added[i] && added[i].id]));
-  let material = forPrompt(session).text;
-  for (const [cid, aid] of ids) if (aid) material = material.replace(new RegExp(`^\\[${cid}\\]`, 'm'), `[${aid}]`);
-  panel.input.value = `Study session "${topic || ed.doc.nb.title}" – turn the material below into well-structured, nicely laid-out study notes in this notebook with write_notes, `
-    + 'starting on the next empty page (place "next_page"). Order it by theme, not by where it came from: a level-1 heading with the topic, sections, key terms in bold, definitions, '
-    + 'formulas as formula blocks, and a box with the main points at the end. '
-    + 'Look at every picture: a screenshot that is mostly text becomes text in the notes (transcribe it, no image); a graph, diagram, figure or photo goes in as an image block with its id '
-    + 'and a short, relevant caption (remove_background: true when it sits on a plain page background). '
-    + 'Leave out repeats and things that do not belong to the topic.'
-    + (prompt ? `\nThe user's wishes: ${prompt}` : '')
-    + `\n\nMaterial (${session.items.length} items; [id] (kind, source) content):\n${material}`;
+  panel.input.value = studyPrompt(session, { topic: topic || ed.doc.nb.title, prompt, ids });
   await panel.sendChat();
 }
 

@@ -126,9 +126,99 @@ function png(w, hh) {
   await win.locator('.modal').getByRole('button', { name: 'Claude writes the notes' }).click();
   await win.waitForFunction(() => /study: images=/.test(document.querySelector('.chat-msg.assistant')?.textContent || '') && !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 30000 });
   const reply = await win.locator('.chat-msg.assistant').last().textContent();
-  check('Claude gets the picture as an attachment, the material and the wishes', /study: images=1 lines=2 wishes=true/.test(reply), reply);
+  check('Claude gets the picture as an attachment, the material and the wishes', /study: images=1 lines=2 wishes=true textMarks=0 picMarks=0 explicit=false/.test(reply), reply);
   const filed = await ed(() => { const e = window.__app.active; return e.pages.map((p) => e.pageData(p.id).items.filter((i) => i.type === 'img').length); });
   check('Claude placed the captured picture in the notebook', filed.reduce((a, b) => a + b, 0) === 1 && filed[0] === 0, JSON.stringify(filed));
+
+  // ---- session 3: review fed via test API – Picture vs Text roles ----
+  const imgA = png(240, 160).toString('base64');
+  const imgB = png(260, 180).toString('base64');
+  const feedReview = () => ed(async ([a, b]) => {
+    const rel = window.__app.active.rel;
+    await window.__app.reviewStudy({
+      topic: 'Optics', prompt: '', rel, summary: { minutes: 2 },
+      items: [
+        { id: 'c1', kind: 'region', at: 1000, app: 'Chrome', title: 'Optics', url: null, text: null, image: { hash: '11111111111111111111', width: 240, height: 160 }, count: 1 },
+        { id: 'c2', kind: 'region', at: 2000, app: 'Chrome', title: 'Optics', url: null, text: null, image: { hash: '22222222222222222222', width: 260, height: 180 }, count: 1 },
+      ],
+      images: { '11111111111111111111': a, '22222222222222222222': b },
+    });
+    return true;
+  }, [imgA, imgB]);
+
+  // Without AI: no switch, no All-as buttons, no role hint
+  await ed(() => { window.__app.settings.ai = { enabled: false }; });
+  await feedReview();
+  await win.locator('.study-review').waitFor({ timeout: 10000 });
+  await win.waitForFunction(() => [...document.querySelectorAll('.study-item.pic img')].every((i) => i.src.startsWith('blob:')) && document.querySelectorAll('.study-item.pic img').length === 2);
+  check('without AI: Picture/Text switch, header buttons and role hint are hidden',
+    await win.locator('.study-role').count() === 0
+    && await win.locator('.study-all-text').count() === 0
+    && await win.locator('.study-all-pic').count() === 0
+    && await win.locator('.study-role-hint').count() === 0);
+  await win.locator('.modal').getByRole('button', { name: 'Discard' }).click();
+  await win.waitForFunction(() => document.querySelectorAll('.study-review').length === 0);
+
+  // With AI: default Picture, click toggle, keyboard T toggle, All as text / All as pictures, sent prompt marks
+  await ed(() => { window.__app.settings.ai = { enabled: true, via: 'claudecode' }; });
+  await feedReview();
+  await win.locator('.study-review').waitFor({ timeout: 10000 });
+  await win.waitForFunction(() => [...document.querySelectorAll('.study-item.pic img')].every((i) => i.src.startsWith('blob:')) && document.querySelectorAll('.study-item.pic img').length === 2);
+  const tile1 = win.locator('.study-item.pic[data-id="c1"]');
+  const tile2 = win.locator('.study-item.pic[data-id="c2"]');
+  const roles = () => win.evaluate(() => [...document.querySelectorAll('.study-item.pic')].map((el) => ({
+    id: el.dataset.id, role: el.dataset.role, isText: el.classList.contains('is-text'),
+    label: el.querySelector('.study-role-label')?.textContent, pressed: el.querySelector('.study-role')?.getAttribute('aria-pressed'),
+  })));
+  const initRoles = await roles();
+  check('with AI: switches default to Picture, header buttons and hint are shown',
+    initRoles.length === 2 && initRoles.every((r) => r.role === 'picture' && !r.isText && r.label === 'Picture' && r.pressed === 'false')
+    && await win.locator('.study-review').getByRole('button', { name: 'All as text' }).count() === 1
+    && await win.locator('.study-review').getByRole('button', { name: 'All as pictures' }).count() === 1
+    && /Text pictures are read by the AI/.test(await win.locator('.study-role-hint').textContent() || ''), JSON.stringify(initRoles));
+
+  await tile1.locator('.study-role').click();
+  const afterClick = await roles();
+  check('clicking the switch toggles Picture to Text with tint',
+    afterClick[0].role === 'text' && afterClick[0].isText && afterClick[0].label === 'Text' && afterClick[0].pressed === 'true'
+    && afterClick[1].role === 'picture' && !afterClick[1].isText, JSON.stringify(afterClick));
+
+  await tile2.focus();
+  await win.keyboard.press('t');
+  const afterKeyOn = await roles();
+  await win.keyboard.press('t');
+  const afterKeyOff = await roles();
+  check('pressing T on a focused tile toggles it back and forth',
+    afterKeyOn[1].role === 'text' && afterKeyOn[1].isText
+    && afterKeyOff[1].role === 'picture' && !afterKeyOff[1].isText, JSON.stringify({ afterKeyOn, afterKeyOff }));
+
+  await win.locator('.study-review').getByRole('button', { name: 'All as text' }).click();
+  const afterAllText = await roles();
+  await win.locator('.study-review').getByRole('button', { name: 'All as pictures' }).click();
+  const afterAllPic = await roles();
+  check('"All as text" and "All as pictures" switch every picture tile',
+    afterAllText.every((r) => r.role === 'text' && r.isText)
+    && afterAllPic.every((r) => r.role === 'picture' && !r.isText), JSON.stringify({ afterAllText, afterAllPic }));
+
+  await tile1.locator('.study-role').click();
+  const prevReplies = await win.locator('.chat-msg.assistant').count();
+  await win.locator('.modal').getByRole('button', { name: 'Claude writes the notes' }).click();
+  await win.waitForFunction((n) => {
+    const msgs = document.querySelectorAll('.chat-msg.assistant');
+    return msgs.length > n && /study: images=2/.test(msgs[msgs.length - 1].textContent || '') && !msgs[msgs.length - 1].querySelector('.ai-wait');
+  }, prevReplies, { timeout: 30000 });
+  const reply3 = await win.locator('.chat-msg.assistant').last().textContent();
+  const sentPrompt = await ed(() => {
+    const msgs = window.__app.active.aiPanel.chat?.messages || [];
+    const users = msgs.filter((m) => m.role === 'user');
+    return users[users.length - 1]?.text || '';
+  });
+  check('Claude receives both attachments with (text source) and (picture) marks and explicit instructions',
+    /study: images=2 lines=2 wishes=false textMarks=1 picMarks=1 explicit=true/.test(reply3)
+    && /picture 240x160 \(text source\)/.test(sentPrompt)
+    && /picture 260x180 \(picture\)/.test(sentPrompt)
+    && /read it and use its content as source text for the notes; never insert it as an image/.test(sentPrompt),
+    JSON.stringify({ reply3, sentPrompt }));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });
