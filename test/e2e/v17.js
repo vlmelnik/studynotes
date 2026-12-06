@@ -1,5 +1,6 @@
 // End-to-end checks for v1.7 through the real UI.
 // usage: xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e/v17.js
+const { writeScannedPdf } = require('./fixtures/scanned-pdf');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -617,23 +618,8 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
   }
 
   if (sections.includes('L')) {
-    // a scanned PDF: only a picture of text, no text layer
-    const png = await ed(async () => {
-      const cv = document.createElement('canvas'); cv.width = 1240; cv.height = 1754;
-      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
-      await document.fonts.load('400 40px "SN Serif"');
-      g.fillStyle = '#111'; g.font = '400 40px "SN Serif"';
-      g.fillText('Der Mieter zahlt die Kaution für die Wohnung', 120, 300);
-      g.fillText('in drei gleichen Raten bis zum Monatsende.', 120, 370);
-      const b = await new Promise((r) => cv.toBlob(r, 'image/png'));
-      return [...new Uint8Array(await b.arrayBuffer())];
-    });
-    const { PDFDocument } = require('pdf-lib');
-    const doc = await PDFDocument.create();
-    const img = await doc.embedPng(Buffer.from(png));
-    doc.addPage([595, 842]).drawImage(img, { x: 0, y: 0, width: 595, height: 842 });
     const pdfFile = path.join(tmp, 'Scan.pdf');
-    fs.writeFileSync(pdfFile, await doc.save());
+    await writeScannedPdf(ed, pdfFile);
     const ready = await ed(async () => (await window.api.ocrStatus()).installed);
     await ed(async (f) => { const [r] = await window.api.importFiles('', [f]); await window.__app.openNotebook(r); }, pdfFile);
     if (ready) {
