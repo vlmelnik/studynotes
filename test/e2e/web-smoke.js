@@ -34,6 +34,8 @@ async function readDownloadedPdf(download) {
 }
 
 const DIST_WEB = path.resolve(__dirname, '..', '..', 'dist-web');
+// File names the static server answers with damaged bytes (model checks).
+const damagedFiles = new Set();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -81,6 +83,13 @@ function startStaticServer(rootDir) {
         }
         const type = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+        if (damagedFiles.has(path.basename(abs))) {
+          // same size, one byte changed: only the digest can tell
+          const body = fs.readFileSync(abs);
+          body[body.length >> 1] ^= 1;
+          res.end(body);
+          return;
+        }
         fs.createReadStream(abs).pipe(res);
       });
     });
@@ -231,9 +240,10 @@ if (process.argv[2] === '--chromium-driver') {
       platform: window.__app.info.platform,
     }));
     check(
-      'boot: capabilities are all off and Pro defaults to locked (no key)',
+      'boot: only background removal is on and Pro defaults to locked (no key)',
       bootInfo.platform === 'web'
-        && Object.values(bootInfo.caps).every((v) => v === false)
+        && bootInfo.caps.bgRemove === true
+        && Object.entries(bootInfo.caps).every(([k, v]) => k === 'bgRemove' || v === false)
         && bootInfo.pro && bootInfo.pro.pro === false && bootInfo.pro.reason === 'no key',
       JSON.stringify(bootInfo)
     );
@@ -290,6 +300,79 @@ if (process.argv[2] === '--chromium-driver') {
     }]).catch((err) => err.message));
     check('spell: corrects OCR text and its word entries', spelling.lines?.[0]?.text === 'the tenant pays'
       && spelling.lines[0].words[0].text === 'the', JSON.stringify(spelling));
+
+    // ---------- 4b. Background removal in a browser worker = desktop (onnxruntime-node) ----------
+    {
+      const bg = require('../../src/main/bgremove');
+      const { BG_MODEL } = require('../../src/shared/bg-mask');
+      // A coloured subject on a plain background, drawn in the page.
+      const makePicture = () => ed(async () => {
+        const cv = document.createElement('canvas');
+        cv.width = 320; cv.height = 240;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#e9eef4'; ctx.fillRect(0, 0, 320, 240);
+        const grad = ctx.createRadialGradient(140, 100, 10, 160, 120, 80);
+        grad.addColorStop(0, '#ffb347'); grad.addColorStop(1, '#d2561e');
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(160, 120, 75, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = 4; ctx.strokeStyle = '#3a2a20'; ctx.stroke();
+        const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+        return [...new Uint8Array(await blob.arrayBuffer())];
+      });
+      const removeInPage = (png) => ed(async (bytes) => {
+        const t0 = performance.now();
+        try {
+          const out = await window.api.removeBackground(Uint8Array.from(bytes));
+          return { png: [...out], ms: Math.round(performance.now() - t0) };
+        } catch (err) {
+          return { error: String(err && err.message || err) };
+        }
+      }, png);
+      const picture = await makePicture();
+
+      // A damaged model is refused before it reaches the runtime ...
+      damagedFiles.add(BG_MODEL.file);
+      const refused = await removeInPage(picture);
+      damagedFiles.clear();
+      check('bgremove: a damaged model file is refused by its SHA-256 check',
+        /model is missing or damaged/.test(refused.error || ''), JSON.stringify(refused).slice(0, 200));
+
+      // ... and the next request checks the file again and works.
+      const web = await removeInPage(picture);
+      check('bgremove: the page removes the background (onnxruntime-web, WebAssembly)', !web.error && web.png?.length > 8, web.error);
+      if (!web.error) {
+        console.log(`  (page background removal 320x240: ${web.ms} ms)`);
+        const webImg = bg.decodePNG(Buffer.from(web.png));
+        const src = bg.decodePNG(Buffer.from(picture));
+        const alphaAt = (img, x, y) => img.data[(y * img.width + x) * 4 + 3];
+        const meanAlpha = (img, x0, y0, x1, y1) => {
+          let s = 0, n = 0;
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { s += alphaAt(img, x, y); n++; }
+          return s / n;
+        };
+        const corners = [[0, 0], [300, 0], [0, 220], [300, 220]].map(([x, y]) => meanAlpha(webImg, x, y, x + 20, y + 20));
+        const centre = meanAlpha(webImg, 150, 110, 170, 130);
+        check('bgremove: corners transparent, subject opaque, same size',
+          webImg.width === 320 && webImg.height === 240 && corners.every((a) => a < 10) && centre > 245,
+          JSON.stringify({ size: [webImg.width, webImg.height], corners, centre }));
+        const c = (120 * 320 + 160) * 4;
+        check('bgremove: subject keeps its colours',
+          [0, 1, 2].every((k) => webImg.data[c + k] === src.data[c + k]), JSON.stringify([...webImg.data.subarray(c, c + 4)]));
+
+        // The desktop engine on the same picture: the masks agree within a small tolerance.
+        const desktop = bg.decodePNG(await bg.removeBackground(Buffer.from(picture)));
+        await bg.dispose();
+        let sum = 0, max = 0, over = 0;
+        for (let i = 3; i < webImg.data.length; i += 4) {
+          const d = Math.abs(webImg.data[i] - desktop.data[i]);
+          sum += d; if (d > max) max = d; if (d > 8) over++;
+        }
+        const n = webImg.data.length / 4;
+        const meanDiff = sum / n;
+        check('bgremove: page and desktop masks agree (mean |Δalpha| < 1, under 0.5 % of pixels off by more than 8)',
+          meanDiff < 1 && over / n < 0.005, JSON.stringify({ meanDiff: +meanDiff.toFixed(3), max, over }));
+      }
+    }
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');

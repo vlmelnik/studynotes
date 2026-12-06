@@ -71,7 +71,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `addSourceFile` | `rel`, `file` (absolute path) | `{ id, file, name }` | Copies the given PDF into the notebook as an extra source; refuses external PDFs. | later |
 | `pickImages` | none | list of `{ name, bytes }` (empty if cancelled) | Opens an image picker (multi-select) and returns the file contents. | needed |
 | `readImageFile` | `file` (absolute path) | file bytes | Reads an image file from disk; throws if the extension is not an image type. | later |
-| `removeBackground` | `bytes` | image bytes | Removes the background of an image with an offline model run in a worker thread. | later |
+| `removeBackground` | `bytes` | image bytes | Removes the background of an image with an offline model: in a worker thread with onnxruntime-node on the desktop, in a browser worker with onnxruntime-web (WebAssembly) in the web build. | later |
 
 ## Export
 

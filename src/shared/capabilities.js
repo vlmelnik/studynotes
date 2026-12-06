@@ -32,6 +32,11 @@ function desktopCapabilities(platform) {
   };
 }
 
+/** Web / Android build (src/renderer/web-entry.js): what runs in the page so far. */
+function webCapabilities() {
+  return { ...allOffCapabilities(), bgRemove: true };
+}
+
 /** Every capability disabled (used by tests to verify a minimal host). */
 function allOffCapabilities() {
   const out = {};
@@ -45,4 +50,4 @@ function hasCap(info, name) {
   return c ? !!c[name] : true;
 }
 
-module.exports = { CAPABILITY_KEYS, desktopCapabilities, allOffCapabilities, hasCap };
+module.exports = { CAPABILITY_KEYS, desktopCapabilities, webCapabilities, allOffCapabilities, hasCap };

@@ -12,4 +12,5 @@ Modified: weights (Conv/ConvTranspose tensors >= 1024 values) re-encoded as symm
           output (sigmoid mask, first output "output_image") are unchanged.
           sha256 7c3eeb1f367da682a4498c1277740fb5e50459f93c3610657a282d7f9bdfd74c
 
-Runtime:  onnxruntime-node (MIT), https://github.com/microsoft/onnxruntime
+Runtime:  onnxruntime-node (MIT) on the desktop, onnxruntime-web (MIT, WebAssembly) in the
+          web build, https://github.com/microsoft/onnxruntime

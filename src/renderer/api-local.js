@@ -16,6 +16,7 @@ import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 import { createWebSpeller } from './web-spell.js';
+import { createWebBgRemove } from './web-bgremove.js';
 import { readWebAsset } from './web-assets.js';
 
 const { Library } = libraryMod;
@@ -370,11 +371,13 @@ export async function createLocalApi({
   maxBlobBytes = DEFAULT_MAX_BLOB_BYTES,
   pickFiles = defaultPickFiles,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
+  bgRemove = null,
 } = {}) {
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
   const library = new Library(platform);
   const speller = createWebSpeller();
+  let bgRemover = bgRemove; // started on first use
   if (!platform.readOnly) await library.ensureRoot();
 
   const blobs = new BlobUrlStore(platform.fs, {
@@ -685,7 +688,13 @@ export async function createLocalApi({
       return (picked || []).filter((f) => f && f.bytes).map((f) => ({ name: f.name || 'image.png', bytes: toUint8Array(f.bytes) }));
     },
     readImageFile: () => notSupported('readImageFile'),
-    removeBackground: () => notSupported('removeBackground'),
+    // Offline background removal in a browser worker (onnxruntime-web, WebAssembly).
+    // Pro gating happens in the renderer, as on the desktop.
+    removeBackground: (bytes) => {
+      if (!caps.bgRemove) return notSupported('removeBackground');
+      bgRemover ||= createWebBgRemove();
+      return bgRemover.removeBackground(bytes);
+    },
 
     // ---------- Export ----------
     exportPdf: async (rel, pageIds, inline, editorPages) => {
@@ -951,6 +960,7 @@ export async function createLocalApi({
 
   const dispose = () => {
     speller.dispose();
+    bgRemover?.dispose();
     setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);

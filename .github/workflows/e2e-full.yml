@@ -176,6 +176,13 @@ jobs:
           if [ "$failed" -gt 0 ]; then
             exit 1
           fi
+      # The web / Android build in plain Chromium (the runner's Chrome),
+      # including background removal compared against the desktop engine.
+      - name: Web build smoke
+        if: ${{ !cancelled() && (!inputs.suites || contains(inputs.suites, 'web-smoke')) }}
+        run: |
+          npm run build:web
+          timeout --kill-after=30s 480s npm run test:web
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
