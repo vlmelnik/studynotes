@@ -2,7 +2,7 @@
 // Desktop platform adapter: Node fs.promises + crypto under one library root.
 // Behaviour is defined in ./types.js and checked by test/unit/platform/contract.js.
 
-const { promises: fsp, createReadStream } = require('fs');
+const { promises: fsp, createReadStream, createWriteStream } = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
@@ -100,6 +100,81 @@ async function installDownload(tmp, target) {
   }
 }
 
+// Each fs this module made -> its path resolver, so importFrom can hard-link
+// or copy between two roots without reading the file into memory.
+const resolvers = new WeakMap();
+
+// .studynotes archives (yazl / yauzl). `abs` maps this platform's paths;
+// targets and sources are absolute file paths outside the library.
+function createZip(abs, absTarget) {
+  return {
+    create(target) {
+      const yazl = require('yazl');
+      const zip = new yazl.ZipFile();
+      const tmp = target + '.part';
+      const out = createWriteStream(tmp);
+      const done = new Promise((resolve, reject) => {
+        out.on('close', resolve);
+        out.on('error', reject);
+        zip.outputStream.on('error', reject);
+      });
+      zip.outputStream.pipe(out);
+      return {
+        addFile(p, name, { compress = true } = {}) { zip.addFile(abs(p), name, { compress }); },
+        addBytes(bytes, name) { zip.addBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), name); },
+        async finish() {
+          zip.end();
+          await done;
+          await fsp.rename(tmp, target);
+          return { bytes: (await fsp.stat(target)).size };
+        },
+      };
+    },
+
+    async open(source) {
+      const yauzl = require('yauzl');
+      const zip = await new Promise((resolve, reject) => yauzl.open(source, { lazyEntries: true, autoClose: false }, (e, z) => (e ? reject(e) : resolve(z))));
+      const stream = (entry) => new Promise((resolve, reject) => zip.openReadStream(entry, (e, s) => (e ? reject(e) : resolve(s))));
+      let raw;
+      try {
+        raw = await new Promise((resolve, reject) => {
+          const list = [];
+          zip.on('entry', (e) => { list.push(e); zip.readEntry(); });
+          zip.on('end', () => resolve(list));
+          zip.on('error', reject);
+          zip.readEntry();
+        });
+      } catch (err) {
+        zip.close();
+        throw err;
+      }
+      const handles = new WeakMap();
+      const entries = raw.map((e) => { const h = { name: e.fileName }; handles.set(h, e); return h; });
+      return {
+        entries,
+        async read(entry) {
+          const chunks = [];
+          for await (const c of await stream(handles.get(entry))) chunks.push(c);
+          return plainBytes(Buffer.concat(chunks));
+        },
+        async extract(entry, p) {
+          const target = absTarget(p, 'extract');
+          await fsp.mkdir(path.dirname(target), { recursive: true });
+          const rs = await stream(handles.get(entry));
+          await new Promise((resolve, reject) => {
+            const ws = createWriteStream(target);
+            rs.on('error', reject);
+            ws.on('error', reject);
+            ws.on('close', resolve);
+            rs.pipe(ws);
+          });
+        },
+        close() { zip.close(); },
+      };
+    },
+  };
+}
+
 /**
  * @param {string} rootDir  absolute or cwd-relative library folder (need not exist yet)
  * @returns {import('./types').Platform}
@@ -149,7 +224,7 @@ function createNodePlatform(rootDir) {
       await atomicWrite(a, data);
     },
 
-    async list(dir, { directoryStats = true } = {}) {
+    async list(dir, { directoryStats = true, strict = false } = {}) {
       const a = abs(dir);
       let entries;
       try {
@@ -169,7 +244,7 @@ function createNodePlatform(rootDir) {
         }
         let st;
         // (removed meanwhile, or locked / not readable – e.g. a sync placeholder: left out, like the old readdir-only listing did)
-        try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
+        try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (!strict && ['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
         if (!st) continue;
         out.push({ name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs });
       }
@@ -239,7 +314,20 @@ function createNodePlatform(rootDir) {
       if (dst && dst.isDirectory()) throw fsError('EISDIR', `copy '${from}' -> '${to}': target is a folder`);
       await replaceVia(b, (tmp) => fsp.copyFile(a, tmp));
     },
+
+    async importFrom(source, from, to, { link = false } = {}) {
+      const b = absTarget(to, 'importFrom');
+      const resolve = resolvers.get(source);
+      await fsp.mkdir(path.dirname(b), { recursive: true });
+      if (!resolve) { await fsp.writeFile(b, await source.readFile(from)); return; }
+      const a = resolve(from);
+      if (link) {
+        try { await fsp.link(a, b); return; } catch (err) { if (err.code === 'ENOENT') throw err; /* other drive / FAT: copy */ }
+      }
+      await fsp.copyFile(a, b);
+    },
   };
+  resolvers.set(fs, abs);
 
   return {
     fs,
@@ -251,6 +339,8 @@ function createNodePlatform(rootDir) {
     uuid: () => crypto.randomUUID(),
     randomHex,
     now: () => Date.now(),
+    features: { hardLinks: true },
+    zip: createZip(abs, absTarget),
   };
 }
 

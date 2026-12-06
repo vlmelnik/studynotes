@@ -10,9 +10,7 @@ const core = path.resolve(__dirname, '../../../src/core');
 const shared = path.resolve(core, '../shared');
 const purePackages = new Set(['nspell', 'pdf-lib', '@pdf-lib/fontkit']); // Review dependencies before allowing them here.
 const under = (dir, file) => file.startsWith(dir + path.sep);
-// Moved verbatim from src/main; the next commit ports them to the platform adapter.
-const pendingPort = new Set(['backup.js', 'localbackup.js']);
-const coreFiles = fs.readdirSync(core, { recursive: true }).filter((f) => /\.(?:[cm]?js)$/.test(f) && !pendingPort.has(f));
+const coreFiles = fs.readdirSync(core, { recursive: true }).filter((f) => /\.(?:[cm]?js)$/.test(f));
 
 test('src/core only depends on core, shared and approved pure-JS packages', () => {
   assert.ok(coreFiles.includes('library.js'));

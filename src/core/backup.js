@@ -1,118 +1,83 @@
 'use strict';
 // Backup of all notes as one .studynotes file (a zip with a manifest).
 // Import never overwrites anything: it unpacks into a new folder.
+//
+// Needs the platform's zip support (`platform.zip`, src/platform/types.js).
+// Hosts without it (memory / web) report the `backups` capability as off.
 
-const fs = require('fs');
-const fsp = fs.promises;
-const path = require('path');
-const yazl = require('yazl');
-const yauzl = require('yauzl');
+const paths = require('../shared/paths');
 const { BACKUP_VERSION } = require('../shared/format');
 
-async function* walk(dir, base = '') {
-  const entries = await fsp.readdir(dir, { withFileTypes: true });
-  for (const e of entries) {
+function zipOf(platform) {
+  if (!platform.zip) throw new Error('Backups are not available on this platform');
+  return platform.zip;
+}
+
+async function* walk(fs, dir, base = '') {
+  for (const e of await fs.list(dir, { directoryStats: false, strict: true })) {
     const rel = base ? base + '/' + e.name : e.name;
     if (e.name.endsWith('.tmp')) continue;
-    if (e.isDirectory()) yield* walk(path.join(dir, e.name), rel);
-    else if (e.isFile()) yield rel;
+    if (e.dir) yield* walk(fs, paths.join(dir, e.name), rel);
+    else yield rel;
   }
 }
 
-/** Zip the whole library folder. Returns { files, bytes }. */
-function exportLibrary(root, outFile, appVersion, onProgress) {
-  return zipFolder(root, 'library/', outFile, appVersion, onProgress);
+/** Zip the whole library (the platform's root). Returns { files, bytes }. */
+function exportLibrary({ platform, target, appVersion, onProgress }) {
+  return zipFolder(platform, '', 'library/', target, appVersion, onProgress);
 }
 
 /**
  * One notebook as a .studynotes file (same format as a full backup, so
- * "Import notes…" restores it as a new notebook).
+ * "Import notes…" restores it as a new notebook). `name` is the notebook
+ * folder's name in the archive (default: the last segment of `rel`).
  */
-function exportNotebookArchive(notebookDir, outFile, appVersion) {
-  return zipFolder(notebookDir, 'library/' + path.basename(notebookDir) + '/', outFile, appVersion);
+function exportNotebookArchive({ platform, rel, name, target, appVersion }) {
+  const dir = paths.normalize(rel);
+  return zipFolder(platform, dir, 'library/' + (name || paths.basename(dir)) + '/', target, appVersion);
 }
 
-async function zipFolder(root, prefix, outFile, appVersion, onProgress) {
-  const zip = new yazl.ZipFile();
-  const tmp = outFile + '.part';
-  const out = fs.createWriteStream(tmp);
-  const done = new Promise((resolve, reject) => {
-    out.on('close', resolve);
-    out.on('error', reject);
-    zip.outputStream.on('error', reject);
-  });
-  zip.outputStream.pipe(out);
+async function zipFolder(platform, dir, prefix, target, appVersion, onProgress) {
+  const zip = zipOf(platform).create(target);
   let files = 0;
-  for await (const rel of walk(root)) {
+  for await (const rel of walk(platform.fs, dir)) {
     // PDFs and images are already compressed – store them as they are (much faster).
     const compress = !/\.(pdf|png|jpe?g|gif|webp)$/i.test(rel);
-    zip.addFile(path.join(root, rel), prefix + rel, { compress });
+    zip.addFile(paths.join(dir, rel), prefix + rel, { compress });
     files++;
     if (onProgress && files % 50 === 0) onProgress(files);
   }
-  const manifest = { format: 'studynotes-backup', version: BACKUP_VERSION, appVersion, created: new Date().toISOString(), files };
-  zip.addBuffer(Buffer.from(JSON.stringify(manifest, null, 2)), 'manifest.json');
-  zip.end();
-  await done;
-  await fsp.rename(tmp, outFile);
-  return { files, bytes: (await fsp.stat(outFile)).size };
+  const manifest = { format: 'studynotes-backup', version: BACKUP_VERSION, appVersion, created: new Date(platform.now()).toISOString(), files };
+  zip.addBytes(new TextEncoder().encode(JSON.stringify(manifest, null, 2)), 'manifest.json');
+  const { bytes } = await zip.finish();
+  return { files, bytes };
 }
 
-function openZip(file) {
-  return new Promise((resolve, reject) => yauzl.open(file, { lazyEntries: true, autoClose: false }, (e, z) => (e ? reject(e) : resolve(z))));
-}
-
-function readEntries(zip) {
-  return new Promise((resolve, reject) => {
-    const list = [];
-    zip.on('entry', (e) => { list.push(e); zip.readEntry(); });
-    zip.on('end', () => resolve(list));
-    zip.on('error', reject);
-    zip.readEntry();
-  });
-}
-
-function entryStream(zip, entry) {
-  return new Promise((resolve, reject) => zip.openReadStream(entry, (e, s) => (e ? reject(e) : resolve(s))));
-}
-
-async function readManifest(zip, entries) {
-  const m = entries.find((e) => e.fileName === 'manifest.json');
+async function readManifest(zip) {
+  const m = zip.entries.find((e) => e.name === 'manifest.json');
   if (!m) throw new Error('This is not a StudyNotes backup (manifest missing)');
-  const chunks = [];
-  for await (const c of await entryStream(zip, m)) chunks.push(c);
-  const manifest = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const manifest = JSON.parse(new TextDecoder('utf-8', { ignoreBOM: true }).decode(await zip.read(m)));
   if (manifest.format !== 'studynotes-backup') throw new Error('This is not a StudyNotes backup');
   return manifest;
 }
 
 /**
- * Unpack a backup into `destDir` (must not exist yet). Entries that would
- * escape the destination ("zip slip") are rejected.
+ * Unpack a backup into the folder `dest` (must not exist yet; its parent
+ * must). Entries that would escape the destination ("zip slip") are rejected.
  */
-async function importLibrary(zipFile, destDir, onProgress) {
-  const zip = await openZip(zipFile);
+async function importLibrary({ platform, source, dest, onProgress }) {
+  const zip = await zipOf(platform).open(source);
   try {
-    const entries = await readEntries(zip);
-    const manifest = await readManifest(zip, entries);
-    await fsp.mkdir(destDir, { recursive: false });
-    const root = path.resolve(destDir);
+    const manifest = await readManifest(zip);
+    await platform.fs.mkdir(dest);
+    const root = paths.normalize(dest);
     let n = 0;
-    for (const e of entries) {
-      if (!e.fileName.startsWith('library/') || e.fileName.endsWith('/')) continue;
-      const rel = e.fileName.slice('library/'.length);
-      const target = path.resolve(root, rel);
-      if (!target.startsWith(root + path.sep)) throw new Error('Unsafe path in backup: ' + e.fileName);
-      await fsp.mkdir(path.dirname(target), { recursive: true });
-      await new Promise(async (resolve, reject) => {
-        const rs = await entryStream(zip, e).catch(reject);
-        if (!rs) return;
-        const ws = fs.createWriteStream(target);
-        rs.on('error', reject);
-        ws.on('error', reject);
-        ws.on('close', resolve);
-        rs.pipe(ws);
-      });
+    for (const e of zip.entries) {
+      if (!e.name.startsWith('library/') || e.name.endsWith('/')) continue;
+      let target = null;
+      try { target = paths.join(root, e.name.slice('library/'.length)); } catch { /* escapes the library */ }
+      if (target === null || target === root || !paths.isInside(root, target)) throw new Error('Unsafe path in backup: ' + e.name);
+      await zip.extract(e, target);
       n++;
       if (onProgress && n % 50 === 0) onProgress(n);
     }

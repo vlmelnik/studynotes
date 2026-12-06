@@ -76,3 +76,33 @@ test('node: symlinks are not listed (like the existing sync and library code)', 
     assert.deepStrictEqual((await platform.fs.list('')).map((e) => e.name), ['real.txt']);
   } finally { await cleanup(); }
 });
+
+test('node: importFrom hard-links when asked and copies otherwise, across two roots', async (t) => {
+  const a = await makePlatform();
+  const b = await makePlatform();
+  t.after(() => Promise.all([a.cleanup(), b.cleanup()]));
+  assert.strictEqual(b.platform.features.hardLinks, true);
+  await a.platform.fs.writeAtomic('nb/source.pdf', 'pdf');
+  await b.platform.fs.importFrom(a.platform.fs, 'nb/source.pdf', 'snap/linked.pdf', { link: true });
+  await b.platform.fs.importFrom(a.platform.fs, 'nb/source.pdf', 'snap/copied.pdf');
+  assert.strictEqual(fs.statSync(path.join(b.root, 'snap', 'linked.pdf')).nlink, 2);
+  assert.strictEqual(fs.statSync(path.join(b.root, 'snap', 'copied.pdf')).nlink, 1);
+  assert.strictEqual(await b.platform.fs.readText('snap/copied.pdf'), 'pdf');
+  await assert.rejects(b.platform.fs.importFrom(a.platform.fs, 'nb/missing.pdf', 'snap/x.pdf', { link: true }), { code: 'ENOENT' });
+  await assert.rejects(b.platform.fs.importFrom(a.platform.fs, '../x', 'snap/x.pdf'));
+  await assert.rejects(b.platform.fs.importFrom(a.platform.fs, 'nb/source.pdf', '../x.pdf'));
+});
+
+test('node: list leaves out unreadable files, or rejects with strict', async (t) => {
+  const { platform, cleanup } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('d/ok.json', '{}');
+  await platform.fs.writeAtomic('d/locked.json', '{}');
+  const stat = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', async (p, ...rest) => {
+    if (String(p).endsWith('locked.json')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return stat(p, ...rest);
+  });
+  assert.deepStrictEqual((await platform.fs.list('d')).map((e) => e.name), ['ok.json']);
+  await assert.rejects(platform.fs.list('d', { strict: true }), { code: 'EBUSY' });
+});
