@@ -1,0 +1,6 @@
+{
+  "appId": "app.studynotes.inkspike",
+  "appName": "SN Ink Test",
+  "webDir": "www",
+  "android": { "webContentsDebuggingEnabled": true }
+}
