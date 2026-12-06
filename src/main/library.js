@@ -44,7 +44,8 @@ class Library extends CoreLibrary {
   }
 
   importNotebookCopy(dir, parent, title) {
-    return super.importNotebookCopy((target) => fsp.cp(dir, this.abs(target), { recursive: true }), parent, title);
+    const copyInto = typeof dir === 'function' ? dir : (target) => fsp.cp(dir, this.abs(target), { recursive: true });
+    return super.importNotebookCopy(copyInto, parent, title);
   }
 
   async readAsset(rel, name) {

@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createNodePlatform } = require('../../../src/platform/node');
+const { createMemoryPlatform } = require('../../../src/platform/memory');
 const contract = require('./contract');
 
 // Each test gets a fresh temp folder as library root, removed afterwards.
@@ -105,4 +106,135 @@ test('node: list leaves out unreadable files, or rejects with strict', async (t)
   });
   assert.deepStrictEqual((await platform.fs.list('d')).map((e) => e.name), ['ok.json']);
   await assert.rejects(platform.fs.list('d', { strict: true }), { code: 'EBUSY' });
+});
+
+test('node: importFrom replaces via temp file so hard-link siblings are never corrupted', async (t) => {
+  const a = await makePlatform();
+  const b = await makePlatform();
+  const mem = createMemoryPlatform();
+  t.after(() => Promise.all([a.cleanup(), b.cleanup()]));
+
+  await a.platform.fs.writeAtomic('v1.pdf', 'version-1');
+  await a.platform.fs.writeAtomic('v2.pdf', 'version-2');
+  await mem.fs.writeAtomic('v3.pdf', 'version-3');
+
+  // Hard-link v1 into b, so a/v1.pdf and b/snap/out.pdf share one inode.
+  await b.platform.fs.importFrom(a.platform.fs, 'v1.pdf', 'snap/out.pdf', { link: true });
+  assert.strictEqual(fs.statSync(path.join(b.root, 'snap', 'out.pdf')).nlink, 2);
+
+  // Overwriting with copy must not modify the hard-link sibling (a/v1.pdf).
+  await b.platform.fs.importFrom(a.platform.fs, 'v2.pdf', 'snap/out.pdf', { link: false });
+  assert.strictEqual(await b.platform.fs.readText('snap/out.pdf'), 'version-2');
+  assert.strictEqual(await a.platform.fs.readText('v1.pdf'), 'version-1');
+
+  // Link again, then overwrite with link: true to a different source.
+  await b.platform.fs.importFrom(a.platform.fs, 'v1.pdf', 'snap/out.pdf', { link: true });
+  await b.platform.fs.importFrom(a.platform.fs, 'v2.pdf', 'snap/out.pdf', { link: true });
+  assert.strictEqual(await b.platform.fs.readText('snap/out.pdf'), 'version-2');
+  assert.strictEqual(await a.platform.fs.readText('v1.pdf'), 'version-1');
+  assert.strictEqual(fs.statSync(path.join(b.root, 'snap', 'out.pdf')).nlink, 2);
+
+  // Re-linking to the same inode must leave no orphan temp files.
+  await b.platform.fs.importFrom(a.platform.fs, 'v2.pdf', 'snap/out.pdf', { link: true });
+  assert.strictEqual(await b.platform.fs.readText('snap/out.pdf'), 'version-2');
+  assert.deepStrictEqual((await b.platform.fs.list('snap')).map((e) => e.name), ['out.pdf']);
+
+  // Overwriting from a non-Node source (memory) must also keep hard-link siblings intact.
+  await b.platform.fs.importFrom(mem.fs, 'v3.pdf', 'snap/out.pdf');
+  assert.strictEqual(await b.platform.fs.readText('snap/out.pdf'), 'version-3');
+  assert.strictEqual(await a.platform.fs.readText('v2.pdf'), 'version-2');
+  assert.deepStrictEqual((await b.platform.fs.list('snap')).map((e) => e.name), ['out.pdf']);
+});
+
+test('node: zip finish uses renameRetry and cleans up .part on failure; abort cleans up .part', async (t) => {
+  const { platform, cleanup, root } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('nb/notebook.json', '{"title":"T"}');
+
+  // 1. finish() retries transient EBUSY on rename
+  const target1 = path.join(root, '..', 'retry-' + path.basename(root) + '.studynotes');
+  t.after(() => fs.promises.rm(target1, { force: true }));
+  t.after(() => fs.promises.rm(target1 + '.part', { force: true }));
+  const origRename = fs.promises.rename;
+  let transient = 2;
+  const renameMock = t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (String(to) === target1 && transient > 0) {
+      transient--;
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    }
+    return origRename(from, to);
+  });
+  const z1 = platform.zip.create(target1);
+  z1.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  const res = await z1.finish();
+  assert.ok(res.bytes > 0);
+  assert.ok(renameMock.mock.callCount() >= 3);
+  assert.ok(fs.existsSync(target1));
+  assert.ok(!fs.existsSync(target1 + '.part'));
+  renameMock.mock.restore();
+
+  // 2. finish() removes .part when rename fails permanently
+  const target2 = path.join(root, '..', 'fail-' + path.basename(root) + '.studynotes');
+  t.after(() => fs.promises.rm(target2, { force: true }));
+  t.after(() => fs.promises.rm(target2 + '.part', { force: true }));
+  const failMock = t.mock.method(fs.promises, 'rename', async () => {
+    throw Object.assign(new Error('invalid'), { code: 'EXDEV' });
+  });
+  const z2 = platform.zip.create(target2);
+  z2.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  await assert.rejects(z2.finish(), { code: 'EXDEV' });
+  assert.ok(!fs.existsSync(target2 + '.part'), '.part must be removed on finish failure');
+  failMock.mock.restore();
+
+  // 3. abort() closes the stream and removes .part without unhandled rejections
+  const target3 = path.join(root, '..', 'abort-' + path.basename(root) + '.studynotes');
+  t.after(() => fs.promises.rm(target3 + '.part', { force: true }));
+  const z3 = platform.zip.create(target3);
+  assert.strictEqual(typeof z3.abort, 'function');
+  z3.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  await z3.abort();
+  assert.ok(!fs.existsSync(target3 + '.part'), '.part must be removed on abort');
+
+  // 4. early stream error (missing parent dir) does not trigger unhandledRejection
+  let unhandled = null;
+  const onUnhandled = (err) => { unhandled = err; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const z4 = platform.zip.create(path.join(root, 'no-such-dir', 'nested', 'bad.studynotes'));
+    await new Promise((r) => setTimeout(r, 50));
+    await z4.abort();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(unhandled, null, 'early stream error must not cause unhandledRejection');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('node: zip handles source file disappearing after addFile without uncaught error and cleans up .part', async (t) => {
+  const { platform, cleanup, root } = await makePlatform();
+  t.after(cleanup);
+  const target = path.join(root, '..', 'missing-src-' + path.basename(root) + '.studynotes');
+  t.after(() => fs.promises.rm(target, { force: true }));
+  t.after(() => fs.promises.rm(target + '.part', { force: true }));
+
+  const z = platform.zip.create(target);
+  z.addFile('does-not-exist.json', 'library/does-not-exist.json');
+  await assert.rejects(z.finish(), { code: 'ENOENT' });
+  assert.strictEqual(fs.existsSync(target), false);
+  assert.strictEqual(fs.existsSync(target + '.part'), false, '.part must be removed after ZipFile error');
+});
+
+test('node: strict list rejects ENOENT when directory or entry disappears during walk', async (t) => {
+  const { platform, cleanup } = await makePlatform();
+  t.after(cleanup);
+  await assert.rejects(platform.fs.list('missing-dir', { strict: true }), { code: 'ENOENT' });
+
+  await platform.fs.writeAtomic('d/vanish.json', '{}');
+  const origStat = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', async (p, ...rest) => {
+    if (String(p).endsWith('vanish.json')) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return origStat(p, ...rest);
+  });
+  assert.deepStrictEqual(await platform.fs.list('d'), []);
+  await assert.rejects(platform.fs.list('d', { strict: true }), { code: 'ENOENT' });
 });

@@ -42,11 +42,15 @@ async function snapshotDir({ backupDir, root, rel, stamp }) {
   return dir;
 }
 
+function restoreSnapshot({ lib, backupDir, rel, stamp }) {
+  return core.restoreSnapshot({ lib, backups: createNodePlatform(backupDir), rel, stamp });
+}
+
 function repairLibrary({ root, backupDir }) {
   return core.repairLibrary(platforms(root, backupDir));
 }
 
 module.exports = {
-  backupRootFor, snapshot, listSnapshots, snapshotDir, repairLibrary, findNotebooks, notebookFiles,
+  backupRootFor, snapshot, listSnapshots, snapshotDir, restoreSnapshot, repairLibrary, findNotebooks, notebookFiles,
   stampOf: core.stampOf, dayOf: core.dayOf, prune: core.prune,
 };

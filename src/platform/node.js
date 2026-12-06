@@ -3,6 +3,7 @@
 // Behaviour is defined in ./types.js and checked by test/unit/platform/contract.js.
 
 const { promises: fsp, createReadStream, createWriteStream } = require('fs');
+const { pipeline } = require('stream/promises');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
@@ -68,8 +69,13 @@ async function replaceVia(target, fill) {
   await fsp.mkdir(path.dirname(target), { recursive: true });
   const tmp = `${target}.${process.pid}.${randomHex(8)}.tmp`;
   try {
-    await fill(tmp);
+    const res = await fill(tmp);
     await renameRetry(tmp, target);
+    // On POSIX, rename(tmp, target) is a no-op when both are hard links to
+    // the same inode, leaving tmp behind.
+    if (res === 'linked' && process.platform !== 'win32') {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+    }
   } catch (err) {
     await fsp.rm(tmp, { force: true }).catch(() => {});
     throw err;
@@ -113,21 +119,38 @@ function createZip(abs, absTarget) {
       const zip = new yazl.ZipFile();
       const tmp = target + '.part';
       const out = createWriteStream(tmp);
-      const done = new Promise((resolve, reject) => {
-        out.on('close', resolve);
-        out.on('error', reject);
-        zip.outputStream.on('error', reject);
+      const closed = new Promise((resolve) => out.once('close', resolve));
+      let cleanup;
+      function abort(err) {
+        if (!cleanup) {
+          zip.outputStream.destroy(err);
+          out.destroy();
+          cleanup = closed.then(() => fsp.rm(tmp, { force: true })).catch(() => {});
+        }
+        return cleanup;
+      }
+      zip.on('error', abort);
+      const done = pipeline(zip.outputStream, out).catch(async (err) => {
+        await abort();
+        throw err;
       });
-      zip.outputStream.pipe(out);
+      done.catch(() => {}); // The walk can still be adding files when the stream fails.
       return {
         addFile(p, name, { compress = true } = {}) { zip.addFile(abs(p), name, { compress }); },
         addBytes(bytes, name) { zip.addBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), name); },
         async finish() {
-          zip.end();
-          await done;
-          await fsp.rename(tmp, target);
-          return { bytes: (await fsp.stat(target)).size };
+          try {
+            zip.end();
+            await done;
+            const { size: bytes } = await fsp.stat(tmp);
+            await renameRetry(tmp, target);
+            return { bytes };
+          } catch (err) {
+            await abort();
+            throw err;
+          }
         },
+        abort,
       };
     },
 
@@ -161,13 +184,7 @@ function createZip(abs, absTarget) {
           const target = absTarget(p, 'extract');
           await fsp.mkdir(path.dirname(target), { recursive: true });
           const rs = await stream(handles.get(entry));
-          await new Promise((resolve, reject) => {
-            const ws = createWriteStream(target);
-            rs.on('error', reject);
-            ws.on('error', reject);
-            ws.on('close', resolve);
-            rs.pipe(ws);
-          });
+          await pipeline(rs, createWriteStream(target));
         },
         close() { zip.close(); },
       };
@@ -224,31 +241,32 @@ function createNodePlatform(rootDir) {
       await atomicWrite(a, data);
     },
 
-    async list(dir, { directoryStats = true, strict = false } = {}) {
+    async list(dir, { directoryStats = true, stats = true, strict = false, filter } = {}) {
       const a = abs(dir);
       let entries;
       try {
         entries = await fsp.readdir(a, { withFileTypes: true });
       } catch (err) {
-        if (err.code === 'ENOENT') return [];
+        if (!strict && err.code === 'ENOENT') return [];
         throw err;
       }
-      const out = [];
-      for (const e of entries) {
+      const out = await Promise.all(entries.map(async (e) => {
         // Like the existing library and sync code: symlinks and other special
         // entries are not followed.
-        if (!e.isFile() && !e.isDirectory()) continue;
-        if (e.isDirectory() && !directoryStats) {
-          out.push({ name: e.name, dir: true, size: 0, mtimeMs: 0 });
-          continue;
-        }
+        const dir = e.isDirectory();
+        if ((!dir && !e.isFile()) || (filter && !filter(e.name, dir))) return null;
+        if (!stats || (dir && !directoryStats)) return { name: e.name, dir, size: 0, mtimeMs: 0 };
+        const entryPath = path.join(a, e.name);
         let st;
-        // (removed meanwhile, or locked / not readable – e.g. a sync placeholder: left out, like the old readdir-only listing did)
-        try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (!strict && ['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
-        if (!st) continue;
-        out.push({ name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs });
-      }
-      return out.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+        try {
+          st = await (strict ? fsp.stat(entryPath) : statAbs(entryPath));
+        } catch (err) {
+          if (!strict && LOCK_CODES.includes(err.code)) return null;
+          throw err;
+        }
+        return st ? { name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs } : null;
+      }));
+      return out.filter(Boolean).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
     },
 
     async stat(p) {
@@ -269,17 +287,16 @@ function createNodePlatform(rootDir) {
     async rename(from, to) {
       const a = absTarget(from, 'rename');
       const b = absTarget(to, 'rename');
-      const src = await statAbs(a);
+      const [src, dst] = await Promise.all([statAbs(a), a === b ? null : statAbs(b)]);
       if (!src) throw fsError('ENOENT', `no such file or directory, rename '${from}'`);
       if (a === b) return;
       if (paths.isInside(from, to)) throw fsError('EINVAL', `cannot move '${from}' into itself`);
       // Check up front so desktop and memory agree (POSIX would let a folder
       // replace an empty folder, Windows would not).
-      const dst = await statAbs(b);
       if (dst && (src.isDirectory() || dst.isDirectory())) {
         throw fsError(dst.isDirectory() ? 'EISDIR' : 'EEXIST', `rename '${from}' -> '${to}': target exists`);
       }
-      await fsp.mkdir(path.dirname(b), { recursive: true });
+      if (path.dirname(a) !== path.dirname(b)) await fsp.mkdir(path.dirname(b), { recursive: true });
       await renameRetry(a, b);
     },
 
@@ -318,16 +335,26 @@ function createNodePlatform(rootDir) {
     async importFrom(source, from, to, { link = false } = {}) {
       const b = absTarget(to, 'importFrom');
       const resolve = resolvers.get(source);
-      await fsp.mkdir(path.dirname(b), { recursive: true });
-      if (!resolve) { await fsp.writeFile(b, await source.readFile(from)); return; }
-      const a = resolve(from);
-      if (link) {
-        try { await fsp.link(a, b); return; } catch (err) { if (err.code === 'ENOENT') throw err; /* other drive / FAT: copy */ }
+      if (!resolve) {
+        const data = await source.readFile(from);
+        await replaceVia(b, (tmp) => fsp.writeFile(tmp, data));
+        return;
       }
-      await fsp.copyFile(a, b);
+      const a = resolve(from);
+      await replaceVia(b, async (tmp) => {
+        if (link) {
+          try { await fsp.link(a, tmp); return 'linked'; } catch (err) {
+            if (err.code === 'ENOENT') throw err;
+            /* other drive / FAT: copy */
+          }
+        }
+        await fsp.copyFile(a, tmp);
+      });
     },
   };
   resolvers.set(fs, abs);
+
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
 
   return {
     fs,
@@ -339,7 +366,7 @@ function createNodePlatform(rootDir) {
     uuid: () => crypto.randomUUID(),
     randomHex,
     now: () => Date.now(),
-    features: { hardLinks: true },
+    features: { hardLinks: true, caseInsensitive },
     zip: createZip(abs, absTarget),
   };
 }

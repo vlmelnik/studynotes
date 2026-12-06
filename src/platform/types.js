@@ -42,14 +42,14 @@
  *   UTF-8. Creates missing parent folders. Concurrent writes to one path:
  *   one complete content wins. While a write runs, a `<name>.<…>.tmp` file
  *   may be visible next to the target (the sync code already ignores *.tmp).
- * @property {(dir: string, opts?: {directoryStats?: boolean, strict?: boolean}) => Promise<PlatformEntry[]>} list
+ * @property {(dir: string, opts?: {directoryStats?: boolean, stats?: boolean, strict?: boolean, filter?: (name: string, dir: boolean) => boolean}) => Promise<PlatformEntry[]>} list
  *   Direct children sorted by name (plain code-unit order). A missing folder
  *   gives []. Only files and folders are listed (desktop: symlinks and other
- *   special entries are skipped). With directoryStats: false, folder entries
- *   come from the listing without a separate stat and have mtimeMs: 0.
- *   Entries that cannot be read (desktop: locked or online-only files) are
- *   left out; with strict: true the call rejects instead (backups use this so
- *   a snapshot or archive never silently misses a file).
+ *   special entries are skipped). The optional filter runs before stat.
+ *   With directoryStats: false folders have mtimeMs: 0. With stats: false
+ *   all entries have size and mtimeMs of 0, without a separate stat.
+ *   Entries that disappear or cannot be read are left out. Strict listings
+ *   reject instead, including when the listed directory is missing.
  * @property {(p: string) => Promise<PlatformStat|null>} stat
  *   null when nothing exists at p.
  * @property {(p: string) => Promise<void>} mkdirp
@@ -108,6 +108,7 @@
  * @typedef {Object} PlatformFeatures
  * @property {boolean} hardLinks  importFrom(…, { link: true }) can hard-link
  *   (desktop: yes, falling back to a copy across drives; memory: no)
+ * @property {boolean} [caseInsensitive]  paths match case-insensitively
  */
 
 /**
@@ -125,6 +126,7 @@
  *   Adds the platform file `p` as entry `name` (read when the archive is written).
  * @property {(bytes: Uint8Array, name: string) => void} addBytes
  * @property {() => Promise<{bytes: number}>} finish  writes the archive; its size
+ * @property {() => Promise<void>} abort  closes streams and removes the temporary archive
  */
 
 /**

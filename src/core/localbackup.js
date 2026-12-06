@@ -19,10 +19,13 @@
 // at the library folder, `backups` at the backup folder.
 
 const paths = require('../shared/paths');
+const { notTmpFile, isSafeRelative, requireDirectory } = require('./backup-paths');
 
 const NOTEBOOK_FILE = 'notebook.json';
 const KEEP_DAYS = 7;
 const IMMUTABLE = /\.(pdf|png|jpe?g|gif|webp|bmp)$/i;
+const COPY_BATCH_SIZE = 8;
+const snapshotEntry = (name, dir) => !name.startsWith('.') && notTmpFile(name, dir);
 
 const pad = (n) => String(n).padStart(2, '0');
 const dayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -45,7 +48,7 @@ async function findNotebooks(fs) {
   const walk = async (rel, depth) => {
     if (depth > 16) return;
     let entries;
-    try { entries = await fs.list(rel, { directoryStats: false }); } catch { return; }
+    try { entries = await fs.list(rel, { stats: false }); } catch { return; }
     if (entries.some((e) => !e.dir && e.name === NOTEBOOK_FILE)) { out.push(rel); return; }
     for (const e of entries) {
       if (e.dir && !e.name.startsWith('.')) await walk(rel ? rel + '/' + e.name : e.name, depth + 1);
@@ -57,12 +60,12 @@ async function findNotebooks(fs) {
 
 /** Files of one notebook: [{ rel (inside the notebook), size, mtimeMs }]. */
 async function notebookFiles(fs, nbRel) {
+  await requireDirectory(fs, nbRel);
   const out = [];
   const walk = async (rel) => {
     // strict: a file that cannot be read fails the notebook (skipped this
     // time) instead of a snapshot without that file.
-    for (const e of await fs.list(paths.join(nbRel, rel), { directoryStats: false, strict: true })) {
-      if (e.name.endsWith('.tmp') || e.name.startsWith('.')) continue;
+    for (const e of await fs.list(paths.join(nbRel, rel), { directoryStats: false, strict: true, filter: snapshotEntry })) {
       const r = rel ? rel + '/' + e.name : e.name;
       if (e.dir) await walk(r);
       else out.push({ rel: r, size: e.size, mtimeMs: e.mtimeMs });
@@ -86,9 +89,14 @@ async function loadIndex(fs) {
 }
 const saveIndex = (fs, ix) => fs.writeAtomic('index.json', JSON.stringify(ix));
 
-async function notebookId(fs, rel) {
+async function notebookId(fs, rel, { strictRead = false } = {}) {
+  let text;
+  try { text = await readUtf8(fs, paths.join(rel, NOTEBOOK_FILE)); } catch (err) {
+    if (strictRead) throw err;
+    return null;
+  }
   try {
-    const nb = JSON.parse(await readUtf8(fs, paths.join(rel, NOTEBOOK_FILE)));
+    const nb = JSON.parse(text);
     if (nb && typeof nb.id === 'string' && nb.id) return nb.id;
   } catch { /* damaged */ }
   return null;
@@ -111,6 +119,7 @@ async function copyFile(source, from, target, to, link) {
 /**
  * Snapshot every notebook that changed since its last snapshot. A notebook
  * that fails (locked file, online-only file…) is skipped; the others are saved.
+ * Callers must serialize snapshot runs for the same backup store.
  * @param {{ library: import('../platform/types').Platform, backups: import('../platform/types').Platform,
  *   now?: Date, skip?: (rel: string) => boolean }} args
  * @returns {Promise<{ saved: string[], failed: string[] }>} notebook rels
@@ -124,26 +133,47 @@ async function snapshot({ library, backups, now = new Date(library.now()), skip 
   for (const nbRel of await findNotebooks(library.fs)) {
     if (skip(nbRel)) continue;
     try {
-      const files = await notebookFiles(library.fs, nbRel);
+      const [files, notebook] = await Promise.all([
+        notebookFiles(library.fs, nbRel),
+        notebookId(library.fs, nbRel, { strictRead: true }),
+      ]);
+      if (!files.some((file) => file.rel === NOTEBOOK_FILE)) {
+        failed.push(nbRel);
+        continue;
+      }
       const sig = await signature(library, files);
-      const id = (await notebookId(library.fs, nbRel)) || 'path:' + nbRel;
+      const id = notebook || 'path:' + nbRel;
       const rec = ix.notebooks[id] || (ix.notebooks[id] = { rel: nbRel, sig: null, stamps: [], paths: {} });
       rec.rel = nbRel;
       if (rec.sig === sig) continue;
       const dest = paths.join(stamp, nbRel);
       const tmp = dest + '.partial';
       await store.remove(tmp);
-      for (const f of files) {
-        try { await copyFile(library.fs, paths.join(nbRel, f.rel), backups, paths.join(tmp, f.rel), IMMUTABLE.test(f.rel)); } catch (err) { if (err.code !== 'ENOENT') throw err; } // gone meanwhile
+      try {
+        for (let i = 0; i < files.length; i += COPY_BATCH_SIZE) {
+          // Wait for every in-flight copy before proceeding, even if a file vanished.
+          const batch = await Promise.allSettled(files.slice(i, i + COPY_BATCH_SIZE).map(({ rel }) =>
+            copyFile(library.fs, paths.join(nbRel, rel), backups, paths.join(tmp, rel), IMMUTABLE.test(rel))));
+          const rejected = batch.find((result) => result.status === 'rejected');
+          if (rejected) throw rejected.reason;
+        }
+      } catch (err) {
+        await store.remove(tmp).catch(() => {});
+        throw err;
       }
       // Replace this hour's earlier snapshot only once the new one is complete.
       const old = dest + '.old';
-      await store.remove(old);
-      if (await store.stat(dest)) await store.rename(dest, old);
+      if (await store.stat(dest)) {
+        await store.remove(old);
+        await store.rename(dest, old);
+      }
       await store.rename(tmp, dest);
       await store.remove(old);
       // An earlier snapshot of this hour under another path (renamed meanwhile)
-      if (rec.paths[stamp] && rec.paths[stamp] !== nbRel) await store.remove(paths.join(stamp, rec.paths[stamp]));
+      const previous = checkedSnapshotPath(stamp, rec.paths[stamp]);
+      if (previous && !samePath(backups, previous, dest) && await notebookId(store, previous) === id) {
+        await store.remove(previous);
+      }
       rec.sig = sig;
       rec.paths[stamp] = nbRel;
       if (!rec.stamps.includes(stamp)) rec.stamps.push(stamp);
@@ -181,15 +211,16 @@ function prune(ix, now) {
 async function deleteMarked(ix, store) {
   for (const rec of Object.values(ix.notebooks)) {
     for (const s of rec.drop || []) {
-      const rel = (rec.paths && rec.paths[s]) || rec.rel;
-      const dir = paths.join(s, rel);
-      await store.remove(dir);
-      // remove now-empty parent folders up to and including the stamp folder
-      let d = paths.dirname(dir);
-      while (paths.isInside(s, d)) {
-        try { await store.removeEmptyDir(d); } catch { break; }
-        if (d === s) break;
-        d = paths.dirname(d);
+      const dir = checkedSnapshotPath(s, rec.paths?.[s] ?? rec.rel);
+      if (dir) {
+        await store.remove(dir);
+        // remove now-empty parent folders up to and including the stamp folder
+        let d = paths.dirname(dir);
+        while (paths.isInside(s, d)) {
+          try { await store.removeEmptyDir(d); } catch { break; }
+          if (d === s) break;
+          d = paths.dirname(d);
+        }
       }
       if (rec.paths) delete rec.paths[s];
     }
@@ -213,15 +244,25 @@ async function listSnapshots({ library, backups, rel }) {
   return out;
 }
 
+function samePath(platform, a, b) {
+  return platform.features?.caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function checkedSnapshotPath(stamp, rel) {
+  if (!STAMP_RE.test(stamp) || !isSafeRelative(rel, { allowEmptySegments: true })) return null;
+  const dir = paths.join(stamp, rel);
+  return dir !== stamp && paths.isInside(stamp, dir) ? dir : null;
+}
+
 /** Folder of one snapshot (for restoring it as a copy), relative to the backup folder. */
 async function snapshotDir({ library, backups, rel, stamp }) {
   if (!STAMP_RE.test(stamp)) throw new Error('Bad backup name');
+  if (!checkedSnapshotPath(stamp, rel)) throw new Error('Bad backup path');
+  rel = paths.normalize(rel);
   const ix = await loadIndex(backups.fs);
   const id = await notebookId(library.fs, rel);
   const [, rec] = entryFor(ix, id, rel);
-  const r = (rec && rec.paths && rec.paths[stamp]) || rel;
-  let dir;
-  try { dir = paths.join(stamp, r); } catch { dir = ''; }
+  const dir = checkedSnapshotPath(stamp, rec?.paths?.[stamp] ?? rel);
   if (!dir) throw new Error('Bad backup path');
   return dir;
 }
@@ -243,7 +284,7 @@ async function copyTree(backups, from, library, to) {
 async function restoreSnapshot({ lib, backups, rel, stamp }) {
   const library = lib.platform;
   const dir = await snapshotDir({ library, backups, rel, stamp });
-  const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  const parentRel = paths.dirname(paths.normalize(rel));
   const nb = JSON.parse(await readUtf8(backups.fs, paths.join(dir, NOTEBOOK_FILE)));
   const title = `${nb.title || 'Notebook'} (backup ${stamp.slice(0, 10)} ${stamp.slice(11, 13)}-00)`;
   return lib.importNotebookCopy((target) => copyTree(backups, dir, library, target), parentRel, title);
@@ -267,9 +308,9 @@ async function repairLibrary({ library, backups }) {
     for (const f of files) {
       if (!f.rel.endsWith('.json')) continue;
       const file = paths.join(nbRel, f.rel);
-      let ok = true;
-      try { JSON.parse(await readUtf8(fs, file)); } catch { ok = false; }
-      if (ok) continue;
+      let text;
+      try { text = await readUtf8(fs, file); } catch { continue; }
+      try { JSON.parse(text); continue; } catch { /* damaged JSON */ }
       if (rec === null) rec = entryFor(ix, await notebookId(fs, nbRel), nbRel)[1] || false;
       let fixed = false;
       for (const s of rec ? [...rec.stamps].reverse() : []) {
