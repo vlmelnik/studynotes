@@ -8,7 +8,8 @@ const { PRO_FEATURES } = require('../../../src/shared/pro-features');
 test('guide topics have unique ids and cover every Pro feature', () => {
   const ids = GUIDE_ENTRIES.map(({ id }) => id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(GUIDE_ENTRIES.map(({ pro }) => pro).filter(Boolean).sort(),
+  // A Pro feature may have several topics (the AI assistant also explains study sessions).
+  assert.deepEqual([...new Set(GUIDE_ENTRIES.map(({ pro }) => pro).filter(Boolean))].sort(),
     PRO_FEATURES.map(({ id }) => id).sort());
 });
 

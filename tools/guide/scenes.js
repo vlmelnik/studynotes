@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { root } = require('../../test/e2e/harness/app');
 const { isScribble } = require('../../src/shared/geometry');
 const { writeScannedPdf } = require('../../test/e2e/fixtures/scanned-pdf');
 
@@ -347,7 +350,253 @@ const background = {
   },
 };
 
+// What the fake AI writes from the study material below (its image block gets the diagram).
+const osmosisNotes = [
+  { type: 'heading', level: 1, text: 'Osmosis' },
+  { type: 'definition', term: 'Osmosis', text: 'water crosses a partially permeable membrane from a dilute to a more concentrated solution.' },
+  { type: 'heading', level: 2, text: 'It speeds up with' },
+  { type: 'list', items: ['a higher temperature', 'a steeper concentration gradient', 'a larger surface area'] },
+  { type: 'image', size: 'small', caption: 'Water moves to the concentrated side' },
+];
+
+// Runs in the renderer: two screenshots of text and a diagram, as base64 PNG.
+function osmosisPictures() {
+  const make = (w, h, draw) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    draw(g);
+    return canvas.toDataURL('image/png').split(',')[1];
+  };
+  const write = (g, rows) => rows.forEach(([text, font, y, x = 24]) => {
+    g.font = font;
+    g.fillStyle = '#23272f';
+    g.fillText(text, x, y);
+  });
+  const body = '20px Georgia, serif';
+  const definition = make(440, 170, (g) => write(g, [
+    ['Osmosis', '700 27px Georgia, serif', 44],
+    ['The movement of water across a partially', body, 82],
+    ['permeable membrane, from a dilute solution', body, 113],
+    ['to a more concentrated one.', body, 144],
+  ]));
+  const list = make(440, 170, (g) => write(g, [
+    ['The rate of osmosis rises with:', '700 22px Georgia, serif', 42],
+    ['•  a higher temperature', body, 80, 34],
+    ['•  a steeper concentration gradient', body, 111, 34],
+    ['•  a larger surface area', body, 142, 34],
+  ]));
+  const diagram = make(300, 170, (g) => {
+    const side = (x, fill, dots) => {
+      g.fillStyle = fill;
+      g.beginPath();
+      g.roundRect(x, 46, 118, 92, 10);
+      g.fill();
+      g.fillStyle = '#2f6fb3';
+      for (let i = 0; i < dots; i++) {
+        g.beginPath();
+        g.arc(x + 16 + (i * 37) % 88, 60 + (i * 23) % 66, 4, 0, Math.PI * 2);
+        g.fill();
+      }
+    };
+    side(24, '#dcecf8', 5);
+    side(158, '#b9d4ee', 17);
+    g.strokeStyle = '#4b5563';
+    g.lineWidth = 3;
+    g.setLineDash([7, 6]);
+    g.beginPath();
+    g.moveTo(150, 38);
+    g.lineTo(150, 146);
+    g.stroke();
+    g.setLineDash([]);
+    g.strokeStyle = g.fillStyle = '#d9480f';
+    g.beginPath();
+    g.moveTo(96, 26);
+    g.lineTo(196, 26);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(206, 26);
+    g.lineTo(192, 18);
+    g.lineTo(192, 34);
+    g.fill();
+    g.font = '600 14px "Segoe UI", sans-serif';
+    g.fillText('water', 128, 18);
+    g.fillStyle = '#23272f';
+    g.fillText('dilute', 62, 160);
+    g.fillText('concentrated', 174, 160);
+  });
+  return { definition, list, diagram };
+}
+
+const rectOf = ({ x, y, width, height }) => ({ x, y, w: width, h: height });
+const grow = ({ x, y, w, h }, by) => ({ x: x - by, y: y - by, w: w + 2 * by, h: h + 2 * by });
+
+const studyRoles = {
+  async env(tmp) {
+    const notes = path.join(tmp, 'study-notes.json');
+    await fs.writeFile(notes, JSON.stringify(osmosisNotes));
+    const fake = path.join(root, 'test/e2e/fixtures/fake-claude.js');
+    let bin = fake;
+    if (process.platform === 'win32') {
+      bin = path.join(tmp, 'fake-claude.cmd');
+      await fs.writeFile(bin, '@"' + process.execPath + '" "' + fake + '" %*\r\n');
+    }
+    return {
+      STUDYNOTES_MCP_PIPE: process.platform === 'win32' ? `\\\\.\\pipe\\sn-guide-${process.pid}` : path.join(tmp, 'mcp.sock'),
+      STUDYNOTES_MCP_NO_LAUNCH: '1', STUDYNOTES_CLAUDE_BIN: bin, STUDYNOTES_FAKE_STUDY_NOTES: notes,
+    };
+  },
+  async prepare({ win, ed }) {
+    const pictures = await ed(osmosisPictures);
+    await ed(async () => {
+      const app = window.__app;
+      // The AI path shows the Picture/Text switches; the page thumbnails would give the notes away early.
+      Object.assign(app.settings, { ai: { enabled: true, via: 'claudecode' }, sidebarHidden: true });
+      await app.openNotebook(await window.api.createNotebook('', { title: 'Biology', paper: 'lined', pageCount: 1 }));
+    });
+    await win.getByRole('button', { name: 'Select & move (V)', exact: true }).click();
+    await ed(async (pictures) => {
+      const app = window.__app;
+      const rel = app.active.rel;
+      const source = { app: 'Chrome', title: 'Osmosis – Biology revision', url: null, count: 1 };
+      const picture = (id, at, name, width, height) => ({
+        ...source, id, kind: 'region', at, text: null, image: { hash: name.padEnd(20, '0'), width, height },
+      });
+      app.reviewStudy({
+        topic: 'Biology', prompt: '', rel, summary: { minutes: 12 },
+        items: [
+          picture('c1', 1000, 'definition', 440, 170),
+          picture('c2', 2000, 'list', 440, 170),
+          picture('c3', 3000, 'diagram', 300, 170),
+          { ...source, id: 'c4', kind: 'text', at: 4000, text: 'Plant cells take in water by osmosis until the cell wall stops them.', image: null },
+        ],
+        images: Object.fromEntries(Object.entries(pictures).map(([name, data]) => [name.padEnd(20, '0'), data])),
+      });
+    }, pictures);
+    await win.waitForFunction(() => document.querySelectorAll('.study-item.pic img').length === 3
+      && [...document.querySelectorAll('.study-item.pic img')].every((img) => img.complete && img.naturalWidth));
+    await hideTransientUi(win);
+  },
+  async play(controls) {
+    const { win, ed, hover, click, caption, pauseUntil, seconds } = controls;
+    const review = win.locator('.study-review');
+    const tile = (id) => review.locator(`.study-item.pic[data-id="${id}"]`);
+    const toggle = (id) => tile(id).locator('.study-role');
+    const first = await toggle('c1').boundingBox();
+    await pauseUntil(0.45);
+    await hover([first.x + first.width / 2, first.y + 60]);
+    caption('Mark text pictures');
+    await pauseUntil(0.95);
+    await click(toggle('c1'));
+    await pauseUntil(1.4);
+    await click(toggle('c2'));
+    const roles = await review.locator('.study-item.pic').evaluateAll((tiles) => tiles.map((el) => el.dataset.role));
+    assert.deepEqual(roles, ['text', 'text', 'picture'], 'the two text screenshots are marked as text');
+    await pauseUntil(1.75);
+    const tilesAt = seconds();
+    const tiles = {};
+    for (const id of ['c1', 'c2', 'c3']) tiles[id] = rectOf(await tile(id).boundingBox());
+    // The notes stay hidden until the flights below land on them; the rest fades in.
+    await win.addStyleTag({ content: '.textbox-wrap, .img-item { opacity: 0 }' });
+    const reveal = await win.addStyleTag({ content: '/* revealed notes */\n' });
+    const show = (ids, fade = false) => reveal.evaluate((style, [ids, fade]) => {
+      style.textContent += ids.map((id) => `[data-id="${id}"]`).join(',') + ` { opacity: 1${fade ? '; transition: opacity .3s' : ''} }\n`;
+    }, [ids, fade]);
+    await pauseUntil(1.9);
+    await click(win.locator('.modal').getByRole('button', { name: 'Claude writes the notes' }));
+    const clicked = seconds();
+    caption('');
+    await hover([470, 600]);
+    await win.waitForFunction(() => {
+      const editor = window.__app.active;
+      const msgs = document.querySelectorAll('.chat-msg.assistant');
+      return editor.pages.length === 2 && /Wrote 5 block/.test(msgs[msgs.length - 1]?.textContent || '')
+        && [...document.querySelectorAll('.img-item img')].every((img) => img.complete && img.naturalWidth);
+    }, null, { timeout: 30000 });
+    await delay(450);
+    const notes = await ed(() => {
+      const editor = window.__app.active;
+      const data = editor.pageData(editor.pages[1].id);
+      const ids = (re) => data.texts.filter(({ text }) => re.test(text)).map(({ id }) => id);
+      const area = (list) => {
+        const boxes = list.map((id) => {
+          const el = document.querySelector(`.textbox-wrap[data-id="${id}"] .textbox, .img-item[data-id="${id}"]`);
+          if (el.classList.contains('img-item')) return el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        });
+        const left = Math.min(...boxes.map((b) => b.left)), top = Math.min(...boxes.map((b) => b.top));
+        return { x: left, y: top, w: Math.max(...boxes.map((b) => b.right)) - left, h: Math.max(...boxes.map((b) => b.bottom)) - top };
+      };
+      const picture = data.items.find((item) => item.type === 'img').id;
+      const definition = ids(/partially permeable/), list = ids(/^•/), captionIds = ids(/concentrated side/);
+      const rest = data.texts.map(({ id }) => id).filter((id) => ![...definition, ...list, ...captionIds].includes(id));
+      const chat = document.querySelector('.chat-msgs').getBoundingClientRect();
+      return {
+        definition, list, rest, picture: [picture, ...captionIds],
+        areas: { definition: area(definition), list: area(list), picture: area([picture]) },
+        chat: { x: chat.left, y: chat.top, w: chat.width, h: chat.height },
+      };
+    });
+    assert.equal(notes.definition.length, 1, 'the fake AI wrote the definition as typed text');
+    assert.equal(notes.list.length, 3, 'the fake AI wrote the list as typed text');
+    const ready = seconds();
+    const cut = waitingCut(clicked, ready);
+    const start = ready + 0.1;
+    const reading = start + 1;
+    // The landing snapshots are cut from the finished page.
+    const finalAt = reading + 2.3;
+    // A card lifts off its tile, travels through the given stops, lands, holds and fades into the page.
+    const flight = (id, t0, stops, target, extra) => ({
+      image: { at: tilesAt, ...tiles[id] },
+      swap: { at: finalAt, ...target, from: t0 + stops.at(-1).time - 0.4, to: t0 + stops.at(-1).time - 0.05 },
+      keys: [
+        { time: t0, ...tiles[id], opacity: 0 }, { time: t0 + 0.1, ...tiles[id] },
+        ...stops.map(({ time, ...rect }) => ({ time: t0 + time, ...rect })),
+        { time: t0 + stops.at(-1).time + 0.1, ...target }, { time: t0 + stops.at(-1).time + 0.25, ...target, opacity: 0 },
+      ],
+      ...extra,
+    });
+
+    // The picture glides straight onto the page.
+    caption('Pictures go straight in');
+    const flights = [flight('c3', start, [{ time: 0.85, ...notes.areas.picture }], notes.areas.picture, { lift: 70 })];
+    // Text pictures go into the chat, are read there and come back as typed text.
+    const w = Math.min(150, notes.chat.w / 2 - 24), h = w * tiles.c1.h / tiles.c1.w;
+    ['c1', 'c2'].forEach((id, i) => {
+      const t0 = reading + i * 0.12;
+      const into = { x: notes.chat.x + notes.chat.w / 2 - w - 8 + i * (w + 16), y: notes.chat.y + notes.chat.h * 0.42, w, h };
+      const target = grow(notes.areas[i ? 'list' : 'definition'], 5);
+      flights.push(flight(id, t0, [{ time: 0.55, ...into }, { time: 1.2, ...into }, { time: 1.8, ...target }], target,
+        { lift: 55, shimmer: { from: t0 + 0.55, to: t0 + 1.2, label: 'Reading' } }));
+    });
+    await pauseUntil(start + 0.85);
+    await show(notes.picture);
+    await pauseUntil(reading);
+    caption('Text pictures become text');
+    await pauseUntil(reading + 1.8);
+    await show(notes.definition);
+    await pauseUntil(reading + 1.92);
+    await show(notes.list);
+    await show(notes.rest, true);
+    const duration = finalAt + 0.75;
+    await pauseUntil(duration - 0.6);
+    caption('');
+    return {
+      duration, loopFade: 0.33, cut, flights,
+      camera: [
+        { time: 0, zoom: 1 }, { time: 0.25, zoom: 1 }, { time: 0.95, zoom: 1.4 },
+        { time: 1.55, zoom: 1.4 }, { time: 2.1, zoom: 1 },
+      ],
+    };
+  },
+};
+
 module.exports = {
   'scribble-erase': scribble, lasso, shapes, handwriting,
-  'recognize-text': ocr, 'rich-paste': richPaste, bgRemove: background,
+  'recognize-text': ocr, 'rich-paste': richPaste, bgRemove: background, 'study-roles': studyRoles,
 };

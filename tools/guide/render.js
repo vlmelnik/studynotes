@@ -1,4 +1,4 @@
-/* Composite a renderer recording with the timed pointer, camera and captions. */
+/* Composite a renderer recording with the timed pointer, camera, captions and flights. */
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const { width, height } = canvas;
@@ -109,7 +109,113 @@ function drawCaption(keys, time) {
   ctx.restore();
 }
 
-function drawScene(video, timeline, time, follow, opening) {
+/* A flight moves a snapshot of the recording along keyed rects (app coordinates):
+   { image: { at, x, y, w, h }, keys: [{ time, x, y, w, h, opacity }], lift,
+     swap: { at, x, y, w, h, from, to }, shimmer: { from, to, label } }.
+   The image and swap snapshots are cut from the raw recording at their times; swap
+   cross-fades to the second one, and shimmer sweeps a light band over the card. */
+const snapKey = ({ at, x, y, w, h }) => [at, x, y, w, h].join(':');
+
+async function flightSnapshots(video, offset, flights) {
+  const snaps = new Map();
+  for (const spec of flights.flatMap(({ image, swap }) => [image, swap]).filter(Boolean)) {
+    const key = snapKey(spec);
+    if (snaps.has(key)) continue;
+    await seek(video, offset + spec.at);
+    snaps.set(key, await createImageBitmap(video, Math.round(spec.x), Math.round(spec.y), Math.round(spec.w), Math.round(spec.h)));
+  }
+  return snaps;
+}
+
+// Fit a snapshot into a card without stretching it.
+function contain(image, x, y, w, h) {
+  const fit = Math.min(w / image.width, h / image.height);
+  const iw = image.width * fit, ih = image.height * fit;
+  ctx.drawImage(image, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+}
+
+function flightAt({ keys, lift = 0 }, time) {
+  if (time < keys[0].time || time > keys.at(-1).time) return null;
+  const [a, b, t] = interval(keys, time);
+  const e = ease(t);
+  const rect = {};
+  for (const k of ['x', 'y', 'w', 'h']) rect[k] = lerp(a[k], b[k], e);
+  const moving = a !== b && ['x', 'y', 'w', 'h'].some((k) => Math.abs(a[k] - b[k]) > 1);
+  const arc = moving ? Math.sin(Math.PI * e) : 0;
+  rect.y -= lift * arc;
+  return { rect, arc, moving, opacity: lerp(a.opacity ?? 1, b.opacity ?? 1, t) };
+}
+
+function drawFlights(flights, snaps, time, toFrame, scale) {
+  for (const flight of flights) {
+    const at = flightAt(flight, time);
+    if (!at || at.opacity <= 0) continue;
+    const { shimmer, swap } = flight;
+    const shimmering = shimmer && time >= shimmer.from && time <= shimmer.to;
+    const p = toFrame(at.rect);
+    const w = at.rect.w * scale, h = at.rect.h * scale, r = 7 * scale;
+    ctx.save();
+    ctx.globalAlpha = at.opacity;
+    rounded(p.x, p.y, w, h, r);
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = '#18305a55';
+    ctx.shadowBlur = 26 * (at.moving ? at.arc : shimmering ? 0.5 : 0);
+    ctx.shadowOffsetY = 12 * (at.moving ? at.arc : shimmering ? 0.5 : 0);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.clip();
+    contain(snaps.get(snapKey(flight.image)), p.x, p.y, w, h);
+    if (swap) {
+      const mix = ease((time - swap.from) / (swap.to - swap.from));
+      if (mix > 0) {
+        ctx.globalAlpha = at.opacity * mix;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(p.x, p.y, w, h);
+        contain(snaps.get(snapKey(swap)), p.x, p.y, w, h);
+      }
+    }
+    if (shimmering) {
+      const fade = ease((time - shimmer.from) / 0.14) * ease((shimmer.to - time) / 0.14);
+      const sweep = ((time - shimmer.from) / 0.75) % 1;
+      const band = p.x - w * 0.6 + sweep * w * 2.2;
+      const light = ctx.createLinearGradient(band - w * 0.35, 0, band + w * 0.35, 0);
+      light.addColorStop(0, '#ffffff00');
+      light.addColorStop(0.5, '#ffffffd0');
+      light.addColorStop(1, '#ffffff00');
+      ctx.globalAlpha = at.opacity * fade;
+      ctx.fillStyle = '#5b8fd630';
+      ctx.fillRect(p.x, p.y, w, h);
+      ctx.fillStyle = light;
+      ctx.fillRect(p.x, p.y, w, h);
+    }
+    ctx.restore();
+    rounded(p.x, p.y, w, h, r);
+    ctx.save();
+    ctx.globalAlpha = at.opacity * (at.moving ? at.arc : shimmering ? 1 : 0);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#3b84d8';
+    ctx.stroke();
+    ctx.restore();
+    if (shimmering && shimmer.label) {
+      const fade = ease((time - shimmer.from) / 0.14) * ease((shimmer.to - time) / 0.14);
+      ctx.save();
+      ctx.globalAlpha = at.opacity * fade;
+      ctx.font = '600 15px "Segoe UI", sans-serif';
+      const dots = '.'.repeat(1 + Math.floor((time - shimmer.from) / 0.22) % 3);
+      const tw = ctx.measureText(shimmer.label + '...').width + 22;
+      const cx = p.x + w / 2, cy = p.y + h + 18;
+      rounded(cx - tw / 2, cy - 13, tw, 26, 13);
+      ctx.fillStyle = '#3b84d8';
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(shimmer.label + dots, cx - tw / 2 + 11, cy + 1);
+      ctx.restore();
+    }
+  }
+}
+
+function drawScene(video, timeline, time, follow, opening, snaps) {
   ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = light;
@@ -150,8 +256,11 @@ function drawScene(video, timeline, time, follow, opening) {
   ctx.strokeStyle = '#ffffffce';
   ctx.stroke();
 
+  const toFrame = ({ x, y }) => ({ x: dx + x * scale, y: dy + y * scale });
+  if (timeline.flights?.length) drawFlights(timeline.flights, snaps, time, toFrame, scale);
+
   const opacity = ease((time - timeline.events[0].time) / 0.16) * ease((timeline.duration - time - 0.40) / 0.30);
-  drawCursor(pointer, ({ x, y }) => ({ x: dx + x * scale, y: dy + y * scale }), time, timeline.events, opacity);
+  drawCursor(pointer, toFrame, time, timeline.events, opacity);
   drawCaption(timeline.captions, time);
 }
 
@@ -205,10 +314,12 @@ window.renderGuide = async (timeline) => {
   await ready;
   const offset = await sceneOffset(video);
   if (video.duration - offset < timeline.duration) throw new Error('Raw guide video ended before the last shot');
+  const snaps = await flightSnapshots(video, offset, timeline.flights || []);
+  await seek(video, offset);
 
   const opening = timeline.loopFade ? await createImageBitmap(video) : null;
   const follow = { ...timeline.events[0] };
-  drawScene(video, timeline, 0, follow, opening);
+  drawScene(video, timeline, 0, follow, opening, snaps);
   const fps = 30;
   const stream = canvas.captureStream(0);
   const [track] = stream.getVideoTracks();
@@ -231,7 +342,7 @@ window.renderGuide = async (timeline) => {
           trimmed = true;
         }
         const time = Math.min(timeline.duration, video.currentTime - offset);
-        drawScene(video, timeline, time, follow, opening);
+        drawScene(video, timeline, time, follow, opening, snaps);
         track.requestFrame();
         frames++;
         if (time < timeline.duration) setTimeout(next, Math.max(0, start + frames * 1000 / fps - performance.now()));
@@ -245,6 +356,7 @@ window.renderGuide = async (timeline) => {
     recorder.stop();
     stream.getTracks().forEach((track) => track.stop());
     opening?.close();
+    snaps.forEach((snap) => snap.close());
   }
   return (await data).data;
 };
