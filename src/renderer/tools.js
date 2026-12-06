@@ -205,6 +205,12 @@ export class Tools {
       return;
     }
     const target = e.target;
+    const addPageButton = e.pointerType === 'touch' && target.closest('.page-end-btn');
+    if (addPageButton) {
+      this.cur = { kind: 'pageTap', pointerId: e.pointerId, pointerType: e.pointerType,
+        button: addPageButton, x: e.clientX, y: e.clientY };
+      return;
+    }
     // Interactive elements inside pages handle themselves.
     if (target.closest('.sel-toolbar, .tb-handle, .table-tools, .page-bm, .page-end-btn, a[href]')) return;
     if (target.isContentEditable) return; // editing text / a table cell
@@ -344,7 +350,9 @@ export class Tools {
         break;
       }
       case 'stroke': for (const ev of events.length ? events : [e]) this.addPoint(ev); this.requestLive(); break;
-      case 'textTap': if (Math.hypot(e.clientX - c.x, e.clientY - c.y) >= 8) c.moved = true; break;
+      case 'pageTap': case 'textTap':
+        if (Math.hypot(e.clientX - c.x, e.clientY - c.y) >= 8) c.moved = true;
+        break;
       case 'erase': for (const ev of events.length ? events : [e]) this.eraseTo(ev); break;
       case 'lasso': this.lassoTo(e); break;
       case 'band': this.bandTo(e); break;
@@ -369,6 +377,10 @@ export class Tools {
     switch (c.kind) {
       case 'pan': this.viewer.scroller.classList.remove('panning'); this.viewer.resetOverscroll(); break;
       case 'stroke': this.endStroke(c, cancelled); break;
+      case 'pageTap':
+        if (!cancelled && !c.moved && Math.hypot(e.clientX - c.x, e.clientY - c.y) < 8 &&
+            c.button.contains(document.elementFromPoint(e.clientX, e.clientY))) c.button.click();
+        break;
       case 'textTap':
         if (!cancelled && !c.moved && this.tool === 'text' && Math.hypot(e.clientX - c.x, e.clientY - c.y) < 8) {
           if (this.editor.textEdit) {
