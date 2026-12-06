@@ -11,8 +11,11 @@ const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA3xaoWhdwpGnqoTyKodBczVSHlNMJUQGEjKKSAOpOtvk=
 -----END PUBLIC KEY-----`;
 
-// Release setup: replace this placeholder with the server's activation public PEM.
-const ACTIVATION_PUBLIC_KEY = 'REPLACE_WITH_ACTIVATION_PUBLIC_KEY';
+// Ed25519, SPKI PEM: checks the activation tokens the licence server signs
+// (worker secret LICENCE_SIGNING_KEY). Replacing it invalidates every activation.
+const ACTIVATION_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAk7l6cZEujUysME4LmCj7ZmSRHBYeMMR1xrosUOAdeaY=
+-----END PUBLIC KEY-----`;
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
