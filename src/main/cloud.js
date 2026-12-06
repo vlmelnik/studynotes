@@ -76,6 +76,7 @@ class CloudSync extends SyncScheduler {
         tokenStore: this.tokenStore(),
         openExternal: (url) => shell.openExternal(url),
         fetch: (...a) => net.fetch(...a),
+        openid: !cfg.own,
       });
       this._authKey = key;
       this._remote = null;
@@ -201,6 +202,11 @@ class CloudSync extends SyncScheduler {
     const cfg = this.config();
     if (!cfg.clientId && !this.fake()) return false;
     try { return await this.auth().isSignedIn(); } catch { return false; }
+  }
+
+  async licenceIdToken() {
+    if (this.config().own || this.fake() || !(await this.signedIn())) return null;
+    return this.auth().getIdToken();
   }
 
   async _sync({ publish: doPublish = true } = {}) {

@@ -569,6 +569,27 @@ test('getAccessToken refreshes 60 s before expiry and keeps the refresh token', 
   assert.strictEqual(store.data.expires_at, t + 3600_000);
 });
 
+test('Google licence sign-in requests OpenID and keeps the ID token on refresh', async () => {
+  const url = new URL(buildAuthUrl({ clientId: 'cid', redirectUri: 'http://127.0.0.1:5555', openid: true }));
+  assert.deepStrictEqual(url.searchParams.get('scope').split(' '), ['openid', 'https://www.googleapis.com/auth/drive.file']);
+  const initial = { access_token: 'old', refresh_token: 'refresh', expires_at: 300_000 };
+  const store = memStore(initial);
+  const auth = new GoogleAuth({ clientId: 'cid', tokenStore: store, now: () => 0,
+    fetch: async () => json({ access_token: 'drive', id_token: 'identity', expires_in: 3600 }) });
+  assert.strictEqual(await auth.getIdToken(), 'identity');
+  assert.strictEqual(store.data.id_token, 'identity');
+  let refreshed = 0;
+  const cachedAuth = new GoogleAuth({ clientId: 'cid',
+    tokenStore: memStore({ access_token: 'drive', id_token: 'stale-id', refresh_token: 'refresh', expires_at: 300_000 }),
+    now: () => 0,
+    fetch: async () => { refreshed++; return json({ access_token: 'drive-2', id_token: 'fresh-id', expires_in: 3600 }); } });
+  assert.strictEqual(await cachedAuth.getIdToken(), 'fresh-id');
+  assert.strictEqual(refreshed, 1);
+  const legacy = new GoogleAuth({ clientId: 'cid', tokenStore: memStore(initial), now: () => 0,
+    fetch: async () => json({ access_token: 'drive', expires_in: 3600 }) });
+  await assert.rejects(legacy.getIdToken(), { code: 'GOOGLE_SIGN_IN' });
+});
+
 test('revoked refresh token clears the store; signOut revokes and clears', async () => {
   const store = memStore({ access_token: 'a', refresh_token: 'RT', expires_at: 0 });
   const auth = new GoogleAuth({ clientId: 'c', tokenStore: store, fetch: async () => json({ error: 'invalid_grant' }, 400) });

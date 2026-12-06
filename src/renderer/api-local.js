@@ -833,6 +833,8 @@ export async function createLocalApi({
       }
       return proState();
     },
+    activatePro: async () => ({ state: proState(), ...(!proState().pro && { code: 'offline' }) }),
+    restorePro: async () => ({ state: proState(), code: 'google_sign_in' }),
     listFonts: async () => {
       const entries = await platform.fs.list('.fonts').catch(() => []);
       const files = entries

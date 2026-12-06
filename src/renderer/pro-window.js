@@ -63,11 +63,7 @@ export function showProWindow(state, { openKey, unlocked = false } = {}) {
   current.box.parentElement.classList.add('pro-backdrop');
 }
 
-export function watchProUnlock(wasPro) {
-  window.api.onProChanged((state) => {
-    const active = !!state.pro;
-    if (active && !wasPro) showProWindow(state, { unlocked: true });
-    if (!active && current?.box.classList.contains('pro-unlock')) current.close();
-    wasPro = active;
-  });
+export function onProTransition(state) {
+  if (state.pro) showProWindow(state, { unlocked: true });
+  else current?.close();
 }

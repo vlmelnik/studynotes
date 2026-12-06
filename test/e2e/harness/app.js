@@ -6,18 +6,20 @@ const { errors: sharedErrors } = require('./report');
 
 const root = path.join(__dirname, '..', '..', '..');
 
-// launch({ tmp, env, viewport, args, userData, library, errors })
+// launch({ tmp, env, viewport, args, userData, library, errors, recordVideo })
 //   tmp       scratch folder; library = tmp/Library, user data = tmp/u
 //   env       extra environment variables (STUDYNOTES_FAKE_INK, ...)
 //   viewport  default { width: 1500, height: 940 }; null leaves the window size alone
 //   args      extra command-line arguments for the app
 //   userData / library: override the two folders above
 //   errors    array that receives page errors (default: report.errors)
+//   recordVideo: Playwright video options for recording the renderer
 // Resolves to { app, win, ed } once window.__app exists.
-async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, args = [], userData, library, errors = sharedErrors } = {}) {
+async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, args = [], userData, library, errors = sharedErrors, recordVideo } = {}) {
   const packaged = !!process.env.STUDYNOTES_EXE;
   const app = await electron.launch({
     executablePath: process.env.STUDYNOTES_EXE || require('electron'),
+    recordVideo,
     args: [...(packaged ? [] : [root]), '--no-sandbox', ...args],
     env: {
       ...process.env,

@@ -11,18 +11,74 @@ const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA3xaoWhdwpGnqoTyKodBczVSHlNMJUQGEjKKSAOpOtvk=
 -----END PUBLIC KEY-----`;
 
+// Ed25519, SPKI PEM: checks the activation tokens the licence server signs
+// (worker secret LICENCE_SIGNING_KEY). Replacing it invalidates every activation.
+const ACTIVATION_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAk7l6cZEujUysME4LmCj7ZmSRHBYeMMR1xrosUOAdeaY=
+-----END PUBLIC KEY-----`;
+const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+function keyId(key) {
+  const id = readKey(key)?.payload.id;
+  return typeof id === 'string' && id ? hash(id) : null;
+}
+
+function verifySignature(data, sig, publicKey) {
+  return crypto.verify(null, Buffer.from(data), publicKey, Buffer.from(sig, 'base64url'));
+}
+
 function verify(key, publicKey = PUBLIC_KEY) {
   const k = readKey(key);
   if (!k) return false;
+  try { return verifySignature(k.data, k.sig, publicKey); } catch { return false; }
+}
+
+function verifyActivation(token, publicKey = ACTIVATION_PUBLIC_KEY) {
+  if (typeof token !== 'string' || token.length > 1024 || !/^[\w-]+\.[\w-]+$/.test(token)) return null;
+  const [data, sig] = token.split('.');
   try {
-    const sig = Buffer.from(k.sig.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-    return crypto.verify(null, Buffer.from(k.data), crypto.createPublicKey(publicKey), sig);
-  } catch { return false; }
+    if (!verifySignature(data, sig, publicKey)) return null;
+    const p = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (p?.v !== 1 || !isHash(p.keyId) || !isHash(p.device) ||
+        !Number.isSafeInteger(p.issued) || p.issued < 0 ||
+        !Number.isSafeInteger(p.gen) || p.gen < 0) return null;
+    return p;
+  } catch { return null; }
 }
 
-/** The licence state for the app (version from app.getVersion(), key from the settings). */
-function state(version, key, publicKey) {
-  return licenceState({ version, key, verified: verify(key, publicKey) });
+function validRevocations(list) {
+  return Number.isSafeInteger(list?.version) && list.version >= 0 &&
+    Array.isArray(list.revoked) && list.revoked.every(isHash) &&
+    Array.isArray(list.superseded) && list.superseded.every(p => isHash(p?.keyId) &&
+      Number.isSafeInteger(p.gen) && p.gen > 0);
 }
 
-module.exports = { verify, state, PUBLIC_KEY };
+function acceptsRevocations(next, previous) {
+  return validRevocations(next) && next.version >= (previous?.version ?? 0);
+}
+
+function proofMessage(route, body) {
+  const { key, device, timestamp, nonce, idToken, transfer } = body;
+  return Buffer.from(JSON.stringify(['StudyNotes licence proof v1', route, keyId(key) || '', device, timestamp, nonce,
+    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true]));
+}
+
+function state({ version, key, issuingKey, token, activationKey, device, revocations, accountBound }) {
+  const eligibility = licenceState({ version, key, verified: verify(key, issuingKey) });
+  if (eligibility.reason !== 'key') return eligibility;
+  const id = keyId(key);
+  const activation = verifyActivation(token, activationKey);
+  if (!activation || activation.keyId !== id) {
+    return { pro: false, reason: 'activation_required' };
+  }
+  if (activation.device !== device) return { pro: false, reason: 'device_changed' };
+  if (revocations?.revoked?.includes(id)) return { pro: false, reason: 'revoked' };
+  if (revocations?.superseded?.some(p => p.keyId === id && p.gen > activation.gen)) {
+    return { pro: false, reason: 'superseded' };
+  }
+  return { ...eligibility, reason: 'activated', accountBound: accountBound === true };
+}
+
+module.exports = { verify, verifyActivation, state, keyId, hash, isHash, acceptsRevocations, proofMessage,
+  PUBLIC_KEY, ACTIVATION_PUBLIC_KEY };
