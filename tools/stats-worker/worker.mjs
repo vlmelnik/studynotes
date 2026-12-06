@@ -90,6 +90,7 @@ export function createWorker({ fetch = globalThis.fetch, cache, now = Date.now, 
         await env.STATS_SALTS.put(day, randomBytes(32).toString('hex'), { expiration: expiresAt });
       }
       await env.STATS_DB.prepare('DELETE FROM daily_dedup WHERE day < ?').bind(day).run();
+      await env.STATS_DB.prepare('DELETE FROM licence_nonces WHERE expires_at <= ?').bind(time).run();
     },
   };
 }

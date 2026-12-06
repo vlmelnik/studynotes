@@ -498,6 +498,8 @@ const words = {
   'This Pro key has been revoked.': 'Этот ключ Pro отозван.',
   'Pro was moved to another computer or the activation was reset.': 'Pro перенесён на другой компьютер или активация сброшена.',
   'Activation is unavailable. Check your connection and try again.': 'Активация недоступна. Проверьте подключение и повторите попытку.',
+  'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.': 'Не удалось разблокировать сохранённый ключ устройства. Разблокируйте системное хранилище ключей или перезапустите StudyNotes и повторите попытку.',
+  'This activation request was already used. Try again.': 'Этот запрос активации уже использован. Повторите попытку.',
   'Sign in again in Google Drive settings, then try again.': 'Войдите снова в настройках Google Диска и повторите попытку.',
   'No Pro key is linked to this Google account.': 'К этому аккаунту Google не привязан ключ Pro.',
   'Accept the StudyNotes agreement before activating Pro.': 'Примите условия StudyNotes перед активацией Pro.',

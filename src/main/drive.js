@@ -241,13 +241,10 @@ class GoogleAuth {
   }
 
   async getIdToken() {
-    let accessToken = await this.getAccessToken();
-    let idToken = this.tokens?.id_token;
-    // A Drive-only grant from an older app may need to be renewed with OpenID.
-    if (!idToken) {
-      accessToken = await this.getAccessToken({ force: true });
-      idToken = this.tokens?.id_token;
-    }
+    // Always refresh so clock skew cannot send a cached expired ID token and
+    // an older Drive-only grant without OpenID is detected cleanly.
+    const accessToken = await this.getAccessToken({ force: true });
+    const idToken = this.tokens?.id_token;
     if (!idToken || this.tokens?.access_token !== accessToken) {
       throw authError('Sign in to Google Drive again to activate Pro', 'GOOGLE_SIGN_IN');
     }

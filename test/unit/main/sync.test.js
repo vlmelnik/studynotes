@@ -578,6 +578,13 @@ test('Google licence sign-in requests OpenID and keeps the ID token on refresh',
     fetch: async () => json({ access_token: 'drive', id_token: 'identity', expires_in: 3600 }) });
   assert.strictEqual(await auth.getIdToken(), 'identity');
   assert.strictEqual(store.data.id_token, 'identity');
+  let refreshed = 0;
+  const cachedAuth = new GoogleAuth({ clientId: 'cid',
+    tokenStore: memStore({ access_token: 'drive', id_token: 'stale-id', refresh_token: 'refresh', expires_at: 300_000 }),
+    now: () => 0,
+    fetch: async () => { refreshed++; return json({ access_token: 'drive-2', id_token: 'fresh-id', expires_in: 3600 }); } });
+  assert.strictEqual(await cachedAuth.getIdToken(), 'fresh-id');
+  assert.strictEqual(refreshed, 1);
   const legacy = new GoogleAuth({ clientId: 'cid', tokenStore: memStore(initial), now: () => 0,
     fetch: async () => json({ access_token: 'drive', expires_in: 3600 }) });
   await assert.rejects(legacy.getIdToken(), { code: 'GOOGLE_SIGN_IN' });

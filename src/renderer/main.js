@@ -93,12 +93,15 @@ class App {
         if (!code) return;
         const messages = {
           revoked: 'This Pro key has been revoked.',
+          superseded: 'Pro was moved to another computer or the activation was reset.',
           offline: 'Activation is unavailable. Check your connection and try again.',
+          device_storage: 'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.',
           agreement: 'Accept the StudyNotes agreement before activating Pro.',
           google_sign_in: 'Sign in again in Google Drive settings, then try again.',
           no_licence: 'No Pro key is linked to this Google account.',
           invalid_response: 'The activation could not be verified.',
           invalid_device: 'The computer could not be verified. Check its date and time and try again.',
+          replayed_request: 'This activation request was already used. Try again.',
         };
         if (code === 'in_use') {
           const date = transferAt && new Date(transferAt).toLocaleDateString();

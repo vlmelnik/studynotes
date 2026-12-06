@@ -25,7 +25,9 @@ function googleAccounts(fetch, now) {
         redirect: 'error', signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) throw new Error('Google JWKS unavailable');
-      jwks = (await response.json()).keys;
+      const parsed = await response.json();
+      if (!Array.isArray(parsed?.keys)) throw new Error('Google JWKS unavailable');
+      jwks = parsed.keys;
       fetched = now();
       const maxAge = /max-age=(\d+)/i.exec(response.headers.get('cache-control') || '');
       expires = fetched + Math.max(60, Math.min(Number(maxAge?.[1] || 300), 3600)) * 1000;
@@ -76,16 +78,17 @@ function validProof(route, body, time) {
 // The conditional write is atomic across devices and Worker instances.
 const claim = `
   INSERT INTO activations (key_id, key_hash, account, device, created, expires, signed_key)
-  VALUES (?1, ?2, ?3, CASE WHEN ?3 IS NULL THEN ?4 ELSE NULL END, ?5, ?6, ?9)
+  VALUES (?1, ?2, ?3, CASE WHEN ?3 IS NULL THEN ?4 ELSE NULL END, ?5, ?6, CASE WHEN ?3 IS NOT NULL THEN ?9 ELSE NULL END)
   ON CONFLICT(key_id) DO UPDATE SET
     key_hash = excluded.key_hash,
-    signed_key = excluded.signed_key,
+    signed_key = CASE WHEN COALESCE(activations.account, excluded.account) IS NOT NULL
+      THEN COALESCE(activations.signed_key, excluded.signed_key) ELSE NULL END,
     created = CASE WHEN activations.key_hash IS NULL THEN excluded.created ELSE activations.created END,
     expires = excluded.expires,
     account = COALESCE(activations.account, excluded.account),
     device = CASE WHEN excluded.account IS NULL THEN ?4 ELSE NULL END,
     gen = activations.gen + (activations.device IS NOT NULL AND activations.device <> ?4),
-    last_transfer = CASE WHEN activations.device IS NOT NULL AND activations.device <> ?4
+    last_transfer = CASE WHEN excluded.account IS NULL AND (activations.device IS NULL OR activations.device <> ?4)
       THEN excluded.created ELSE activations.last_transfer END
   WHERE NOT activations.revoked AND (activations.key_hash IS NULL OR activations.key_hash = excluded.key_hash)
     AND (
@@ -122,20 +125,16 @@ async function admin(request, env, db, route, time) {
   return row ? json(200, row) : problem(404, 'not_found');
 }
 
+async function rememberProof(db, { device, nonce }, time) {
+  // A client clock can be ten minutes ahead at first use; keep the nonce through the full skew window.
+  const row = await db.prepare(
+    'INSERT INTO licence_nonces (device, nonce, expires_at) VALUES (?, ?, ?) ON CONFLICT (device, nonce) DO NOTHING RETURNING 1'
+  ).bind(device, nonce, time + 2 * proofWindow).first();
+  return Boolean(row);
+}
+
 export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY }) {
   const accountFor = googleAccounts(fetch, now);
-  const checking = new Set();
-  async function rememberProof(kv, { device, nonce }) {
-    const key = `licence-nonce:${device}:${nonce}`;
-    if (checking.has(key)) return false;
-    checking.add(key);
-    try {
-      if (await kv.get(key)) return false;
-      // A client clock can be ten minutes ahead at first use.
-      await kv.put(key, '1', { expirationTtl: 2 * proofWindow / 1000 + 1 });
-      return true;
-    } finally { checking.delete(key); }
-  }
   return async (request, env, ctx, url) => {
     const route = url.pathname.slice(prefix.length);
     if (!['revoked', 'activate', 'restore', 'admin'].includes(route) && !route.startsWith('admin/')) {
@@ -167,12 +166,14 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
       if (!body || (typeof body.key === 'string' && body.key.length > 4096) ||
           (typeof body.idToken === 'string' && body.idToken.length > 8192) ||
           !validProof(route, body, time)) return problem(400, 'invalid_device');
-      if (!await rememberProof(env.STATS_SALTS, body)) return problem(409, 'replayed_request');
       const { device, idToken, key, transfer } = body;
+      if (route === 'activate' && (typeof key !== 'string' || key.length > 4096 ||
+          !licenceState({ key, verified: verify(key, issuingPublicKey), today: dayOf(time) }).pro)) return problem(400, 'invalid_key');
       const account = idToken === undefined ? null : await accountFor(idToken, env);
       if (!account && (idToken !== undefined || route === 'restore')) return problem(401, 'google_sign_in');
       const signer = createPrivateKey(env.LICENCE_SIGNING_KEY);
       if (signer.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 activation key');
+      if (!await rememberProof(db, body, time)) return problem(409, 'replayed_request');
 
       if (route === 'restore') {
         const row = await db.prepare(`SELECT * FROM activations WHERE account = ? AND NOT revoked
@@ -184,13 +185,11 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
         return json(200, { key: row.signed_key, ...activation(row, device, time, signer) });
       }
 
-      if (typeof key !== 'string' || key.length > 4096 ||
-          !licenceState({ key, verified: verify(key, issuingPublicKey), today: dayOf(time) }).pro) return problem(400, 'invalid_key');
       const id = keyId(key);
       const { data, payload } = readKey(key);
       const row = await db.prepare(claim)
         .bind(id, hash(data), account, device, time, payload.expires || null, Number(transfer === true),
-          time - transferDelay, key.replace(/\s+/g, '')).first();
+          time - transferDelay, account ? key.replace(/\s+/g, '') : null).first();
       if (row) return json(200, activation(row, device, time, signer));
       const existing = await db.prepare(`SELECT ${adminFields} FROM activations WHERE key_id = ?`).bind(id).first();
       if (existing?.revoked) return problem(403, 'revoked');

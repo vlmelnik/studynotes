@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { makeKey } = require('../../../tools/licence/make-key');
 const { verify, state, keyId, acceptsRevocations, proofMessage } = require('../../../src/main/licence');
-const { loadDevice } = require('../../../src/main/licence-device');
+const { loadDevice, createDeviceLoader } = require('../../../src/main/licence-device');
 const { checkKey, beforePack } = require('../../../scripts/check-activation-key');
 const { readKey, isTestBuild, licenceState } = require('../../../src/shared/licence');
 
@@ -33,7 +33,7 @@ test('stable packaging requires an Ed25519 public key and prerelease packaging s
   assert.doesNotThrow(() => checkKey('1.9.0', pair().pub));
 });
 
-test('an encrypted device identity survives restarts, while a copy without its OS key cannot reuse it', async t => {
+test('an encrypted device identity survives restarts and is never overwritten on decrypt failure', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sn-device-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const mockStorage = label => ({
@@ -47,10 +47,13 @@ test('an encrypted device identity survives restarts, while a copy without its O
   });
   const storage = mockStorage('original:');
   const profile = path.join(dir, 'original');
-  const first = await loadDevice(profile, storage);
   const file = path.join('device-identity', 'key.json');
-  assert.equal(JSON.parse(await fs.readFile(path.join(profile, file), 'utf8')).encrypted, true);
-  await assert.rejects(loadDevice(profile, { isEncryptionAvailable: () => false }), /temporarily unavailable/);
+  assert.equal(await loadDevice(profile, storage), null);
+  await assert.rejects(fs.access(path.join(profile, file)), { code: 'ENOENT' });
+  const first = await loadDevice(profile, storage, { create: true });
+  const originalRaw = await fs.readFile(path.join(profile, file), 'utf8');
+  assert.equal(JSON.parse(originalRaw).encrypted, true);
+  await assert.rejects(loadDevice(profile, { isEncryptionAvailable: () => false }, { create: true }), { code: 'device_storage' });
   const restart = await loadDevice(profile, storage);
   assert.equal(restart.device, first.device);
   const request = restart.request('restore', { idToken: 'test-token' });
@@ -58,8 +61,9 @@ test('an encrypted device identity survives restarts, while a copy without its O
   assert.ok(crypto.verify(null, proofMessage('restore', request), pub, Buffer.from(request.signature, 'base64url')));
   const copy = path.join(dir, 'copy');
   await fs.cp(profile, copy, { recursive: true });
-  assert.notEqual((await loadDevice(copy, mockStorage('different:'))).device, first.device);
-  assert.equal((await loadDevice(profile, storage)).device, first.device);
+  await assert.rejects(loadDevice(copy, mockStorage('different:'), { create: true }), { code: 'device_storage' });
+  assert.equal(await fs.readFile(path.join(copy, file), 'utf8'), originalRaw);
+  assert.equal((await loadDevice(copy, storage)).device, first.device);
 });
 
 test('the plain fallback logs once and can be encrypted later without changing device identity', async t => {
@@ -67,11 +71,43 @@ test('the plain fallback logs once and can be encrypted later without changing d
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const warn = t.mock.method(console, 'warn', () => {});
   const unavailable = { isEncryptionAvailable: () => false };
-  const first = await loadDevice(dir, unavailable);
+  const first = await loadDevice(dir, unavailable, { create: true });
   assert.equal((await loadDevice(dir, unavailable)).device, first.device);
   assert.equal(warn.mock.callCount(), 1);
-  const upgraded = await loadDevice(dir, { isEncryptionAvailable: () => true, encryptString: pem => Buffer.from(pem) });
+  const upgraded = await loadDevice(dir, { isEncryptionAvailable: () => true, encryptString: pem => Buffer.from(pem) }, { create: true });
   assert.equal(upgraded.device, first.device);
+  assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'device-identity', 'key.json'), 'utf8')).encrypted, true);
+});
+
+test('createDeviceLoader memoizes in-flight loads and clears on rejection', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sn-device-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let failDecrypt = false;
+  let encryptCalls = 0;
+  const storage = {
+    isEncryptionAvailable: () => true,
+    encryptString: pem => { encryptCalls++; return Buffer.from('ok:' + pem); },
+    decryptString: bytes => {
+      if (failDecrypt) throw new Error('Transient keychain lock');
+      return bytes.toString().slice(3);
+    },
+  };
+  const creator = createDeviceLoader(dir, storage);
+  assert.equal(await creator.load(), null);
+  assert.equal(creator.device, undefined);
+  const [one, two] = await Promise.all([creator.load({ create: true }), creator.load({ create: true })]);
+  assert.equal(one.device, two.device);
+  assert.equal(encryptCalls, 1);
+  assert.equal(creator.device, one.device);
+
+  failDecrypt = true;
+  const retryLoader = createDeviceLoader(dir, storage);
+  await assert.rejects(retryLoader.load(), { code: 'device_storage' });
+  assert.equal(retryLoader.device, undefined);
+  failDecrypt = false;
+  const recovered = await retryLoader.load();
+  assert.equal(recovered.device, one.device);
+  assert.equal(retryLoader.device, one.device);
 });
 
 test('Pro keys: made with the private key, checked offline with the public one', () => {

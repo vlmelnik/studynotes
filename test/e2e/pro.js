@@ -229,6 +229,19 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     ({ app, win, ed } = await launch({ tmp, env }));
     check('the last known revocation still applies offline', (await ed(() => window.__app.info.pro)).reason === 'revoked');
     await app.close();
+    // Unrevoking on the server unlocks Pro on explicit activation even within the 24h cache window.
+    revocations = { version: 3, revoked: [], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    await win.waitForFunction(() => document.querySelector('.library'));
+    check('stale local revocation stays active until explicit activation refreshes it',
+      (await ed(() => window.__app.info.pro)).reason === 'revoked');
+    await ed(() => window.__app.showSettings('about'));
+    await win.getByRole('button', { name: 'Activate', exact: true }).click();
+    await win.getByText('Activated on this computer', { exact: true }).waitFor();
+    check('explicit activation force-refreshes a stale revocation snapshot after unrevoke',
+      (await ed(() => window.__app.info.pro)).pro === true);
+    await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
     // a test build: everything open without a key
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));

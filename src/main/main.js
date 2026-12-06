@@ -214,7 +214,7 @@ function handle(name, fn) {
 // ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
 const licence = require('./licence');
 const { licenceState } = require('../shared/licence');
-const { loadDevice } = require('./licence-device');
+const { createDeviceLoader } = require('./licence-device');
 const { licenceRequest } = require('./licence-client');
 const licenceTest = !app.isPackaged && TEST_MODE;
 const issuingKey = licenceTest ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
@@ -222,11 +222,9 @@ const activationKey = licenceTest ? process.env.STUDYNOTES_ACTIVATION_TEST_PUBLI
 const licenceServer = licenceTest ? process.env.STUDYNOTES_LICENCE_SERVER_URL : undefined;
 const proVersion = () => (licenceTest && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion();
 const licenceFetch = (route, body) => licenceRequest(net.fetch, route, body, licenceServer);
-let deviceIdentity;
-async function licenceDevice() {
-  deviceIdentity ??= await loadDevice(app.getPath('userData'), safeStorage);
-  return deviceIdentity;
-}
+let deviceLoader;
+const getDeviceLoader = () => (deviceLoader ??= createDeviceLoader(app.getPath('userData'), safeStorage));
+const licenceDevice = (opts) => getDeviceLoader().load(opts);
 const { desktopCapabilities, allOffCapabilities } = require('../shared/capabilities');
 function capabilities() {
   if (TEST_MODE && process.env.STUDYNOTES_NO_CAPABILITIES) return allOffCapabilities();
@@ -239,7 +237,7 @@ function capabilities() {
 function proState() {
   if (!app.isPackaged && !(licenceTest && process.env.STUDYNOTES_PRO_LOCKED)) return { pro: true, reason: 'development' };
   const { proKey: key, proActivation: token, proAccountBound: accountBound } = config.settings || {};
-  return licence.state({ version: proVersion(), key, issuingKey, token, activationKey, device: deviceIdentity?.device,
+  return licence.state({ version: proVersion(), key, issuingKey, token, activationKey, device: deviceLoader?.device,
     revocations: config.licenceRevocations, accountBound });
 }
 
@@ -271,7 +269,7 @@ async function activatePro(rawKey, transfer, useGoogle = false, restore = false)
   try {
     const idToken = useGoogle ? await cloud.licenceIdToken() : null;
     if (useGoogle && !idToken) return { state: proState(), code: 'google_sign_in' };
-    const identity = await licenceDevice();
+    const identity = await licenceDevice({ create: true });
     const route = restore ? 'restore' : 'activate';
     const body = identity.request(route, {
       ...(idToken && { idToken }), ...(!restore && { key, transfer: transfer === true }),
@@ -279,12 +277,18 @@ async function activatePro(rawKey, transfer, useGoogle = false, restore = false)
     const result = await licenceFetch(route, body);
     if (result?.code) return { state: proState(), code: result.code, transferAt: result.transferAt, canTransfer: result.canTransfer };
     if (restore) key = result?.key;
-    const checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device: identity.device,
+    let checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device: identity.device,
       revocations: config.licenceRevocations });
+    if (!checked.pro && (checked.reason === 'revoked' || checked.reason === 'superseded')) {
+      await checkRevocations({ force: true }).catch(() => {});
+      checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device: identity.device,
+        revocations: config.licenceRevocations });
+    }
     if (!checked.pro) return { state: proState(), code: checked.reason === 'activation_required' ? 'invalid_response' : checked.reason };
     await updateSettings({ proKey: key, proActivation: result.token, proAccountBound: result.accountBound === true });
     return { state: broadcastPro(), key };
   } catch (err) {
+    if (err.code === 'device_storage') return { state: proState(), code: 'device_storage' };
     const needsSignIn = ['GOOGLE_SIGN_IN', 'AUTH_REVOKED', 'NOT_SIGNED_IN'].includes(err.code);
     return { state: proState(), code: needsSignIn ? 'google_sign_in' : 'offline' };
   }
@@ -582,7 +586,7 @@ handle('app:exportSettings', async (settings) => {
     filters: [{ name: tr('StudyNotes settings'), extensions: ['json'] }],
   });
   if (r.canceled || !r.filePath) return null;
-  await atomicWrite(r.filePath, JSON.stringify(makeSettingsExport(publicSettings(settings), app.getVersion()), null, 2));
+  await atomicWrite(r.filePath, JSON.stringify(makeSettingsExport(editableSettings(settings), app.getVersion()), null, 2));
   return r.filePath;
 });
 handle('app:importSettings', async () => {
@@ -1020,11 +1024,14 @@ handle('reader:pick', async () => {
 // ---------- updates (GitHub Releases, at most once a day) ----------
 const appUpdate = require('./app-update');
 let update = null; // the newer installer, once found
-let checkingRevocations = false;
-async function checkRevocations() {
-  if (checkingRevocations || Date.now() - (config.lastLicenceCheck || 0) < 24 * 3600 * 1000) return;
-  checkingRevocations = true;
-  try {
+let revocationCheck = null;
+async function checkRevocations({ force = false } = {}) {
+  if (revocationCheck) {
+    await revocationCheck;
+    if (!force) return;
+  }
+  if (!force && Date.now() - (config.lastLicenceCheck || 0) < 24 * 3600 * 1000) return;
+  const run = (async () => {
     const list = await licenceFetch('revoked');
     if (!licence.acceptsRevocations(list, config.licenceRevocations)) return;
     const previous = proState();
@@ -1032,7 +1039,10 @@ async function checkRevocations() {
     config.lastLicenceCheck = Date.now();
     if (previous.reason !== proState().reason) broadcastPro();
     await saveConfig();
-  } finally { checkingRevocations = false; }
+  })();
+  const tracked = run.catch(() => {});
+  revocationCheck = tracked;
+  try { await run; } finally { if (revocationCheck === tracked) revocationCheck = null; }
 }
 async function checkForUpdate() {
   // The revocation request is identical for every installation.

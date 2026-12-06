@@ -8,7 +8,8 @@ import issue from '../licence/make-key.js';
 import licence from '../../src/main/licence.js';
 import shared from '../../src/shared/licence.js';
 
-const migration = readFileSync(new URL('./migrations/0002_licence_activations.sql', import.meta.url), 'utf8');
+const migrations = ['0001_daily_stats.sql', '0002_licence_activations.sql', '0003_licence_nonces.sql']
+  .map(name => readFileSync(new URL('./migrations/' + name, import.meta.url), 'utf8'));
 const issuer = generateKeyPairSync('ed25519');
 const signer = generateKeyPairSync('ed25519');
 const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -25,12 +26,13 @@ const day = 86_400_000;
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  db.exec(migration);
+  for (const sql of migrations) db.exec(sql);
   const env = {
     STATS_DB: { prepare: sql => ({
       bind: (...args) => ({
         // SQLite's Node adapter binds ?NNN through its named interface.
         first: async () => sql.includes('?1') ? db.prepare(sql).get(Object.fromEntries(args.map((v, i) => [`?${i + 1}`, v]))) : db.prepare(sql).get(...args),
+        run: async () => db.prepare(sql).run(...args),
       }),
       all: async () => ({ results: db.prepare(sql).all() }),
     }) },
@@ -40,12 +42,13 @@ function fixture(t) {
     ADMIN_TOKEN: 'admin-test-only',
   };
   let time = Date.parse('2026-01-02T00:00:00Z');
-  const nonces = new Map();
+  let kvWrites = 0;
   env.STATS_SALTS = {
-    get: async key => nonces.get(key) > time ? '1' : null,
-    put: async (key, _value, { expirationTtl }) => { nonces.set(key, time + expirationTtl * 1000); },
+    get: async () => null,
+    put: async () => { kvWrites++; },
   };
   let googleCalls = 0;
+  let jwksResponse = null;
   const cached = new Map();
   const worker = createWorker({
     now: () => time, issuingPublicKey: pem(issuer.publicKey),
@@ -56,6 +59,7 @@ function fixture(t) {
     fetch: async url => {
       assert.equal(url, 'https://www.googleapis.com/oauth2/v3/certs');
       googleCalls++;
+      if (jwksResponse) return jwksResponse();
       return Response.json({ keys: [{ ...google.publicKey.export({ format: 'jwk' }), kid: 'test', alg: 'RS256' }] });
     },
   });
@@ -74,14 +78,17 @@ function fixture(t) {
     await Promise.all(jobs);
     return { status: response.status, data: await response.json().catch(() => null) };
   };
-  const idToken = (sub = 'google-account', overrides = {}) => {
-    const msg = b64({ alg: 'RS256', kid: 'test' }) + '.' + b64({
+  const idToken = (sub = 'google-account', overrides = {}, kid = 'test') => {
+    const msg = b64({ alg: 'RS256', kid }) + '.' + b64({
       sub, iss: 'https://accounts.google.com', aud: env.GOOGLE_CLIENT_ID, exp: time / 1000 + 300, ...overrides,
     });
     return msg + '.' + sign('RSA-SHA256', Buffer.from(msg), google.privateKey).toString('base64url');
   };
   const key = issue.makeKey(pem(issuer.privateKey), { name: 'Example licensee', id: 'key-001' });
-  return { key, id: licence.keyId(key), idToken, call, proof, db, env, cached, nonces, now: () => time,
+  return { key, id: licence.keyId(key), idToken, call, proof, db, env, cached, now: () => time,
+    kvWrites: () => kvWrites,
+    schedule: () => worker.scheduled({}, env),
+    setJwksResponse: fn => { jwksResponse = fn; },
     googleCalls: () => googleCalls, advance: ms => { time += ms; cached.clear(); } };
 }
 
@@ -137,9 +144,10 @@ test('Google activation allows more devices and only the matching account can re
 });
 
 test('device proofs bind the route, key, device, transfer and account, and the nonce cannot be reused', async t => {
-  const { call, proof, key, idToken, now, nonces } = fixture(t);
+  const { call, proof, key, idToken, now, db, kvWrites, schedule, advance } = fixture(t);
   const body = proof('activate', { key, device: a });
   const otherKey = issue.makeKey(pem(issuer.privateKey), { id: 'key-002' });
+  const forgedKey = issue.makeKey(pem(generateKeyPairSync('ed25519').privateKey), { id: 'forged' });
   for (const [route, request] of [
     ['activate', { ...body, signature: undefined }],
     ['activate', { ...body, key: otherKey }],
@@ -150,19 +158,57 @@ test('device proofs bind the route, key, device, transfer and account, and the n
     ['activate', proof('activate', { key, device: a }, now() + 600_001)],
     ['restore', body],
   ]) assert.equal((await call(route, request)).data.code, 'invalid_device');
+  assert.equal((await call('activate', { key: forgedKey, device: a })).data.code, 'invalid_key');
+  assert.equal((await call('activate', { key, device: a, idToken: 'bad.token.value' })).data.code, 'google_sign_in');
+  assert.equal((await call('restore', { device: a, idToken: 'bad.token.value' })).data.code, 'google_sign_in');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM licence_nonces').get().n, 0);
   const replies = await Promise.all([call('activate', body), call('activate', body)]);
   assert.deepEqual(replies.map(r => r.status).sort(), [200, 409]);
   assert.equal((await call('activate', body)).data.code, 'replayed_request');
-  assert.equal(nonces.get(`licence-nonce:${a}:${body.nonce}`), now() + 1_201_000);
+  assert.equal(kvWrites(), 0);
+  const stored = db.prepare('SELECT * FROM licence_nonces WHERE device = ? AND nonce = ?').get(a, body.nonce);
+  assert.equal(stored.expires_at, now() + 1_200_000);
+  advance(600_000);
+  await schedule();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM licence_nonces').get().n, 1);
+  advance(600_000);
+  await schedule();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM licence_nonces').get().n, 0);
 });
 
 test('a different device cannot attach a Google account without first being eligible to move', async t => {
-  const { call, key, idToken } = fixture(t);
+  const { call, key, idToken, db } = fixture(t);
   await call('activate', { key, device: a });
+  assert.equal(db.prepare('SELECT signed_key FROM activations').get().signed_key, null);
   assert.equal((await call('activate', { key, device: b, idToken: idToken() })).data.code, 'in_use');
   const attached = await call('activate', { key, device: a, idToken: idToken() });
   assert.equal(attached.data.accountBound, true);
+  assert.equal(db.prepare('SELECT signed_key FROM activations').get().signed_key, key);
   checkToken((await call('restore', { device: b, idToken: idToken() })).data, key, b, 0);
+});
+
+test('admin reset starts a fresh 30-day transfer cooldown for the next device activation', async t => {
+  const { call, key, id, advance } = fixture(t);
+  const admin = (route, method) => call('admin' + route, undefined, method, true);
+  assert.equal((await call('activate', { key, device: a })).status, 200);
+  advance(35 * day);
+  assert.equal((await admin('/' + id + '/reset', 'POST')).status, 200);
+  checkToken((await call('activate', { key, device: b })).data, key, b, 1);
+  const immediate = await call('activate', { key, device: c, transfer: true });
+  assert.equal(immediate.status, 409);
+  assert.equal(immediate.data.code, 'in_use');
+  assert.equal(immediate.data.canTransfer, false);
+  advance(30 * day);
+  checkToken((await call('activate', { key, device: c, transfer: true })).data, key, c, 2);
+});
+
+test('malformed Google JWKS responses do not overwrite a valid cached key set', async t => {
+  const { call, key, idToken, setJwksResponse, advance } = fixture(t);
+  assert.equal((await call('activate', { key, device: a, idToken: idToken() })).status, 200);
+  advance(61_000);
+  setJwksResponse(() => Response.json({ keys: 'not-an-array' }));
+  assert.equal((await call('restore', { device: b, idToken: idToken('google-account', {}, 'unknown-kid') })).status, 503);
+  assert.equal((await call('restore', { device: b, idToken: idToken() })).status, 200);
 });
 
 test('invalid Google tokens do not claim a key on behalf of an account or fall back to a device', async t => {
@@ -181,8 +227,10 @@ test('admin can revoke an unclaimed key, unrevoke and reset, and public revocati
   assert.equal((await call('admin')).status, 401);
   const admin = (route, method) => call('admin' + route, undefined, method, true);
   assert.equal((await admin('/' + id + '/revoke', 'POST')).status, 200);
+  assert.equal((await admin('/' + id + '/revoke', 'POST')).status, 200);
   assert.equal((await call('activate', { key, device: a })).data.code, 'revoked');
   assert.deepEqual((await call('revoked?anything=ignored')).data, { version: 1, revoked: [id], superseded: [] });
+  assert.equal((await admin('/' + id + '/unrevoke', 'POST')).status, 200);
   assert.equal((await admin('/' + id + '/unrevoke', 'POST')).status, 200);
   assert.deepEqual((await call('revoked')).data.revoked, [id]);
   assert.equal(cached.size, 1);
