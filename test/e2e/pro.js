@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
@@ -113,6 +114,9 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
       }))).every(Boolean));
     check('the free showcase shows a lock in every row', await proWindow.locator('.pro-lock').count() === PRO_FEATURES.length &&
       await proWindow.locator('.pro-check').count() === 0);
+    await ed(() => window.__app.showAbout());
+    await win.getByRole('dialog', { name: 'About StudyNotes', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+    check('a later modal opens above Pro and can be dismissed independently', await proWindow.isVisible());
     await win.keyboard.press('Escape');
     check('Escape closes the showcase and returns focus to the Pro tab', !await proWindow.isVisible() &&
       await proTab.evaluate((el) => el === document.activeElement));
@@ -166,6 +170,8 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await proWindow.getByRole('button', { name: 'I have a key', exact: true }).click();
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
+    check('key entry reuses the existing Settings dialog and focuses the field', await settings.count() === 1 &&
+      await field.evaluate((el) => el === document.activeElement));
     const hint = () => field.locator('xpath=ancestor::div[contains(@class,"field")]').locator('.pro-status').textContent();
     check('Settings explains that the saved key needs activation', /Activate your key/.test(await hint()), await hint());
     await field.fill(makeKey(crypto.generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { name: 'Forged' }));
@@ -198,6 +204,8 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
             await unlock.locator('.pro-lock').last().evaluate((el) => getComputedStyle(el).animationDelay));
         await win.keyboard.press('Escape');
         check('Escape dismisses the unlock animation', !await unlock.isVisible());
+        check('dismissing the unlock animation returns focus to Settings',
+          await settings.evaluate((el) => el.contains(document.activeElement)));
         await proTab.click();
         check('the active showcase shows checks and the licensee', await proWindow.getByText('Pro is active', { exact: true }).isVisible() &&
           !!(await proWindow.locator('.pro-licensee').textContent()).trim() &&
@@ -264,10 +272,27 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
     check('Pro stays on after an offline restart', (await ed(() => window.__app.info.pro)).pro === true);
+    const unlockFor = (page) => page.getByRole('dialog', { name: 'Pro is unlocked', exact: true });
+    check('an activated key does not replay the unlock on restart', !await unlockFor(win).isVisible());
     await app.close();
-    const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-    config.lastLicenceCheck = 0;
-    fs.writeFileSync(configFile, JSON.stringify(config));
+    const expireRevocationCheck = () => {
+      const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+      config.lastLicenceCheck = 0;
+      fs.writeFileSync(configFile, JSON.stringify(config));
+    };
+    expireRevocationCheck();
+    revocations = { version: 1, revoked: [], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    let updated = false;
+    for (let attempt = 0; attempt < 50 && !updated; attempt++) {
+      await delay(100);
+      updated = JSON.parse(fs.readFileSync(configFile, 'utf8')).licenceRevocations?.version === 1;
+    }
+    check('a completed daily check without revocation keeps Pro on without showing the unlock',
+      updated && (await ed(() => window.__app.info.pro)).pro && !await unlockFor(win).isVisible());
+    await app.close();
+    expireRevocationCheck();
     revocations = { version: 2, revoked: [keyId(key)], superseded: [] };
     response = 'ok';
     ({ app, win, ed } = await launch({ tmp, env }));
@@ -277,6 +302,19 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     response = 'offline';
     ({ app, win, ed } = await launch({ tmp, env }));
     check('the last known revocation still applies offline', (await ed(() => window.__app.info.pro)).reason === 'revoked');
+    await ed(() => {
+      window.__testApi.stub('cloud:info', () => ({ account: { email: 'demo@example.com' } }));
+      window.__testApi.stub('licence:restore', () => ({ state: { pro: true, reason: 'key', accountBound: true, name: 'Example licensee' } }));
+      window.__app.showSettings('about');
+    });
+    await win.getByRole('button', { name: 'Restore Pro with Google', exact: true }).click();
+    const restoredUnlock = unlockFor(win);
+    await restoredUnlock.waitFor();
+    check('a successful Google restore shows the unlock', await restoredUnlock.isVisible());
+    await win.keyboard.press('Escape');
+    await restoredUnlock.waitFor({ state: 'hidden' });
+    check('dismissing the restored unlock keeps focus in Settings', await win.getByRole('dialog', { name: 'Settings' })
+      .evaluate((el) => el.contains(document.activeElement)));
     await app.close();
     // Unrevoking on the server unlocks Pro on explicit activation even within the 24h cache window.
     revocations = { version: 3, revoked: [], superseded: [] };

@@ -7,7 +7,7 @@ import { Editor, defaultToolState } from './editor.js';
 import { PdfDoc } from './pdfdoc.js';
 import { uid } from './tools.js';
 import { maybeShowWhatsNew, showWhatsNew } from './whats-new.js';
-import { maybeShowAgreement, showAgreement } from './agreement.js';
+import { AGREEMENT, maybeShowAgreement, showAgreement } from './agreement.js';
 import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
@@ -32,8 +32,12 @@ class App {
   /** StudyNotes Pro: an activated key, a test build or development. */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
-  openPro(openKey = () => this.showSettings('about')) {
-    showProWindow(this.info.pro, { openKey });
+  openPro() {
+    if (this.agreementPending) { this.deferredShowcase = true; return; }
+    showProWindow(this.info.pro, { openKey: () => {
+      if (this.showSettingsSection) this.showSettingsSection('about').querySelector('.pro-key').focus();
+      else this.showSettings('about');
+    } });
   }
 
   /** Start a Pro feature or offer a link to the Pro window. */
@@ -143,7 +147,8 @@ class App {
       editor.renderOptions();
     }
     if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
-    onProTransition(p);
+    if (this.agreementPending) this.deferredUnlock = p.pro;
+    else onProTransition(p);
   }
 
   proNote(openPro) {
@@ -182,6 +187,14 @@ class App {
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
+    if (!this.info.readOnly && (!this.info.test || this.info.agreementTest) && (this.settings.agreement || 0) < AGREEMENT) {
+      this.agreementPending = maybeShowAgreement(this).then(() => {
+        this.agreementPending = null;
+        if (this.deferredUnlock) onProTransition(this.info.pro);
+        else if (this.deferredShowcase) this.openPro();
+        this.deferredUnlock = this.deferredShowcase = false;
+      });
+    }
     window.api.onProChanged((state) => {
       this.applyProState(state);
       this.refreshProField?.(state);
@@ -240,7 +253,7 @@ class App {
     // one after the other: the agreement first, "What's new" once it is accepted
     // (skip when opened read-only, since acceptance cannot be saved)
     if (!this.info.readOnly) {
-      const agreed = !this.info.test || this.info.agreementTest ? maybeShowAgreement(this) : Promise.resolve();
+      const agreed = this.agreementPending || Promise.resolve();
       agreed.then(() => maybeShowWhatsNew(this));
     }
     // PDF files opened with StudyNotes from Explorer.
@@ -735,8 +748,7 @@ class App {
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
     let guide;
-    const openKey = () => { show('about'); pane.querySelector('.pro-key').focus(); };
-    const openPro = () => this.openPro(openKey);
+    const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
@@ -754,6 +766,7 @@ class App {
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
       guide?.focus();
+      return pane;
     };
     for (const [key, label, ic] of sections) {
       nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: 'settings-ic', html: icon(ic, 18) }), h('span', {}, label)));

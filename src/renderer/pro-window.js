@@ -56,7 +56,15 @@ export function showProWindow(state, { openKey, unlocked = false } = {}) {
     content);
   current = modal({
     title, body,
-    onClose: () => { current = null; if (opener?.isConnected) opener.focus?.({ preventScroll: true }); },
+    onClose: () => {
+      current = null;
+      const front = [...document.querySelectorAll('.modal-backdrop > .modal')].at(-1);
+      if (opener?.isConnected && opener.tabIndex >= 0 && !opener.matches(':disabled') &&
+          opener.checkVisibility({ visibilityProperty: true }) && (!front || front.contains(opener))) {
+        opener.focus({ preventScroll: true });
+      }
+      if (front && !front.contains(document.activeElement)) front.focus({ preventScroll: true });
+    },
   });
   current.box.classList.add('pro-window');
   current.box.classList.toggle('pro-unlock', unlocked);

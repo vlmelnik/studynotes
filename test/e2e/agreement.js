@@ -15,6 +15,9 @@ const { launch } = require('./harness/app');
     const dialog = win.locator('.modal', { hasText: 'Welcome to StudyNotes' });
     await dialog.waitFor();
     check('the first start shows the agreement', /Usage count/.test(await dialog.textContent()));
+    const pro = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
+    await ed(() => window.__app.openPro());
+    check('the Pro showcase waits behind agreement acceptance', !await pro.isVisible());
     await win.keyboard.press('Escape');
     await win.waitForTimeout(200);
     check('Esc does not get past it', await dialog.isVisible());
@@ -22,6 +25,8 @@ const { launch } = require('./harness/app');
     await dialog.getByRole('button', { name: 'Accept and continue' }).click();
     await dialog.waitFor({ state: 'detached' });
     check('accepting closes it', (await ed(() => window.__app.settings.agreement)) === 1);
+    await pro.waitFor();
+    check('the deferred Pro showcase opens after acceptance', await pro.isVisible());
     await app.close(); // (right away: the acceptance is on disk before the dialog closes)
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
