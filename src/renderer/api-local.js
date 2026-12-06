@@ -16,6 +16,7 @@ import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
 import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 import { createWebSpeller } from './web-spell.js';
+import { createWebOcr } from './web-ocr.js';
 import { readWebAsset } from './web-assets.js';
 
 const { Library } = libraryMod;
@@ -370,11 +371,14 @@ export async function createLocalApi({
   maxBlobBytes = DEFAULT_MAX_BLOB_BYTES,
   pickFiles = defaultPickFiles,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
+  ocr = null,
 } = {}) {
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
   const library = new Library(platform);
   const speller = createWebSpeller();
+  // Text recognition: the desktop's pool with browser workers (started on first use).
+  const ocrPool = ocr || createWebOcr();
   if (!platform.readOnly) await library.ensureRoot();
 
   const blobs = new BlobUrlStore(platform.fs, {
@@ -761,8 +765,8 @@ export async function createLocalApi({
     },
 
     // ---------- Recognition (OCR, handwriting, spelling) ----------
-    ocrStatus: async () => ({ installed: false, langs: [], workers: 0, files: {} }),
-    ocrRecognize: () => notSupported('ocrRecognize'),
+    ocrStatus: () => ocrPool.status(),
+    ocrRecognize: (image, langs) => ocrPool.recognize(image, langs),
     ocrGoogle: () => notSupported('ocrGoogle'),
     readOcr: (rel, src) => library.readOcr(rel, src),
     writeOcr: (rel, data, src) => library.writeOcr(rel, data, src),
@@ -951,6 +955,7 @@ export async function createLocalApi({
 
   const dispose = () => {
     speller.dispose();
+    ocrPool.stop();
     setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);

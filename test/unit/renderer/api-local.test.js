@@ -811,3 +811,68 @@ test('read-only mode skips view-only (.view.json) saves quietly while rejecting 
     ro.dispose();
   }
 });
+
+test('ocrStatus and ocrRecognize use the shared OCR pool with the web model files', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const { createWebOcr, webSha256, webReaderCount } = await import('../../../src/renderer/web-ocr.js');
+  const { OCR_MODELS } = require('../../../src/shared/ocr-pool');
+  const assets = path.join(__dirname, '..', '..', '..', 'assets', 'ocr');
+  const fetched = [];
+  const started = [];
+  const ocr = createWebOcr({
+    base: new URL('https://app.test/build/'),
+    max: 2,
+    // the bundle serves assets/ocr as <base>ocr/ (scripts/build.js)
+    fetchImpl: async (url) => {
+      fetched.push(url);
+      const name = url.replace('https://app.test/build/ocr/', '');
+      const ok = name !== url && fs.existsSync(path.join(assets, name));
+      return { ok, arrayBuffer: async () => fs.readFileSync(path.join(assets, name)) };
+    },
+    createWorker: (langs) => {
+      started.push(langs.join('+'));
+      return Promise.resolve({
+        recognize: async (image) => ({ data: { blocks: [{ paragraphs: [{ lines: [{ text: `${image.length} bytes\n`, confidence: 90, bbox: {}, baseline: {}, words: [] }] }] }] } }),
+        terminate: async () => {},
+      });
+    },
+  });
+  const { api, dispose } = await createLocalApi({ platform: createMemoryPlatform(), blobUrlApi: makeFakeBlobApi(), ocr });
+  try {
+    const st = await api.ocrStatus();
+    assert.equal(st.installed, true);
+    assert.deepEqual(st.langs, ['eng', 'deu', 'rus']);
+    assert.equal(st.workers, 2);
+    assert.deepEqual(fetched.sort(), OCR_MODELS.map((f) => `https://app.test/build/ocr/${f.file}`).sort());
+    const lines = await api.ocrRecognize(new Uint8Array(5), ['deu', 'eng']);
+    assert.equal(lines[0].text, '5 bytes');
+    assert.deepEqual(started, ['deu+eng']);
+    // Google's recognition stays desktop-only (capability googleOcr is off).
+    assert.equal((await api.info()).capabilities.googleOcr, false);
+    await assert.rejects(api.ocrGoogle([], 'de'), /not supported/);
+  } finally {
+    dispose();
+  }
+  // WebCrypto and Node agree; readers follow the device.
+  const bytes = new TextEncoder().encode('StudyNotes');
+  assert.equal(await webSha256(bytes), require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(webReaderCount({ hardwareConcurrency: 8, deviceMemory: 8 }), 7);
+  assert.equal(webReaderCount({ hardwareConcurrency: 8, deviceMemory: 1 }), 1);
+  assert.equal(webReaderCount({}), 1);
+});
+
+test('the web OCR pool reports damaged or missing model files instead of starting a reader', async () => {
+  const { createWebOcr } = await import('../../../src/renderer/web-ocr.js');
+  let started = 0;
+  const ocr = createWebOcr({
+    base: new URL('https://app.test/'),
+    max: 1,
+    fetchImpl: async (url) => ({ ok: !url.endsWith('rus.traineddata.gz'), arrayBuffer: async () => new Uint8Array(2952873) }),
+    createWorker: () => { started++; return Promise.reject(new Error('unreachable')); },
+  });
+  const st = await ocr.status();
+  assert.equal(st.installed, false);
+  assert.deepEqual(st.langs, []);
+  await assert.rejects(ocr.recognize(new Uint8Array(1), ['eng']), /reinstall StudyNotes/);
+  assert.equal(started, 0);
+});
