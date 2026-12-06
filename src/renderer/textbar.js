@@ -35,14 +35,14 @@ export function fontMenu(anchor, current, pick) {
 export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, min = 4, max = 400, title = 'Text size – type any number', unit = '' } = {}) {
   const round = (n) => Math.round(n * 10) / 10;
   const input = h('input', { class: cls, type: 'number', min, max, step: min < 1 ? '0.1' : '1', value: String(round(value)), title, 'aria-label': title });
-  const stepButton = (dir, label, arrow) => h('button', {
+  const stepButton = (dir, label) => h('button', {
     type: 'button', 'aria-label': label, title: label,
     onmousedown: (e) => e.preventDefault(),
     onclick: (e) => { e.stopPropagation(); stepSize(dir); },
-  }, h('span', { 'aria-hidden': 'true' }, arrow));
+  }, h('span', { class: 'size-step-glyph', 'aria-hidden': 'true' }));
   const ctl = h('div', { class: 'size-ctl' }, input,
     h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }),
-    h('span', { class: 'size-steppers' }, stepButton(1, 'Increase size', '▴'), stepButton(-1, 'Decrease size', '▾')));
+    h('span', { class: 'size-steppers' }, stepButton(1, 'Increase size'), stepButton(-1, 'Decrease size')));
   let menu, leaveTimer;
   let hovered = false;
   const dismiss = () => { if (menu?.isConnected) closeMenu(); };
