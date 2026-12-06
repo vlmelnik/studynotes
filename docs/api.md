@@ -96,8 +96,8 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `ocrStatus` | none | `{ installed, langs, workers, files }` | Reports which recognition languages are available. | later |
-| `ocrRecognize` | `image`, `langs` | recognition result (lines and words) | Reads text from an image with the built-in recognizer. | later |
+| `ocrStatus` | none | `{ installed, langs, workers, files }` | Reports which recognition languages passed their model check (desktop and web). | later |
+| `ocrRecognize` | `image`, `langs` | recognition result (lines and words) | Reads text from an image with the built-in recognizer: Node worker threads on desktop, browser workers on web. | later |
 | `ocrGoogle` | `images`, `lang` | recognition result | Reads text from images with Google Drive's text recognition (one call at a time). | later |
 | `readOcr` | `rel`, `src` | stored recognition data or `null` | Reads the saved text recognition result of one source. | later |
 | `writeOcr` | `rel`, `data`, `src` | nothing | Stores the text recognition result of one source. | later |

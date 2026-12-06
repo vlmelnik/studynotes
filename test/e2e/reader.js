@@ -14,6 +14,13 @@ const { launch, root } = require('./harness/app');
   const pdf = path.join(tmp, 'Power electronics.pdf');
   execFileSync(process.execPath, [path.join(root, 'scripts', 'make-test-pdf.js'), pdf, '4'], { stdio: 'ignore' });
   const { app, win, ed } = await launch({ tmp });
+  const closeReader = (reader) => Promise.all([
+    reader.waitForEvent('close', { timeout: 10000 }),
+    // Let Playwright finish dispatching before this button destroys its page.
+    reader.getByRole('button', { name: 'Close the reader' }).evaluate((button) => {
+      setTimeout(() => button.click(), 0);
+    }, undefined, { timeout: 10000 }),
+  ]);
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
   const rel = await ed(async (f) => (await window.api.importFiles('', [f]))[0], pdf);
   await ed((r) => window.__app.openNotebook(r), rel);
@@ -66,7 +73,7 @@ const { launch, root } = require('./harness/app');
   await rw2.waitForFunction(() => document.querySelectorAll('.rd-page canvas').length >= 1, null, { timeout: 20000 });
   await win.waitForFunction(() => !document.querySelector('.rd-pane'));
   check('Undock: its own window again, the pane is gone, same page', /^2 \/ 4$/.test(await rw2.locator('.rd-pageno').textContent()));
-  await rw2.getByRole('button', { name: 'Close the reader' }).click();
+  await closeReader(rw2);
   // dragging the window to an edge of the main window: a blue strip, then it pours in on that side
   const send = (ch, arg) => app.evaluate(({ BrowserWindow }, [c, a]) => BrowserWindow.getAllWindows().find((w) => !/#sub=/.test(w.webContents.getURL())).webContents.send(c, a), [ch, arg]);
   await send('reader:zone', 'right');
@@ -84,8 +91,7 @@ const { launch, root } = require('./harness/app');
   await rw3.waitForFunction(() => document.querySelectorAll('.rd-page canvas').length >= 1, null, { timeout: 20000 });
   await win.waitForFunction(() => !document.querySelector('.rd-pane'));
   check('dragging the docked header out makes it a window again', true);
-  await rw3.getByRole('button', { name: 'Close the reader' }).click();
-  await win.waitForTimeout(500);
+  await closeReader(rw3);
   check('Close closes the reader window', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === 1);
 
   await app.close();

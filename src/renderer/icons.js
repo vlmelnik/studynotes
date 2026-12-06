@@ -1,5 +1,10 @@
 // Inline stroke icons (24x24, currentColor).
 const P = {
+  proNib: '<path d="M12 2l5 7-5 13-5-13z" fill="currentColor" stroke="none"/><circle cx="12" cy="10" r="1.8" fill="#8c6bff" stroke="none"/><path d="M12 11.8v8.2" stroke="#8c6bff" stroke-width="1.4"/>',
+  proLock: '<path d="M8 11V8a4 4 0 0 1 8 0v3"/><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" stroke="none"/>',
+  inkWave: '<path d="M3 16c3-6 5-6 6-2s3 4 5-1 4-3 7 1"/><path d="M4 20h16" stroke-opacity=".6"/>',
+  scanFrame: '<path d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3m4-6h8m-8 4h5"/>',
+  plug: '<path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4"/>',
   pen: '<path d="M4 20l1.2-4.6L16.6 4a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8 4 20z"/><path d="M14.5 6.2l3.3 3.3"/>',
   highlighter: '<path d="M9 15l-4.5 4.5H9l1.5-1.5"/><path d="M8 12.5l3.5 3.5 8.6-8.6a2 2 0 0 0 0-2.8l-.7-.7a2 2 0 0 0-2.8 0L8 12.5z"/>',
   eraser: '<path d="M8.5 20H20"/><path d="M4.4 15.6l9.9-9.9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 18.9a2 2 0 0 1-1.4.6H8.2a2 2 0 0 1-1.4-.6l-2.4-2.4a1.4 1.4 0 0 1 0-1.9z"/><path d="M9 11l5 5"/>',

@@ -4,22 +4,14 @@
 // deflate; the math is src/shared/bg-mask.js, the same as on the desktop.
 
 import bgMaskMod from '../shared/bg-mask.js';
-import hashMod from '../shared/hash.js';
+import { webSha256 } from './ocr-model-fetch.js';
 
 const { BG_MODEL, MODEL_SIZE, toInputTensor, predictionToAlpha, applyAlpha, pngScanlines, pngFile } = bgMaskMod;
-const { sha256Hex } = hashMod;
+
+export { webSha256 };
 
 /** Message of the error when the model file is missing or not the bundled one. */
 export const BG_MODEL_ERROR = 'The background removal model is missing or damaged. Reinstall StudyNotes.';
-
-const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
-
-/** SHA-256 with WebCrypto where it exists (secure contexts), else the shared JS digest. */
-export async function webSha256(bytes) {
-  const subtle = globalThis.crypto && globalThis.crypto.subtle;
-  if (subtle) return toHex(await subtle.digest('SHA-256', bytes));
-  return sha256Hex(bytes);
-}
 
 /**
  * The model bytes when their size and SHA-256 are the bundled model's,

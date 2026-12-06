@@ -9,7 +9,7 @@
 
 import * as ort from 'onnxruntime-web/wasm';
 import bgMaskMod from '../shared/bg-mask.js';
-import { readWebAsset } from './web-assets.js';
+import { fetchModelBytes } from './ocr-model-fetch.js';
 import { cutOut, verifyModelBytes } from './bg-web.js';
 
 const { BG_MODEL, SESSION_OPTIONS, DEFAULT_MAX_SIDE, capTarget } = bgMaskMod;
@@ -25,7 +25,9 @@ let sessionPromise = null;
 function loadSession() {
   if (!sessionPromise) {
     sessionPromise = (async () => {
-      const bytes = await verifyModelBytes(await readWebAsset(`models/${BG_MODEL.file}`));
+      // (the same reader as the web OCR models; a missing file fails the check)
+      const url = new URL(`models/${BG_MODEL.file}`, import.meta.url).href;
+      const bytes = await verifyModelBytes(await fetchModelBytes((u, init) => fetch(u, init), url, { timeoutMs: 120_000 }));
       return ort.InferenceSession.create(bytes, { ...SESSION_OPTIONS, executionProviders: ['wasm'] });
     })();
     sessionPromise.catch(() => { sessionPromise = null; }); // check again on the next request

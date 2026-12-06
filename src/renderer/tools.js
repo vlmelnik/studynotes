@@ -226,8 +226,9 @@ export class Tools {
     if (barrel && e.pressure === 0 && !(e.buttons & 1) && !(e.buttons & 32) && this.penHasPressure) { this.penButtonHeld = e.pointerId; e.preventDefault(); return; }
     if (barrel) tool = 'eraser'; // eraser end / side button held: erase until released
 
+    const textArea = tool === 'lasso' && this.state.lasso?.mode === 'text' && this.editor.app.hasPro();
     // Handles / dragging inside the current selection
-    if (this.sel && (tool === 'lasso' || tool === 'select')) {
+    if (!textArea && this.sel && (tool === 'lasso' || tool === 'select')) {
       if (target.closest('.sel-rotate')) return this.startSelTransform(e, 'rotate');
       const handle = target.closest('.sel-handle');
       if (handle) return this.startSelTransform(e, 'scale', handle.dataset.corner);
@@ -235,7 +236,7 @@ export class Tools {
     }
     // lasso: grabbing a text box by its frame moves it (inside the box a new
     // lasso can still start – a recognised page is full of text boxes)
-    if (tool === 'lasso') {
+    if (tool === 'lasso' && !textArea) {
       const tb = this.textFrameAt(e);
       if (tb) {
         if (this.sel) this.clearSelection();
@@ -258,7 +259,7 @@ export class Tools {
       case 'select': return this.startSelect(e, hit, view);
       case 'pen': case 'hl': return this.startStroke(e, hit, view, tool);
       case 'eraser': this.startErase(e, hit, view); if (barrel && this.cur) this.cur.viaButton = true; return;
-      case 'lasso': return this.startLasso(e, hit, view);
+      case 'lasso': return this.startLasso(e, hit, view, textArea);
       case 'shape': return this.startShape(e, hit, view);
       case 'text': {
         // Text tool on a table: type into that cell.
@@ -798,7 +799,7 @@ export class Tools {
   }
 
   // ---------- lasso ----------
-  startLasso(e, hit, view) {
+  startLasso(e, hit, view, textArea) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'lasso-svg');
     svg.setAttribute('viewBox', `${view.ox} ${view.oy} ${view.page.w} ${view.page.h}`);
@@ -809,9 +810,7 @@ export class Tools {
     this.cur = {
       kind: 'lasso', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id,
       rect: this.viewer.pageClientRect(hit.index), pts: [[hit.x, hit.y]], svg, poly,
-      // lasso option "Text area": a rectangle around printed text to make it editable
-      // (Text area is text recognition: without Pro – e.g. a mode saved by a test build – the lasso selects as usual)
-      textArea: (this.state.lasso && this.state.lasso.mode) === 'text' && this.editor.app.hasPro(),
+      textArea,
     };
     if (this.cur.textArea) svg.classList.add('text-area');
     this.capture(e);
