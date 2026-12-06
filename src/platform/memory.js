@@ -327,6 +327,8 @@ function createMemoryPlatform({ now = () => Date.now(), uuid = randomUuid, files
     uuid,
     randomHex: (n) => bufHex(randomBytes(n)),
     now,
+    // No hard links (backups copy) and no zip support (no .studynotes backups).
+    features: { hardLinks: false },
     // For tests only: the raw store.
     _files: files,
     _dirs: dirs,

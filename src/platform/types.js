@@ -42,11 +42,14 @@
  *   UTF-8. Creates missing parent folders. Concurrent writes to one path:
  *   one complete content wins. While a write runs, a `<name>.<…>.tmp` file
  *   may be visible next to the target (the sync code already ignores *.tmp).
- * @property {(dir: string, opts?: {directoryStats?: boolean}) => Promise<PlatformEntry[]>} list
+ * @property {(dir: string, opts?: {directoryStats?: boolean, strict?: boolean}) => Promise<PlatformEntry[]>} list
  *   Direct children sorted by name (plain code-unit order). A missing folder
  *   gives []. Only files and folders are listed (desktop: symlinks and other
  *   special entries are skipped). With directoryStats: false, folder entries
  *   come from the listing without a separate stat and have mtimeMs: 0.
+ *   Entries that cannot be read (desktop: locked or online-only files) are
+ *   left out; with strict: true the call rejects instead (backups use this so
+ *   a snapshot or archive never silently misses a file).
  * @property {(p: string) => Promise<PlatformStat|null>} stat
  *   null when nothing exists at p.
  * @property {(p: string) => Promise<void>} mkdirp
@@ -74,6 +77,12 @@
  *   Runs a multi-step sequence of reads/writes against a staged fs and commits
  *   the net diff in a single atomic transaction; if `fn` throws or the commit
  *   fails, nothing is published.
+ * @property {(source: PlatformFs, from: string, to: string, opts?: {link?: boolean}) => Promise<void>} [importFrom]
+ *   Optional. Copies the file `from` of another PlatformFs (e.g. the library)
+ *   to `to` here (e.g. the backup folder) without loading it into memory;
+ *   creates parent folders; a missing source rejects with ENOENT. With
+ *   link: true a hard link is tried first (see features.hardLinks). Without
+ *   this method callers read the file and writeAtomic it.
  */
 
 /**
@@ -90,6 +99,41 @@
  * @property {() => string} uuid  random RFC 4122 version 4 id, lowercase
  * @property {(n: number) => string} randomHex  n random bytes as lowercase hex
  * @property {() => number} now   current time in ms since 1970
+ * @property {PlatformFeatures} [features]  missing: all false
+ * @property {PlatformZip} [zip]  .studynotes archives; missing: no backup
+ *   export / import (the host reports the `backups` capability as off)
+ */
+
+/**
+ * @typedef {Object} PlatformFeatures
+ * @property {boolean} hardLinks  importFrom(…, { link: true }) can hard-link
+ *   (desktop: yes, falling back to a copy across drives; memory: no)
+ */
+
+/**
+ * @typedef {Object} PlatformZip
+ * @property {(target: string) => PlatformZipWriter} create
+ *   New archive at `target`, a location outside the library (desktop: an
+ *   absolute file path). Written to `<target>.part` and moved in place by finish().
+ * @property {(source: string) => Promise<PlatformZipReader>} open
+ *   Reads the archive at `source` (desktop: an absolute file path).
+ */
+
+/**
+ * @typedef {Object} PlatformZipWriter
+ * @property {(p: string, name: string, opts?: {compress?: boolean}) => void} addFile
+ *   Adds the platform file `p` as entry `name` (read when the archive is written).
+ * @property {(bytes: Uint8Array, name: string) => void} addBytes
+ * @property {() => Promise<{bytes: number}>} finish  writes the archive; its size
+ */
+
+/**
+ * @typedef {Object} PlatformZipReader
+ * @property {{name: string}[]} entries  every entry in archive order
+ * @property {(entry: {name: string}) => Promise<Uint8Array>} read
+ * @property {(entry: {name: string}, p: string) => Promise<void>} extract
+ *   Writes the entry to the platform file `p`, creating parent folders.
+ * @property {() => void} close
  */
 
 module.exports = {};
