@@ -34,6 +34,8 @@ async function readDownloadedPdf(download) {
 }
 
 const DIST_WEB = path.resolve(__dirname, '..', '..', 'dist-web');
+// File names the static server answers with changed bytes (OCR model check).
+const changedFiles = new Set();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -81,6 +83,14 @@ function startStaticServer(rootDir) {
         }
         const type = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+        if (changedFiles.has(path.basename(abs))) {
+          // (a changed gzip time stamp: same size, still unpacks to the same
+          // model, so Tesseract would load it; only the digest can tell)
+          const body = fs.readFileSync(abs);
+          body[4] ^= 1;
+          res.end(body);
+          return;
+        }
         fs.createReadStream(abs).pipe(res);
       });
     });
@@ -351,6 +361,23 @@ if (process.argv[2] === '--chromium-driver') {
     } finally {
       await nodeOcr.stop();
     }
+    // The page checked the English model above; a reader that now fetches a
+    // changed copy must refuse it, not read with it. Fixed again, it recovers.
+    const { OCR_DATA_ERROR } = require('../../src/shared/ocr-errors');
+    const enPng = webOcr.out[2].png;
+    changedFiles.add('eng.traineddata.gz');
+    const changedModel = await ed((png) => window.api.ocrRecognize(Uint8Array.from(png), ['eng', 'rus'])
+      .then((lines) => ({ lines }), (err) => ({ error: String(err && err.message || err) })), enPng);
+    check('ocr: a reader that fetches a changed model refuses it with the data error',
+      changedModel.error === OCR_DATA_ERROR, JSON.stringify(changedModel).slice(0, 200));
+    changedFiles.clear();
+    const recovered = await ed(async (png) => {
+      const st = await window.api.ocrStatus();
+      const lines = await window.api.ocrRecognize(Uint8Array.from(png), ['eng', 'rus']).catch((err) => String(err && err.message || err));
+      return { installed: st.installed, texts: Array.isArray(lines) ? lines.map((l) => l.text) : lines };
+    }, enPng);
+    check('ocr: after the failed start the models are checked again and recognition works',
+      recovered.installed && JSON.stringify(recovered.texts) === JSON.stringify(ocrCases[2].want), JSON.stringify(recovered));
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');

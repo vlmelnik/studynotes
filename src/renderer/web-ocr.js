@@ -1,26 +1,21 @@
 // Text recognition for the web / Android build: the same pool as the desktop
 // (src/shared/ocr-pool.js) with tesseract.js' browser workers. The model
 // files are the ones the desktop bundles (assets/ocr, copied to dist-web/ocr
-// by `npm run build:web`) and pass the same size and SHA-256 check before a
-// reader is started; the reader then loads them from that URL, as the desktop
-// reader loads them from the checked folder.
+// by `npm run build:web`). The page checks their size and SHA-256 before a
+// reader starts, and the reader checks the bytes it fetches once more before
+// Tesseract loads them (src/renderer/ocr-worker.js).
 
 import ocrPoolMod from '../shared/ocr-pool.js';
-import hashMod from '../shared/hash.js';
 import ocrErrorsMod from '../shared/ocr-errors.js';
+import { webSha256, fetchModelBytes } from './ocr-model-fetch.js';
 
 const { OcrPool, readerCount } = ocrPoolMod;
-const { sha256Hex } = hashMod;
 const { OCR_DATA_ERROR } = ocrErrorsMod;
 
-const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+export { webSha256 };
 
-/** SHA-256 with WebCrypto where the page has it (secure contexts), else the shared JS digest. */
-export async function webSha256(bytes) {
-  const subtle = globalThis.crypto && globalThis.crypto.subtle;
-  if (subtle) return toHex(await subtle.digest('SHA-256', bytes));
-  return sha256Hex(bytes);
-}
+/** How long the page waits for one model file before checking again later. */
+const MODEL_READ_TIMEOUT_MS = 20_000;
 
 /**
  * Readers for this device. Browsers do not tell the free memory: half of the
@@ -35,11 +30,12 @@ export function webReaderCount(nav = globalThis.navigator) {
 
 /**
  * Worker factory: one tesseract.js browser worker per reader. The worker
- * script and the WebAssembly cores are served from `<base>tesseract/`, the
- * models from `<base>ocr/`.
+ * script (ocr-worker.js, which loads tesseract.js' worker.min.js) and the
+ * WebAssembly cores are served from `<base>tesseract/`, the models from
+ * `<base>ocr/`.
  */
 export function browserWorkerFactory({ base, loadTesseract = () => import('tesseract.js') } = {}) {
-  const workerPath = new URL('tesseract/worker.min.js', base).href;
+  const workerPath = new URL('tesseract/ocr-worker.js', base).href;
   const corePath = new URL('tesseract/', base).href;
   const langPath = new URL('ocr/', base).href;
   return (use, { fail }) => {
@@ -82,7 +78,7 @@ export function browserWorkerFactory({ base, loadTesseract = () => import('tesse
 /** The pool for this page, reading models and workers next to the bundle. */
 export function createWebOcr({
   base = new URL('./', import.meta.url),
-  fetchImpl = (url) => globalThis.fetch(url),
+  fetchImpl = (url, init) => globalThis.fetch(url, init),
   max = webReaderCount(),
   createWorker = browserWorkerFactory({ base }),
   clock,
@@ -91,10 +87,7 @@ export function createWebOcr({
     max,
     clock,
     createWorker,
-    readModel: async (f) => {
-      const res = await fetchImpl(new URL(`ocr/${f.file}`, base).href);
-      return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-    },
+    readModel: (f) => fetchModelBytes(fetchImpl, new URL(`ocr/${f.file}`, base).href, { timeoutMs: MODEL_READ_TIMEOUT_MS, clock }),
     sha256: webSha256,
   });
 }

@@ -18,16 +18,28 @@ function rewriteWebIndexHtml(html) {
 }
 
 // Text recognition in the page (src/renderer/web-ocr.js): the bundled models
-// (the desktop's assets/ocr), tesseract.js' browser worker script and its
-// LSTM-only WebAssembly cores (the worker picks relaxed SIMD, SIMD or plain).
+// (the desktop's assets/ocr), the recognition worker (src/renderer/ocr-worker.js,
+// a classic script that checks the models and then loads tesseract.js' browser
+// worker script) and the LSTM-only WebAssembly cores (the worker picks relaxed
+// SIMD, SIMD or plain).
 const OCR_CORES = ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'];
-function copyWebOcr(dist) {
+async function buildWebOcr(dist, { minify }) {
   const { OCR_MODELS } = require(path.join(root, 'src', 'shared', 'ocr-pool.js'));
   fs.mkdirSync(path.join(dist, 'ocr'), { recursive: true });
   for (const { file } of OCR_MODELS) fs.copyFileSync(path.join(root, 'assets', 'ocr', file), path.join(dist, 'ocr', file));
   fs.mkdirSync(path.join(dist, 'tesseract'), { recursive: true });
   fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js', 'dist', 'worker.min.js'), path.join(dist, 'tesseract', 'worker.min.js'));
   for (const file of OCR_CORES) fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js-core', file), path.join(dist, 'tesseract', file));
+  await esbuild.build({
+    entryPoints: [path.join(root, 'src', 'renderer', 'ocr-worker.js')],
+    outfile: path.join(dist, 'tesseract', 'ocr-worker.js'),
+    bundle: true,
+    format: 'iife',
+    target: 'chrome130',
+    sourcemap: true,
+    minify,
+    logLevel: 'warning',
+  });
 }
 
 async function build({ web = false, minify = false, proOpen = false } = {}) {
@@ -85,7 +97,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   if (web) {
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
     fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
-    copyWebOcr(dist);
+    await buildWebOcr(dist, { minify });
   }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));
