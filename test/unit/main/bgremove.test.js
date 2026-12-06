@@ -69,9 +69,12 @@ test('PNG encode/decode round trip', () => {
   assert.ok(back.data.equals(img.data));
 });
 
-test('model file is present', () => {
+test('model file is present and matches the size and SHA-256 the web build checks', () => {
   assert.ok(fs.existsSync(MODEL), MODEL);
-  assert.ok(fs.statSync(MODEL).size > 30e6);
+  const { BG_MODEL } = require('../../../src/shared/bg-mask');
+  const bytes = fs.readFileSync(MODEL);
+  assert.strictEqual(bytes.length, BG_MODEL.size);
+  assert.strictEqual(require('crypto').createHash('sha256').update(bytes).digest('hex'), BG_MODEL.sha256);
 });
 
 test('removeBackground: synthetic object on gradient', { timeout: 60000 }, async (t) => {

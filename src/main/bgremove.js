@@ -6,6 +6,9 @@
 //          (assets/models/isnet-general-use-int8.onnx, ~45 MB). Runs in fp32 after load.
 // Runtime: onnxruntime-node (MIT), CPU execution provider.
 //
+// The math around the model (input tensor, mask post-processing, compositing, PNG
+// container) lives in src/shared/bg-mask.js and is shared with the web build
+// (src/renderer/bg-worker.js, onnxruntime-web).
 // Everything except decodeImage()/capSize() is pure Node (unit-testable without Electron).
 // decodeImage() uses Electron's nativeImage when available (PNG + JPEG), else a built-in
 // PNG decoder. Inference, mask resize, compositing and PNG encoding run in a worker thread.
@@ -14,12 +17,12 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
+const {
+  BG_MODEL, MODEL_SIZE, DEFAULT_MAX_SIDE, SESSION_OPTIONS,
+  capTarget, toInputTensor, predictionToAlpha, applyAlpha, pngScanlines, pngFile,
+} = require('../shared/bg-mask');
 
-const MODEL_FILE = 'isnet-general-use-int8.onnx';
-const MODEL_SIZE = 1024;           // ISNet input is fixed 1x3x1024x1024
-const MEAN = [0.5, 0.5, 0.5];      // rembg "isnet-general-use" normalisation
-const STD = [1.0, 1.0, 1.0];
-const DEFAULT_MAX_SIDE = 4096;     // output/working resolution cap (longest side)
+const MODEL_FILE = BG_MODEL.file;
 
 let ort = null;
 let sessionPromise = null;
@@ -50,16 +53,13 @@ function loadSession(file) {
       }
       const bytes = await fs.promises.readFile(file || modelPath());
       return ort.InferenceSession.create(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length), {
+        ...SESSION_OPTIONS, // graph optimisation + int8 weights dequantised once at load
         executionProviders: ['cpu'],
-        graphOptimizationLevel: 'all',
         // Inside Electron, ORT's CPU arena / memory-pattern planner leads to a hard crash
         // (SIGTRAP, PartitionAlloc) on the 2nd run once V8 GCs. Plain malloc per run is
         // just as fast for this model and stable.
         enableCpuMemArena: false,
         enableMemPattern: false,
-        // Weights are stored as int8 + DequantizeLinear. Disabling QDQ fusion lets the
-        // constant folder dequantise them once at load, so inference runs in plain fp32.
-        extra: { session: { disable_quant_qdq: '1' } },
       });
     })();
     sessionPromise.catch(() => { sessionPromise = null; }); // allow retry after a failure
@@ -158,85 +158,6 @@ async function dispose() {
   await w.terminate();
 }
 
-// ---------------------------------------------------------------- resampling
-
-// Resize RGBA (Uint8) to CHW float tensor of size S x S, area-averaging when downscaling,
-// bilinear when upscaling. Normalises like rembg: x / max(x), then (x - mean) / std.
-function toInputTensor(rgba, w, h, S) {
-  const plane = S * S;
-  const out = new Float32Array(3 * plane);
-  const sx = w / S, sy = h / S;
-  let maxV = 0;
-  if (sx >= 1 && sy >= 1) {
-    // box filter over the source footprint of each target pixel
-    for (let ty = 0; ty < S; ty++) {
-      const y0 = ty * sy, y1 = y0 + sy;
-      const iy0 = Math.floor(y0), iy1 = Math.min(h, Math.ceil(y1));
-      for (let tx = 0; tx < S; tx++) {
-        const x0 = tx * sx, x1 = x0 + sx;
-        const ix0 = Math.floor(x0), ix1 = Math.min(w, Math.ceil(x1));
-        let r = 0, g = 0, b = 0, wsum = 0;
-        for (let y = iy0; y < iy1; y++) {
-          const wy = Math.min(y + 1, y1) - Math.max(y, y0);
-          let row = (y * w + ix0) * 4;
-          for (let x = ix0; x < ix1; x++, row += 4) {
-            const wt = wy * (Math.min(x + 1, x1) - Math.max(x, x0));
-            r += rgba[row] * wt; g += rgba[row + 1] * wt; b += rgba[row + 2] * wt; wsum += wt;
-          }
-        }
-        const i = ty * S + tx;
-        r /= wsum; g /= wsum; b /= wsum;
-        out[i] = r; out[plane + i] = g; out[2 * plane + i] = b;
-        if (r > maxV) maxV = r; if (g > maxV) maxV = g; if (b > maxV) maxV = b;
-      }
-    }
-  } else {
-    for (let ty = 0; ty < S; ty++) {
-      const fy = Math.min(h - 1, Math.max(0, (ty + 0.5) * sy - 0.5));
-      const y0 = Math.floor(fy), y1 = Math.min(h - 1, y0 + 1), dy = fy - y0;
-      for (let tx = 0; tx < S; tx++) {
-        const fx = Math.min(w - 1, Math.max(0, (tx + 0.5) * sx - 0.5));
-        const x0 = Math.floor(fx), x1 = Math.min(w - 1, x0 + 1), dx = fx - x0;
-        const a = (y0 * w + x0) * 4, b2 = (y0 * w + x1) * 4, c = (y1 * w + x0) * 4, d = (y1 * w + x1) * 4;
-        const i = ty * S + tx;
-        for (let ch = 0; ch < 3; ch++) {
-          const v = (rgba[a + ch] * (1 - dx) + rgba[b2 + ch] * dx) * (1 - dy) +
-                    (rgba[c + ch] * (1 - dx) + rgba[d + ch] * dx) * dy;
-          out[ch * plane + i] = v;
-          if (v > maxV) maxV = v;
-        }
-      }
-    }
-  }
-  const inv = 1 / Math.max(maxV, 1e-6);
-  for (let ch = 0; ch < 3; ch++) {
-    const m = MEAN[ch], s = STD[ch], o = ch * plane;
-    for (let i = 0; i < plane; i++) out[o + i] = (out[o + i] * inv - m) / s;
-  }
-  return out;
-}
-
-// Bilinear resize of a single-channel float mask (S x S) to w x h, returns Uint8 alpha.
-function resizeMask(mask, S, w, h, lo, hi) {
-  const alpha = new Uint8Array(w * h);
-  const sx = S / w, sy = S / h;
-  const span = Math.max(hi - lo, 1e-6);
-  for (let y = 0; y < h; y++) {
-    const fy = Math.min(S - 1, Math.max(0, (y + 0.5) * sy - 0.5));
-    const y0 = Math.floor(fy), y1 = Math.min(S - 1, y0 + 1), dy = fy - y0;
-    for (let x = 0; x < w; x++) {
-      const fx = Math.min(S - 1, Math.max(0, (x + 0.5) * sx - 0.5));
-      const x0 = Math.floor(fx), x1 = Math.min(S - 1, x0 + 1), dx = fx - x0;
-      const v = (mask[y0 * S + x0] * (1 - dx) + mask[y0 * S + x1] * dx) * (1 - dy) +
-                (mask[y1 * S + x0] * (1 - dx) + mask[y1 * S + x1] * dx) * dy;
-      let a = (v - lo) / span;
-      a = a <= 0 ? 0 : a >= 1 ? 1 : a;
-      alpha[y * w + x] = Math.round(a * 255);
-    }
-  }
-  return alpha;
-}
-
 // --------------------------------------------------------------------- core
 
 /**
@@ -254,14 +175,7 @@ async function computeMask(rgba, width, height, opts = {}) {
   queue = run.catch(() => {});
   const result = await run;
   const pred = result[session.outputNames[0]].data; // sigmoid output, 1x1x1024x1024
-  // rembg-style min/max normalisation, then a light clamp of the extremes to remove
-  // faint haze in the background and pin solid foreground to 255.
-  let mi = Infinity, ma = -Infinity;
-  for (let i = 0; i < pred.length; i++) { const v = pred[i]; if (v < mi) mi = v; if (v > ma) ma = v; }
-  const refine = opts.refine !== false;
-  const lo = refine ? 0.04 : 0, hi = refine ? 0.96 : 1;
-  const span = Math.max(ma - mi, 1e-6);
-  return resizeMask(pred, MODEL_SIZE, width, height, mi + lo * span, mi + hi * span);
+  return predictionToAlpha(pred, MODEL_SIZE, width, height, opts);
 }
 
 // Apply the mask in the current thread.
@@ -269,12 +183,7 @@ async function removeBackgroundRGBAInThread(img, opts = {}) {
   const { width, height } = img;
   const src = img.data;
   const alpha = await computeMask(src, width, height, opts);
-  const data = Buffer.allocUnsafe(width * height * 4);
-  for (let i = 0, p = 0; i < alpha.length; i++, p += 4) {
-    const a = (alpha[i] * src[p + 3] + 127) / 255 | 0; // keep existing transparency
-    if (a === 0) { data[p] = data[p + 1] = data[p + 2] = data[p + 3] = 0; continue; }
-    data[p] = src[p]; data[p + 1] = src[p + 1]; data[p + 2] = src[p + 2]; data[p + 3] = a;
-  }
+  const data = applyAlpha(src, alpha, Buffer.allocUnsafe(width * height * 4)); // keeps existing transparency
   return { data, width, height };
 }
 
@@ -353,10 +262,9 @@ function bgraPremulToRGBA(bgra) {
 
 function capSize(img, maxSide) {
   const { width: w, height: h } = img;
-  const s = Math.max(w, h);
-  if (s <= maxSide) return img;
-  const k = maxSide / s;
-  const nw = Math.max(1, Math.round(w * k)), nh = Math.max(1, Math.round(h * k));
+  const target = capTarget(w, h, maxSide);
+  if (!target) return img;
+  const { width: nw, height: nh } = target;
   const ni = getNativeImage();
   if (ni) {
     // fast native resize; go through BGRA bitmap
@@ -458,39 +366,10 @@ function decodePNG(buf) {
 
 // ------------------------------------------------------------------ encoding
 
-const CRC_TABLE = (() => {
-  const t = new Int32Array(256);
-  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
-  return t;
-})();
-function crc32(b) { let c = -1; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; }
-function chunk(type, data) {
-  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
-  return Buffer.concat([len, td, crc]);
-}
-
 /** Encode RGBA (8 bit, non-premultiplied) as PNG. */
 function encodePNG(rgba, width, height) {
-  const stride = width * 4;
-  const raw = Buffer.alloc((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    // filter "Up" (2) compresses photos noticeably better than "None" and is cheap
-    const o = y * (stride + 1), s = y * stride;
-    raw[o] = 2;
-    if (y === 0) raw.set(rgba.subarray(s, s + stride), o + 1);
-    else for (let i = 0; i < stride; i++) raw[o + 1 + i] = (rgba[s + i] - rgba[s - stride + i]) & 255;
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', zlib.deflateSync(raw, { level: 6 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
+  const png = pngFile(width, height, zlib.deflateSync(pngScanlines(rgba, width, height), { level: 6 }));
+  return Buffer.from(png.buffer, png.byteOffset, png.length);
 }
 
 module.exports = {
