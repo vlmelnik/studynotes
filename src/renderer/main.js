@@ -18,9 +18,10 @@ import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
 import { shortcutTable } from './shortcut-settings.js';
-import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
+import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
+import { showProWindow, watchProUnlock } from './pro-window.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -29,11 +30,15 @@ class App {
   /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
-  /** A Pro feature (src/shared/pro-features.js) is about to start: true with Pro, otherwise a short note with a way to the key. */
+  openPro(openKey = () => this.showSettings('about')) {
+    showProWindow(this.info.pro, { openKey });
+  }
+
+  /** Start a Pro feature or offer a link to the Pro window. */
   needPro(id) {
     if (this.hasPro()) return true;
     const f = proFeature(id);
-    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Enter a Pro key'), onClick: () => this.showSettings('about') } });
+    toast(`${tr(f ? f.name : 'This')} – ${tr('part of StudyNotes Pro')}`, { timeout: 5000, key: 'pro', action: { label: tr('Get StudyNotes Pro'), onClick: () => this.openPro() } });
     return false;
   }
 
@@ -73,14 +78,12 @@ class App {
   proNote(openPro) {
     if (this.hasPro()) return h('small', { class: 'hint pro-thanks' }, 'StudyNotes Pro is on – thank you');
     return h('div', { class: 'pro-note row wrap' }, h('b', {}, 'Unlock with StudyNotes Pro'),
-      h('button', { class: 'btn small', onclick: openPro }, 'Enter a Pro key'));
+      h('button', { class: 'btn small', onclick: openPro }, 'Get StudyNotes Pro'));
   }
 
-  // what Pro is and what it unlocks (Settings → About)
+  // Settings → About explains the key next to its controls.
   proAbout() {
-    return h('div', { class: 'pro-about' },
-      h('small', { class: 'hint wrap' }, 'A one-time Pro key supports the development of StudyNotes and unlocks these features for good:'),
-      h('ul', { class: 'pro-list' }, ...PRO_FEATURES.map((f) => h('li', {}, h('b', {}, f.name), h('small', {}, f.what)))));
+    return h('small', { class: 'hint wrap' }, 'A one-time Pro key supports StudyNotes and unlocks all Pro features.');
   }
 
   async init() {
@@ -113,6 +116,7 @@ class App {
     // Claude (MCP): the pipe opens only when the user switched it on
     this.mcp = new McpTools(this);
     this.reader = new ReaderDock(this);
+    watchProUnlock(this.hasPro());
     window.api.onStudyDone((st) => reviewStudy(this, st));
     window.api.onStudyPaused((st) => studyPaused(this, st).catch((err) => console.error('study paused', err)));
     window.api.onStudyHotkey((running, key) => {
@@ -650,7 +654,8 @@ class App {
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
-    const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
+    const openKey = () => { show('about'); pane.querySelector('.pro-key')?.focus(); };
+    const openPro = () => this.openPro(openKey);
     const show = (key) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
       if (this.hasPro() !== hasPro) {
@@ -667,6 +672,8 @@ class App {
     for (const [key, label, ic] of sections) {
       nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: 'settings-ic', html: icon(ic, 18) }), h('span', {}, label)));
     }
+    nav.append(h('button', { class: 'settings-tab', dataset: { key: 'pro' }, onclick: openPro },
+      h('span', { class: 'settings-ic', html: icon('star', 18) }), h('span', {}, 'StudyNotes Pro')));
     show(sections.some((x) => x[0] === tab) ? tab : 'general');
     modal({
       title: 'Settings',
@@ -675,6 +682,7 @@ class App {
       actions: [{ label: 'Done', primary: true, result: true }],
       onClose: () => this.shortcutCapture?.stop(),
     });
+    if (tab === 'pro') openPro();
   }
 
   // ---------- AI assistant (Settings → AI assistant) ----------
@@ -721,7 +729,7 @@ class App {
         line(r.bridge === 'ok' && r.tools > 0, r.bridge === 'ok' ? `The bridge answers: ${r.tools} tools` : `The bridge: ${r.error || 'no answer'}`));
     };
     const claudeBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.hasPro()) { toast(tr('Part of StudyNotes Pro')); return; } this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
+      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.needPro('mcp')) return; this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
       h('ol', { class: 'steps' },
         h('li', {}, 'Switch it on (above).'),
         h('li', {}, 'Click "Connect Claude Desktop".'),
