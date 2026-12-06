@@ -7,7 +7,7 @@ import { fontMenu } from './textbar.js';
 import { icon } from './icons.js';
 import { docLook } from '../shared/textbox.js';
 import { drawLive, drawStrokes } from './inkrender.js';
-import { releaseCanvas } from './viewer.js';
+import { releaseCanvas, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import {
   strokeHit, eraseFromStroke, strokeInLasso, pointInPolygon, transformStroke, recognizeShape, mapCuts, isScribble,
   shapeStrokes, snapAngle, strokeBBox, round2, distToStroke, rectsIntersect, LINE_SHAPES,
@@ -22,6 +22,7 @@ import { charAt, spanBetween, highlightStrokes } from '../shared/pdf-text-layout
 import { PenFilter } from '../shared/pen-filter.js';
 import { SpeedPressure } from '../shared/speed-pressure.js';
 import { LINE_H } from '../shared/util.js';
+import { pinchStart, pinchStep } from '../shared/pinch.js';
 
 const HOLD_MS = 550;
 let idCounter = 0;
@@ -121,6 +122,8 @@ export class Tools {
     this.clip = null;       // internal clipboard
     this.spaceHeld = false;
     this.lastPointer = null; // last pointer position over the pages (for paste placement)
+    this.touches = new Map(); // fingers on the viewer: pointerId -> { x, y }
+    this.pinch = null;        // two-finger zoom / pan in progress
     this.eraserCursor = h('div', { class: 'eraser-cursor' });
     this.laser = new Laser(this);
     this.textSel = new TextSelection(this, uid);
@@ -163,6 +166,8 @@ export class Tools {
   // ---------- dispatch ----------
   onDown(e) {
     this.notePen(e);
+    if (e.pointerType === 'touch' && this.touchDown(e)) return;
+    if (this.pinch && e.pointerType !== 'touch') this.pinch = null; // the pen wins over a pinch
     if (this.cur) {
       // some drivers report the eraser as a new pointer while the pen's line
       // is still open: finish the line, then erase
@@ -200,7 +205,8 @@ export class Tools {
       const hit = this.viewer.hit(e.clientX, e.clientY);
       if (hit) { e.preventDefault(); return placeAt(this.editor, hit); }
     }
-    const wantsPan = e.button === 1 || this.spaceHeld || this.tool === 'hand' || e.pointerType === 'touch' ||
+    const wantsPan = e.button === 1 || this.spaceHeld || this.tool === 'hand' ||
+      (e.pointerType === 'touch' && !this.editor.settings.fingerDraws) ||
       (e.pointerType === 'mouse' && e.button === 0 && !this.editor.settings.mouseDraws && drawTool);
     if (wantsPan) return this.startPan(e);
     // Some tablet drivers turn the pen's side button into a right mouse click:
@@ -279,6 +285,10 @@ export class Tools {
 
   onMove(e) {
     this.notePen(e);
+    if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinch) { if (this.pinch.ids.includes(e.pointerId)) this.pinchMove(); return; }
+    }
     if (this.tool === 'laser') this.laser.move(e);
     const hit = this.viewer.hit(e.clientX, e.clientY);
     if (hit) this.lastPointer = { index: hit.index, x: hit.x, y: hit.y };
@@ -317,6 +327,12 @@ export class Tools {
   }
 
   onUp(e, cancelled = false) {
+    if (e.pointerType === 'touch' && this.touches.delete(e.pointerId) && this.pinch) {
+      // One finger of the pinch lifted: the pinch ends; the other finger
+      // does nothing until it lifts too (or a new second finger pinches).
+      if (this.pinch.ids.includes(e.pointerId)) this.pinch = null;
+      return;
+    }
     if (this.laser.active) this.laser.up(e);
     const c = this.cur;
     if (!c || c.pointerId !== e.pointerId) return;
@@ -381,6 +397,42 @@ export class Tools {
   pagePoint(c, ev) {
     const r = c.rect;
     return [(ev.clientX - r.left) / this.viewer.zoom, (ev.clientY - r.top) / this.viewer.zoom];
+  }
+
+  // ---------- fingers: two-finger pinch zoom / pan ----------
+  // Returns true when the finger is handled here (the second finger starts a
+  // pinch); one finger goes on to the usual handling (pan, or draw with
+  // Settings → "Draw with finger").
+  touchDown(e) {
+    if (e.isPrimary) { this.touches.clear(); this.pinch = null; } // first finger of a new touch: forget stale ones
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size < 2 && !this.pinch) return false;
+    e.preventDefault();
+    const c = this.cur;
+    // A pen or mouse in progress is never disturbed; a third finger is ignored.
+    if ((c && !this.touches.has(c.pointerId)) || this.pinch || this.touches.size > 2) return true;
+    // A second finger while one finger draws: that line was not meant – drop it.
+    if (c) this.cancelGesture(c);
+    const ids = [...this.touches.keys()];
+    const [a, b] = ids.map((id) => this.touches.get(id));
+    const state = pinchStart(a, b, this.viewer.zoom);
+    this.pinch = { ids, state, anchor: this.viewer.anchorAt(state.mid.x, state.mid.y) };
+    return true;
+  }
+
+  pinchMove() {
+    const p = this.pinch;
+    const [a, b] = p.ids.map((id) => this.touches.get(id));
+    const step = pinchStep(p.state, a, b, { min: MIN_ZOOM, max: MAX_ZOOM });
+    p.state = step.state;
+    this.viewer.pinchTo(step.zoom, p.anchor, step.mid.x, step.mid.y);
+  }
+
+  // End the gesture as cancelled; a line being drawn is dropped, however long.
+  cancelGesture(c) {
+    c.discard = true;
+    const t = this.touches.get(c.pointerId) || { x: 0, y: 0 };
+    this.onUp({ pointerId: c.pointerId, clientX: t.x, clientY: t.y }, true);
   }
 
   // ---------- panning ----------
@@ -617,7 +669,7 @@ export class Tools {
   endStroke(c, cancelled) {
     clearTimeout(this.holdTimer);
     releaseCanvas(c.live.canvas);
-    if (cancelled && c.st.p.length < 9) return;
+    if (c.discard || (cancelled && c.st.p.length < 9)) return;
     const st = c.st;
     if (c.rawEnd && st.t !== 'hl' && !c.snapped && !c.straight && st.p.length >= 3) {
       const n = st.p.length, [x, y] = c.rawEnd;

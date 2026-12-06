@@ -613,6 +613,7 @@ class App {
       ]],
       ['pen', 'Pen & input', 'pen', () => [
         check('Mouse can draw', 'mouseDraws', 'Turn off to scroll with the mouse and draw only with the pen'),
+        check('Draw with finger', 'fingerDraws', 'Off: a finger scrolls and taps, two fingers zoom, and only the pen and mouse draw. On: one finger draws, two fingers zoom and scroll'),
         check('Scribble to erase', 'scribbleErase', 'Scribble back and forth over handwriting with the pen to erase it (like GoodNotes)'),
         check('Scribbling also erases text', 'scribbleText', 'Scribbling over a text box deletes it too (off: scribbling erases only handwriting)'),
         check('Smooth my handwriting', 'smoothInk', 'Removes shaking and evens out curves of your letters while keeping your own handwriting'),
