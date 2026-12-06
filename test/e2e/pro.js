@@ -1,31 +1,63 @@
-// StudyNotes Pro: without a key the free features (a stable version), a key
-// signed by StudyNotes turns Pro on, a wrong key is refused; test builds open all.
+// StudyNotes Pro: stable builds need a valid key and online activation.
 // Keys here are signed with a test pair (development builds only accept it).
 // usage: node test/e2e/pro.js (Linux: xvfb-run -a -s "-screen 0 1600x1000x24" ...)
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
+const { keyId, verify } = require('../../src/main/licence');
 
 (async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = publicKey.export({ type: 'spki', format: 'pem' });
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
-  const env = { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub, STUDYNOTES_SPEECH_FAKE: '1' };
+  const activation = crypto.generateKeyPairSync('ed25519');
+  const key = makeKey(priv, { name: 'Example licensee' });
+  let response = 'offline';
+  let revocations = { revoked: [], superseded: [] };
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    requests.push(req.url);
+    const json = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    if (response === 'offline') return json(503, { code: 'offline' });
+    if (req.url === '/v1/licence/revoked') return json(200, revocations);
+    if (req.method !== 'POST' || req.url !== '/v1/licence/activate') return json(404, {});
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const posted = JSON.parse(body);
+    if (!verify(posted.key, pub) || !/^[a-f0-9]{64}$/.test(posted.device)) return json(400, { code: 'invalid_key' });
+    if (response === 'cooldown') return json(409, { code: 'in_use', canTransfer: false, transferAt: Date.now() + 86400000 });
+    if (response === 'move' && !posted.transfer) return json(409, { code: 'in_use', canTransfer: true, transferAt: Date.now() });
+    const data = Buffer.from(JSON.stringify({ v: 1, keyId: keyId(posted.key), device: posted.device, issued: Date.now(), gen: 1 })).toString('base64url');
+    const token = data + '.' + crypto.sign(null, Buffer.from(data), activation.privateKey).toString('base64url');
+    json(200, { token, accountBound: false });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const env = {
+    STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub,
+    STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY: activation.publicKey.export({ type: 'spki', format: 'pem' }),
+    STUDYNOTES_LICENCE_SERVER_URL: 'http://127.0.0.1:' + server.address().port, STUDYNOTES_SPEECH_FAKE: '1',
+  };
   let tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));
   fs.mkdirSync(path.join(tmp, 'u'));
-  fs.writeFileSync(path.join(tmp, 'u', 'config.json'), JSON.stringify({
-    settings: { extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
+  const configFile = path.join(tmp, 'u', 'config.json');
+  fs.writeFileSync(configFile, JSON.stringify({
+    settings: { proKey: key, extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
   }));
   let { app, win, ed } = await launch({
     tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
-    check('a stable version without a key: no Pro', (await ed(() => window.__app.info.pro)).pro === false);
+    check('a saved key from an earlier version does not unlock Pro without activation',
+      (await ed(() => window.__app.info.pro)).reason === 'activation_required');
     // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
@@ -91,16 +123,27 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
     const hint = () => field.locator('xpath=ancestor::div[contains(@class,"field")]').locator('.pro-status').textContent();
-    check('Settings says what works without a key', /Without a key/.test(await hint()), await hint());
+    check('Settings explains that the saved key needs activation', /Activate your key/.test(await hint()), await hint());
     await field.fill(makeKey(crypto.generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { name: 'Forged' }));
-    await win.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.waitForTimeout(300);
+    const activate = win.getByRole('button', { name: 'Activate', exact: true });
+    await activate.click();
+    await win.getByText('the key is not signed by StudyNotes', { exact: true }).waitFor();
     check('a key from another key pair is refused', /not signed/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === false, await hint());
-    const key = makeKey(priv, { name: 'Beta tester' });
     await field.fill(key.slice(0, 30) + '\n' + key.slice(30));
-    await win.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.waitForTimeout(300);
-    check('a StudyNotes key turns Pro on (copied with a line break too)', /Pro is on – Beta tester/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === true, await hint());
+    await activate.click();
+    await win.getByText('Activation is unavailable. Check your connection and try again.').waitFor();
+    check('a valid key alone cannot activate offline', (await ed(() => window.__app.info.pro)).pro === false);
+    response = 'cooldown';
+    await activate.click();
+    await win.getByText(/This key is in use. You can move Pro on/).waitFor();
+    const move = win.getByRole('button', { name: 'Move Pro to this computer' });
+    check('a locked transfer shows a date and no move button', !await move.isVisible());
+    response = 'move';
+    await activate.click();
+    await move.click();
+    const activated = win.getByText('Activated on this computer', { exact: true });
+    await activated.waitFor();
+    check('moving an eligible key activates this computer', (await ed(() => window.__app.info.pro)).pro === true);
     for (const section of ['ai', 'addons']) {
       await win.locator(`.settings-tab[data-key=${section}]`).click();
       check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());
@@ -124,7 +167,7 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('activating Pro unlocks the mic in the already-open study bar', started);
     await ed(() => window.__app.showSettings('about'));
     await field.fill('');
-    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+    await activate.click();
     await win.getByText('Without a key: the free features.', { exact: true }).waitFor();
     check('removing Pro stops the study-bar recording', started && await recording.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false));
     check('removing Pro relocks the transcription IPC', /part of StudyNotes Pro/.test(await transcribe()));
@@ -151,13 +194,29 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       await ed(() => window.api.speechDownload('base').catch((err) => err.message))));
     await settings.locator('.settings-tab[data-key=about]').click();
     await field.fill(key);
-    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.getByText('StudyNotes Pro is on – Beta tester', { exact: true }).waitFor();
+    response = 'ok';
+    await activate.click();
+    await activated.waitFor();
     await app.close();
-    // after a restart the key is still there
+    // Both the original key and the signed local token survive a restart.
+    response = 'offline';
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
-    check('after a restart Pro stays on', (await ed(() => window.__app.info.pro)).pro === true);
+    check('Pro stays on after an offline restart', (await ed(() => window.__app.info.pro)).pro === true);
+    check('no revocation request is sent before accepting the agreement', !requests.includes('/v1/licence/revoked'));
+    await app.close();
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    config.settings.agreement = 1;
+    fs.writeFileSync(configFile, JSON.stringify(config));
+    revocations = { revoked: [keyId(key)], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    await win.waitForFunction(() => window.__app.info.pro.reason === 'revoked');
+    check('the agreed daily check revokes the active token in the running app', requests.includes('/v1/licence/revoked'));
+    await app.close();
+    response = 'offline';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    check('the last known revocation still applies offline', (await ed(() => window.__app.info.pro)).reason === 'revoked');
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
     // a test build: everything open without a key
@@ -169,6 +228,7 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('a test build can transcribe without a key', /^fake transcript/.test(await transcribe()));
   } finally {
     await app.close().catch(() => {});
+    server.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   finish(errors);

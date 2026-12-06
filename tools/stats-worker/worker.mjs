@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import releases from '../../src/shared/app-releases.js';
+import { createLicence } from './licence.mjs';
 
 const { channelFor, fetchInstaller, newer } = releases;
 const dayMs = 86_400_000;
@@ -42,10 +43,12 @@ async function stats(request, env, url, now) {
   return json(200, { from, through, daily: [...daily.values()] });
 }
 
-export function createWorker({ fetch = globalThis.fetch, cache, now = Date.now } = {}) {
+export function createWorker({ fetch = globalThis.fetch, cache, now = Date.now, issuingPublicKey } = {}) {
+  const licence = createLicence({ fetch, cache, now, issuingPublicKey });
   return {
     async fetch(request, env, ctx) {
       const url = new URL(request.url);
+      if (url.pathname.startsWith('/v1/licence/')) return licence(request, env, ctx, url);
       if (url.pathname !== '/v1/stats' && url.pathname !== '/v1/update') return json(404, { error: 'Not found.' });
       if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
       if (url.pathname === '/v1/stats') {

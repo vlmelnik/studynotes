@@ -76,6 +76,7 @@ class CloudSync extends SyncScheduler {
         tokenStore: this.tokenStore(),
         openExternal: (url) => shell.openExternal(url),
         fetch: (...a) => net.fetch(...a),
+        openid: !cfg.own,
       });
       this._authKey = key;
       this._remote = null;
@@ -201,6 +202,16 @@ class CloudSync extends SyncScheduler {
     const cfg = this.config();
     if (!cfg.clientId && !this.fake()) return false;
     try { return await this.auth().isSignedIn(); } catch { return false; }
+  }
+
+  async licenceAccount() {
+    if (this.config().own || this.fake() || !(await this.signedIn())) return null;
+    const { idToken, accessToken } = await this.auth().licenceCredentials();
+    const drive = new DriveRemote({
+      auth: { getAccessToken: async () => accessToken },
+      fetch: (...args) => this.o.electron.net.fetch(...args),
+    });
+    return { idToken, drive };
   }
 
   async _sync({ publish: doPublish = true } = {}) {

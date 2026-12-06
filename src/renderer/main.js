@@ -26,7 +26,7 @@ class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
   hasCap(name) { return hasCap(this.info, name); }
 
-  /** StudyNotes Pro: a valid key, a test build or development (src/shared/licence.js). */
+  /** StudyNotes Pro: an activated key, a test build or development. */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
   /** A Pro feature (src/shared/pro-features.js) is about to start: true with Pro, otherwise a short note with a way to the key. */
@@ -42,32 +42,77 @@ class App {
 
   // Settings → About: the StudyNotes Pro key and what it unlocks
   proField() {
-    const st = h('small', { class: 'hint wrap pro-status' });
-    const show = (p) => {
-      p = p || {};
-      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
-        : p.pro ? tr('StudyNotes Pro is on') + (p.name ? ' – ' + p.name : '') + (p.expires ? ` (${tr('until')} ${p.expires})` : '')
-          : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}: ${tr(p.reason)}. ${tr('Free features only.')}`
-            : tr('Without a key: the free features. ');
-    };
-    show(this.info.pro);
+    const st = h('small', { class: 'hint wrap pro-status', role: 'status' });
     const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', spellcheck: 'false' });
-    const apply = async () => {
-      const p = await window.api.setProKey(input.value);
-      this.settings.proKey = input.value.replace(/\s+/g, '');
-      this.info.pro = p;
-      for (const { editor } of this.editors) {
-        if (!p.pro) editor.aiPanel.close();
-        editor.fitToolbarButtons();
-        editor.renderOptions();
-      }
-      show(p);
-      // Pro removed: the Claude app connection closes now, not at the next start
-      if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
+    const activate = h('button', { class: 'btn small', onclick: () => run(() => window.api.activatePro(input.value)) }, 'Activate');
+    const move = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.activatePro(input.value, true)) }, 'Move Pro to this computer');
+    const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
+    let signedIn = false;
+    if (this.hasCap('driveSync')) window.api.cloudInfo().then((info) => {
+      signedIn = !!info.account && !info.ownClient;
+      restore.hidden = !signedIn || this.hasPro();
+    }).catch(() => {});
+    const show = (p) => {
+      restore.hidden = !signedIn || p.pro;
+      move.hidden = true;
+      st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
+        : p.pro ? tr(p.accountBound ? 'Activated with your Google account; works on all your devices' : 'Activated on this computer')
+          : p.reason === 'activation_required' ? tr('Activate your key to unlock StudyNotes Pro.')
+            : p.reason === 'revoked' ? tr('This Pro key has been revoked.')
+              : p.reason === 'superseded' ? tr('Pro was moved to another computer or the activation was reset.')
+                : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}. ${tr(p.reason)}.`
+                  : tr('Without a key: the free features.');
     };
+    this.refreshProField = (p) => { if (st.isConnected) show(p); };
+    const run = async (request) => {
+      for (const control of [input, activate, move, restore]) control.disabled = true;
+      try {
+        const { state, key, code, reason, canTransfer, transferAt } = await request();
+        if (key !== undefined) this.settings.proKey = input.value = key;
+        this.applyProState(state);
+        show(state);
+        if (!code) return;
+        const messages = {
+          revoked: 'This Pro key has been revoked.',
+          offline: 'Activation is unavailable. Check your connection and try again.',
+          google_sign_in: 'Sign in again in Google Drive settings, then try again.',
+          no_licence: 'No Pro key is linked to this Google account.',
+          missing_backup: 'The key is missing from Google Drive. Activate again with your original key.',
+          invalid_response: 'The activation could not be verified.',
+        };
+        if (code === 'in_use') {
+          const date = transferAt && new Date(transferAt).toLocaleDateString();
+          st.textContent = date && !canTransfer
+            ? `${tr('This key is in use. You can move Pro on')} ${date}.`
+            : tr('This key is already in use.');
+          move.hidden = !canTransfer;
+        } else {
+          st.textContent = tr(messages[code] || reason || 'The key does not work');
+        }
+      } catch {
+        st.textContent = tr('Activation is unavailable. Check your connection and try again.');
+      } finally {
+        for (const control of [input, activate, move, restore]) control.disabled = false;
+      }
+    };
+    input.addEventListener('input', () => { move.hidden = true; });
+    show(this.info.pro);
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
-      h('div', { class: 'row' }, input, h('button', { class: 'btn small', onclick: apply }, 'Apply')), st);
+      h('small', { class: 'hint wrap' }, 'Activation sends your key, a device hash and, when available, a Google ID token to StudyNotes, and saves an account-linked key in your Google Drive for restore.'),
+      h('div', { class: 'row wrap' }, input, activate, move, restore), st);
+  }
+
+  applyProState(p) {
+    const changed = this.hasPro() !== p.pro;
+    this.info.pro = p;
+    if (!changed) return;
+    for (const { editor } of this.editors) {
+      if (!p.pro) editor.aiPanel.close();
+      editor.fitToolbarButtons();
+      editor.renderOptions();
+    }
+    if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
   }
 
   proNote(openPro) {
@@ -108,6 +153,10 @@ class App {
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
+    window.api.onProChanged((state) => {
+      this.applyProState(state);
+      this.refreshProField?.(state);
+    });
     this.extensions = extensions;
     extensions.init(this); // after settings and saveSettings exist
     // Claude (MCP): the pipe opens only when the user switched it on
@@ -653,6 +702,7 @@ class App {
     const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
     const show = (key) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
+      if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
       if (this.hasPro() !== hasPro) {
         built.delete('ai');
         built.delete('addons');

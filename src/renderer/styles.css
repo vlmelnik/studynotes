@@ -868,6 +868,7 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .settings-tab { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 8px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .settings-tab.active { color: var(--ink, inherit); border-bottom-color: #3b6fb6; }
 .settings-pane[hidden] { display: none; }
+.settings-pane .btn[hidden] { display: none; }
 .addons { display: flex; flex-direction: column; gap: 10px; }
 .addon { border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 .addon-head { display: flex; align-items: center; gap: 10px; }

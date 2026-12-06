@@ -52,13 +52,13 @@ function createPkce() {
   return { verifier, challenge };
 }
 
-function buildAuthUrl({ clientId, redirectUri, challenge, state }) {
+function buildAuthUrl({ clientId, redirectUri, challenge, state, openid = false }) {
   const u = new URL(AUTH_URL);
   u.search = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPE,
+    scope: openid ? `openid ${SCOPE}` : SCOPE,
     code_challenge: challenge,
     code_challenge_method: 'S256',
     access_type: 'offline', // we want a refresh_token
@@ -77,7 +77,7 @@ const DONE_PAGE = (msg) => `<!doctype html><meta charset="utf-8"><title>StudyNot
  * Stored object: { access_token, refresh_token, expires_at (ms epoch), email, name }
  */
 class GoogleAuth {
-  constructor({ clientId, clientSecret, tokenStore, openExternal, fetch = globalThis.fetch, timeoutMs = 5 * 60 * 1000, now = Date.now }) {
+  constructor({ clientId, clientSecret, tokenStore, openExternal, fetch = globalThis.fetch, timeoutMs = 5 * 60 * 1000, now = Date.now, openid = false }) {
     if (!clientId) throw new Error('GoogleAuth: clientId required');
     this.clientId = clientId;
     // Google issues a "secret" for desktop clients too; it is not really
@@ -88,6 +88,7 @@ class GoogleAuth {
     this.fetch = fetch;
     this.timeoutMs = timeoutMs;
     this.now = now;
+    this.openid = openid;
     this.tokens = undefined; // undefined = not loaded yet, null = signed out
     this._refreshing = null;
     this._pendingSignIn = null;
@@ -119,7 +120,7 @@ class GoogleAuth {
     const { verifier, challenge } = createPkce();
     const state = b64url(crypto.randomBytes(16));
     const { code, redirectUri } = await this._waitForCode(state, (redirectUri) =>
-      buildAuthUrl({ clientId: this.clientId, redirectUri, challenge, state }));
+      buildAuthUrl({ clientId: this.clientId, redirectUri, challenge, state, openid: this.openid }));
 
     const tok = await this._tokenRequest({
       grant_type: 'authorization_code',
@@ -207,6 +208,7 @@ class GoogleAuth {
     return {
       ...(prev || {}),
       access_token: tok.access_token,
+      id_token: tok.id_token || null,
       // Refresh responses usually omit refresh_token: keep the old one.
       refresh_token: tok.refresh_token || (prev && prev.refresh_token),
       expires_at: this.now() + (Number(tok.expires_in) || 3600) * 1000,
@@ -236,6 +238,20 @@ class GoogleAuth {
       })();
     }
     return this._refreshing;
+  }
+
+  async licenceCredentials() {
+    let accessToken = await this.getAccessToken();
+    let idToken = this.tokens?.id_token;
+    // A Drive-only grant from an older app may need to be renewed with OpenID.
+    if (!idToken) {
+      accessToken = await this.getAccessToken({ force: true });
+      idToken = this.tokens?.id_token;
+    }
+    if (!idToken || this.tokens?.access_token !== accessToken) {
+      throw authError('Sign in to Google Drive again to activate Pro', 'GOOGLE_SIGN_IN');
+    }
+    return { accessToken, idToken };
   }
 
   async signOut() {
@@ -484,6 +500,26 @@ class DriveRemote {
 
   upload(relPath, src) { return this._send(null, relPath, src); }
   update(id, relPath, src) { return this._send(id, relPath, src); }
+
+  async findLicenceKey(hash) {
+    const query = `trashed = false and appProperties has { key='snProKey' and value=${q(hash)} }`;
+    const { files } = await this._json(`${API}/files?${new URLSearchParams({ q: query, fields: 'files(id)', pageSize: '1' })}`);
+    return files?.[0]?.id;
+  }
+
+  async saveLicenceKey(hash, key) {
+    const id = await this.findLicenceKey(hash);
+    const base = `${UPLOAD_API}/files`;
+    await this._multipart(id ? `${base}/${encodeURIComponent(id)}` : base, id ? 'PATCH' : 'POST',
+      { name: 'StudyNotes Pro activation key.txt', mimeType: 'text/plain', appProperties: { snProKey: hash } },
+      Buffer.from(key));
+  }
+
+  async loadLicenceKey(hash) {
+    const id = await this.findLicenceKey(hash);
+    if (!id) return null;
+    return (await this.download(id)).toString('utf8');
+  }
 
   // src: Buffer or absolute file path. Create (id=null) or replace content.
   async _send(id, relPath, src, role = 'sync', props = {}) {

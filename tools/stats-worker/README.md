@@ -6,6 +6,10 @@ The app's `UPDATE_WORKER_URL` points to the deployed Worker. Windows builds use 
 
 - `GET /v1/update?v=1.9.0-beta.5&ch=beta&os=win` returns the newer Windows installer as `{ version, name, url, size, page }` or JSON `null`. It shares the app's GitHub release selection and caches the result for each channel in the [Cloudflare Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) for one hour per data center. The cache key contains only the channel.
 - `GET /v1/stats?days=30` requires `Authorization: Bearer <STATS_TOKEN>`. It returns inclusive UTC dates `from` and `through` plus `daily` rows with `day`, `uniques`, `byVersion`, `byChannel`, and `byCountry`. Dates without samples are omitted. The range defaults to 30 days and accepts 1–365.
+- `POST /v1/licence/activate` accepts `{ key, device, idToken?, transfer? }`. It verifies the issuing signature before atomically claiming the key. A Google-linked key can activate on any device with the same account. A device-only key can move after 30 days from the first activation or last move. Its current device can attach a Google account. An `in_use` error includes `canTransfer` and `transferAt` (epoch milliseconds, or null for a Google-linked key).
+- `POST /v1/licence/restore` accepts `{ device, idToken }`. It returns a signed token and the key payload hash. The app uses that hash to find the original signed key in the user's Drive. A one-way hash cannot reproduce the issuing signature or named payload. The app saves the key as a private Drive file when linking it and rechecks the issuing signature on restore. If the file was removed, the user can activate again with their original key.
+- `GET /v1/licence/revoked` returns the same `{ revoked, superseded }` list to all installations, with a five-minute edge cache. Each superseded entry contains `{ keyId, gen }`. The app checks with its daily update request after agreement acceptance and keeps the last list for offline use. Activation tokens have no expiry of their own. An expiry on the original key still applies.
+- The licence admin routes require `Authorization: Bearer <ADMIN_TOKEN>`. Use the CLI below to list, inspect, revoke, unrevoke or reset a binding. Reset increments the activation generation, so previously issued tokens stop working after the next revocation check.
 
 ## Data kept
 
@@ -14,6 +18,8 @@ D1 stores daily totals and separate counts for app version, channel, and Cloudfl
 The Worker hashes Cloudflare's connecting IP, the HTTP User-Agent, and a random daily salt with SHA-256. It stores only the UTC date and digest in its deduplication table. Raw IP addresses, raw User-Agents, and install IDs are never written by the Worker. Salts live in Workers KV and expire at the next UTC midnight, within 24 hours. An hourly UTC cron creates the salt and removes prior-day digests from the live database. Cloudflare's [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) can retain deleted digests for its recovery window. Keep Worker observability and any request logging for these routes disabled.
 
 Counts are an estimate of daily update-check sources. The app supplies a fixed product User-Agent, so app clients sharing an IP can count as one source. IP changes can count a client twice. An update still works while the daily salt is unavailable, including around midnight while KV propagates it.
+
+Licence D1 rows contain hashed key identifiers, signed payload hashes, device hashes or HMAC-SHA256 account hashes, and activation metadata. The Worker verifies Google ID tokens against Google's JWKS and the configured client ID. It discards the raw Google subject, the token, and the original key, including any name on it. The app sends no machine GUID. The app's existing Drive scope covers the user's recovery file. Account activation uses the app's built-in OAuth client. Users with an older Drive-only grant can sign in again to grant `openid`. Custom OAuth clients can still use device activation.
 
 ## Setup for the maintainer
 
@@ -34,11 +40,37 @@ npx wrangler deploy
 
 After the first hourly trigger, check both endpoints on the deployed HTTPS origin. Set `UPDATE_WORKER_URL` in [app-update.js](../../src/main/app-update.js) to that origin when ready to route Windows builds through it.
 
+### Enable Pro activation
+
+1. From the repository root, run `node tools/licence/make-activation-keypair.js <new-private-directory>` outside the repository. Paste `server-public.pem` into `ACTIVATION_PUBLIC_KEY` in [licence.js](../../src/main/licence.js) before building a stable release. Keep a backup of the server signing key. Changing it invalidates existing offline activation tokens. The issuing key remains separate.
+2. Set `GOOGLE_CLIENT_ID` in the local Worker config to the public built-in OAuth client ID shipped with the app. Keep Worker observability and request logging disabled.
+3. From `tools/stats-worker/`, apply the activation migration and provision the secrets before deployment. Use the contents of `server-private.pem` for `LICENCE_SIGNING_KEY` and independent strong random values for `LICENCE_ACCOUNT_SECRET` and `ADMIN_TOKEN`. Preserve the account secret across deployments so previously linked accounts can restore.
+
+```sh
+npx wrangler d1 migrations apply STATS_DB --remote
+npx wrangler secret put LICENCE_SIGNING_KEY < /path/to/server-private.pem
+npx wrangler secret put LICENCE_ACCOUNT_SECRET
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler deploy
+```
+
+Once deployed, check the public list and verify the activation and restore flows with a dedicated test key and account. Admin commands run from the repository root. Supply the token via `ADMIN_TOKEN` or `--token-file <path>` outside the repository. Set `STUDYNOTES_LICENCE_ADMIN_URL` to target a different HTTPS Worker.
+
+```sh
+node tools/licence/admin.js list
+node tools/licence/admin.js show <keyId>
+node tools/licence/admin.js revoke <keyId>
+node tools/licence/admin.js unrevoke <keyId>
+node tools/licence/admin.js reset <keyId>
+```
+
+Use the hashed `key_id` from the admin list. To revoke before first activation, use the SHA-256 hex digest of the original issuer-assigned ID.
+
 ## Local checks
 
 From `tools/stats-worker/`, run the offline tests with Node.js 22 or later. The tests use fake Cloudflare bindings backed by in-memory SQLite and fake GitHub responses. The dry run builds the bundle without deploying it.
 
 ```sh
-node --test worker.test.mjs
+node --test worker.test.mjs licence.test.mjs
 npx wrangler deploy --dry-run
 ```

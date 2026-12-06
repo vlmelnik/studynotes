@@ -213,6 +213,20 @@ function handle(name, fn) {
 
 // ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
 const licence = require('./licence');
+const { licenceState, readKey } = require('../shared/licence');
+const { deviceId } = require('./licence-device');
+const { licenceRequest } = require('./licence-client');
+const licenceTest = !app.isPackaged && TEST_MODE;
+const issuingKey = licenceTest ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
+const activationKey = licenceTest ? process.env.STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY : undefined;
+const licenceServer = licenceTest ? process.env.STUDYNOTES_LICENCE_SERVER_URL : undefined;
+const proVersion = () => (licenceTest && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion();
+const licenceFetch = (route, body) => licenceRequest(net.fetch, route, body, licenceServer);
+let device;
+async function licenceDevice() {
+  device ??= await deviceId(app.getPath('userData'));
+  return device;
+}
 const { desktopCapabilities, allOffCapabilities } = require('../shared/capabilities');
 function capabilities() {
   if (TEST_MODE && process.env.STUDYNOTES_NO_CAPABILITIES) return allOffCapabilities();
@@ -223,21 +237,69 @@ function capabilities() {
   return caps;
 }
 function proState() {
-  // (tests lock it with STUDYNOTES_PRO_LOCKED to check the locked app)
-  if (!app.isPackaged && !process.env.STUDYNOTES_PRO_LOCKED) return { pro: true, reason: 'development' };
-  // (development only: tests sign keys with their own pair – a built app always uses the real public key)
-  const testKey = !app.isPackaged ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
-  return licence.state((!app.isPackaged && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion(), (config.settings || {}).proKey || '', testKey || undefined);
+  if (!app.isPackaged && !(licenceTest && process.env.STUDYNOTES_PRO_LOCKED)) return { pro: true, reason: 'development' };
+  const { proKey: key, proActivation: token, proAccountBound: accountBound } = config.settings || {};
+  return licence.state({ version: proVersion(), key, issuingKey, token, activationKey, device,
+    revocations: config.licenceRevocations, accountBound });
 }
-handle('licence:set', async (key) => {
-  await updateSettings({ proKey: String(key || '').replace(/\s+/g, '') });
+
+function broadcastPro() {
   const state = proState();
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send('licence:changed', state);
   return state;
-});
+}
+
+let licenceOperation = Promise.resolve();
+function changeLicence(run) {
+  const result = licenceOperation.then(run);
+  licenceOperation = result.catch(() => {});
+  return result;
+}
+
+async function activatePro(rawKey, transfer, restore = false) {
+  let key = typeof rawKey === 'string' ? rawKey.replace(/\s+/g, '') : '';
+  if (!restore && !key) {
+    await updateSettings({ proKey: '', proActivation: '', proAccountBound: false });
+    return { state: broadcastPro(), key: '' };
+  }
+  if (!restore) {
+    const eligibility = licenceState({ key, verified: key.length <= 4096 && licence.verify(key, issuingKey) });
+    if (!eligibility.pro) return { state: proState(), code: 'invalid_key', reason: eligibility.reason };
+  }
+  try {
+    const account = await cloud.licenceAccount();
+    if (restore && !account) return { state: proState(), code: 'google_sign_in' };
+    const device = await licenceDevice();
+    if (account && !restore) await account.drive.saveLicenceKey(licence.hash(readKey(key).data), key);
+    const result = await licenceFetch(restore ? 'restore' : 'activate', {
+      device, ...(account && { idToken: account.idToken }), ...(!restore && { key, transfer: transfer === true }),
+    });
+    if (result?.code) return { state: proState(), code: result.code, transferAt: result.transferAt, canTransfer: result.canTransfer };
+    if (restore) {
+      if (!licence.isHash(result?.keyHash)) return { state: proState(), code: 'invalid_response' };
+      key = await account.drive.loadLicenceKey(result.keyHash);
+      const signed = readKey(key);
+      if (!signed || licence.hash(signed.data) !== result.keyHash) return { state: proState(), code: 'missing_backup' };
+    }
+    const checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device,
+      revocations: config.licenceRevocations });
+    if (!checked.pro) return { state: proState(), code: checked.reason === 'activation_required' ? 'invalid_response' : checked.reason };
+    await updateSettings({ proKey: key, proActivation: result.token, proAccountBound: result.accountBound === true });
+    return { state: broadcastPro(), key };
+  } catch (err) {
+    const needsSignIn = ['GOOGLE_SIGN_IN', 'AUTH_REVOKED', 'NOT_SIGNED_IN'].includes(err.code);
+    return { state: proState(), code: needsSignIn ? 'google_sign_in' : 'offline' };
+  }
+}
+
+function publicSettings({ proActivation, proAccountBound, ...settings }) { return settings; }
+function editableSettings({ proKey, ...settings }) { return publicSettings(settings); }
+handle('licence:set', (key) => changeLicence(async () => (await activatePro(key)).state));
+handle('licence:activate', (key, transfer) => changeLicence(() => activatePro(key, transfer)));
+handle('licence:restore', () => changeLicence(() => activatePro(null, false, true)));
 handle('app:info', () => ({
   libraryRoot: library.root,
-  settings: config.settings,
+  settings: publicSettings(config.settings),
   version: app.getVersion(),
   platform: process.platform,
   capabilities: capabilities(),
@@ -279,8 +341,8 @@ function updateSettings(s) {
   settingsWrite = write.catch(() => {});
   return write;
 }
-// Only licence:set writes the key, even if a renderer saves an older settings snapshot.
-handle('app:setSettings', ({ proKey, ...settings }) => updateSettings(settings));
+// The licence handlers own the active key and token, including during settings imports.
+handle('app:setSettings', async (settings) => publicSettings(await updateSettings(editableSettings(settings))));
 // ---------- the user's own fonts (.ttf / .otf in the library's hidden .fonts folder) ----------
 const { addUserFonts, USER_FILE } = require('../shared/fonts');
 const userFontsDir = () => path.join(library.root, '.fonts');
@@ -522,14 +584,14 @@ handle('app:exportSettings', async (settings) => {
     filters: [{ name: tr('StudyNotes settings'), extensions: ['json'] }],
   });
   if (r.canceled || !r.filePath) return null;
-  await atomicWrite(r.filePath, JSON.stringify(makeSettingsExport(settings, app.getVersion()), null, 2));
+  await atomicWrite(r.filePath, JSON.stringify(makeSettingsExport(publicSettings(settings), app.getVersion()), null, 2));
   return r.filePath;
 });
 handle('app:importSettings', async () => {
   const r = await dialog.showOpenDialog(win, { title: tr('Import settings'), filters: [{ name: tr('StudyNotes settings'), extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
   const imported = readSettingsImport(JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8')));
-  return updateSettings(imported);
+  return publicSettings(await updateSettings(editableSettings(imported)));
 });
 handle('lib:exportBackup', async () => {
   const stamp = new Date().toISOString().slice(0, 10);
@@ -960,13 +1022,33 @@ handle('reader:pick', async () => {
 // ---------- updates (GitHub Releases, at most once a day) ----------
 const appUpdate = require('./app-update');
 let update = null; // the newer installer, once found
+let checkingRevocations = false;
+async function checkRevocations() {
+  if (checkingRevocations || Date.now() - (config.lastLicenceCheck || 0) < 24 * 3600 * 1000) return;
+  checkingRevocations = true;
+  try {
+    const list = await licenceFetch('revoked');
+    if (!licence.validRevocations(list)) return;
+    const previous = proState();
+    // A cached response from another data centre cannot undo a transfer seen earlier.
+    const generations = new Map((config.licenceRevocations?.superseded || []).map(({ keyId, gen }) => [keyId, gen]));
+    for (const { keyId, gen } of list.superseded) generations.set(keyId, Math.max(gen, generations.get(keyId) || 0));
+    list.superseded = [...generations].map(([keyId, gen]) => ({ keyId, gen }));
+    config.licenceRevocations = list;
+    config.lastLicenceCheck = Date.now();
+    if (previous.reason !== proState().reason) broadcastPro();
+    await saveConfig();
+  } finally { checkingRevocations = false; }
+}
 async function checkForUpdate() {
+  // The revocation request is identical for every installation.
+  const agreed = (config.settings?.agreement || 0) >= 1;
+  if (agreed && (!TEST_MODE || licenceServer)) checkRevocations().catch(() => {});
   // tests: STUDYNOTES_UPDATE_FAKE=<version> pretends a newer release exists
   if (TEST_MODE) { if (process.env.STUDYNOTES_UPDATE_FAKE) update = { version: process.env.STUDYNOTES_UPDATE_FAKE, name: 'fake.exe', url: '', size: 0 }; }
   else {
     if (Date.now() - (config.lastUpdateCheck || 0) < 24 * 3600 * 1000) return;
     // the StudyNotes server (counts the check) only after the agreement; GitHub directly before
-    const agreed = ((config.settings || {}).agreement || 0) >= 1;
     try { update = await appUpdate.checkUpdate({ current: app.getVersion(), fetch: net.fetch, ...(agreed ? {} : { workerUrl: null }) }); } catch { return; } // offline: next hour
     config.lastUpdateCheck = Date.now();
     saveConfig().catch(() => {});
@@ -1047,6 +1129,7 @@ handle('backup:restore', async (rel, stamp) => {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await loadConfig();
+  if (config.settings.proActivation) await licenceDevice().catch(() => {});
   if (!validBindings(config.settings.keys)) delete config.settings.keys;
   prepareStudyShortcut(config.settings.keys)?.(true);
   await openLibrary();
