@@ -477,7 +477,7 @@ test('exportLibrary exports folders named *.tmp while still skipping *.tmp files
     const platform = createNodePlatform(path.join(dir, 'StudyNotes'));
     await platform.fs.writeAtomic('Note.tmp/notebook.json', '{"id":"nbT","title":"Note.tmp","pages":[]}');
     await platform.fs.writeAtomic('Note.tmp/partial.tmp', 'ignore-me');
-    await platform.fs.writeAtomic('.studynotes-import-abc123/Hidden/notebook.json', '{"id":"partial"}');
+    await platform.fs.writeAtomic('.studynotes-import-0123456789abcdef/Hidden/notebook.json', '{"id":"partial"}');
     assert.deepStrictEqual(await core.findNotebooks(platform.fs), ['Note.tmp']);
     const out = path.join(dir, 'all.studynotes');
     const exp = await backup.exportLibrary({ platform, target: out, appVersion: 't' });
@@ -489,6 +489,73 @@ test('exportLibrary exports folders named *.tmp while still skipping *.tmp files
     assert.strictEqual(await into.fs.readText('Imported/Note.tmp/notebook.json'), '{"id":"nbT","title":"Note.tmp","pages":[]}');
     assert.strictEqual(await into.fs.stat('Imported/Note.tmp/partial.tmp'), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('archive export only skips root directories with the exact import temp name', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-export-filter-'));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const platform = createNodePlatform(path.join(dir, 'Library'));
+  const retained = [
+    '.studynotes-import-metadata/info.txt',
+    'Notes/.studynotes-import-0123456789abcdef/info.txt',
+    '.studynotes-import-0123456789abcdee',
+  ];
+  for (const rel of retained) await platform.fs.writeAtomic(rel, 'keep');
+  await platform.fs.writeAtomic('.studynotes-import-0123456789abcdef/info.txt', 'incomplete');
+  const target = path.join(dir, 'backup.studynotes');
+  await backup.exportLibrary({ platform, target, appVersion: 't' });
+  const zip = await platform.zip.open(target);
+  try {
+    assert.deepStrictEqual(zip.entries.map((entry) => entry.name).sort(), [
+      ...retained.map((rel) => 'library/' + rel), 'manifest.json',
+    ].sort());
+  } finally { zip.close(); }
+});
+
+test('same-hour move into a child preserves the new snapshot and its ancestor', async () => {
+  const { library, backups: disk } = await memory();
+  const backups = makeCaseInsensitive(disk);
+  const now = at(20, 10), stamp = core.stampOf(now);
+  await library.fs.writeAtomic('A/notebook.json', '{"id":"note"}');
+  await core.snapshot({ library, backups, now });
+  await library.fs.remove('A');
+  await library.fs.writeAtomic('a/B/notebook.json', '{"id":"note","title":"Moved"}');
+  assert.deepStrictEqual(await core.snapshot({ library, backups, now }), { saved: ['a/B'], failed: [] });
+  assert.strictEqual(await backups.fs.readText(stamp + '/A/notebook.json'), '{"id":"note"}');
+  assert.strictEqual(await backups.fs.readText(stamp + '/a/B/notebook.json'), '{"id":"note","title":"Moved"}');
+});
+
+test('failed publication puts the previous snapshot back, or retains .old if rollback fails', async () => {
+  for (const failRollback of [false, true]) {
+    const { library, backups } = await memory();
+    const now = at(20, 10), stamp = core.stampOf(now), dest = stamp + '/Note';
+    await library.fs.writeAtomic('Note/notebook.json', '{"id":"note"}');
+    await core.snapshot({ library, backups, now });
+    await library.fs.writeAtomic('Note/notebook.json', '{"id":"note","title":"Edited"}');
+    const rename = backups.fs.rename;
+    backups.fs.rename = async (from, to) => {
+      if (from === dest + '.partial' || (failRollback && from === dest + '.old')) {
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      }
+      await rename(from, to);
+    };
+    assert.deepStrictEqual(await core.snapshot({ library, backups, now }), { saved: [], failed: ['Note'] });
+    const retained = failRollback ? dest + '.old' : dest;
+    assert.strictEqual(await backups.fs.readText(retained + '/notebook.json'), '{"id":"note"}');
+    if (!failRollback) {
+      assert.strictEqual(await backups.fs.stat(dest + '.old'), null);
+      assert.deepStrictEqual((await core.listSnapshots({ library, backups, rel: 'Note' })).map((entry) => entry.stamp), [stamp]);
+    }
+  }
+});
+
+test('a missing library root rejects without creating the backup store', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-no-library-'));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const library = createNodePlatform(path.join(dir, 'Library'));
+  const backups = createNodePlatform(path.join(dir, 'Backups'));
+  await assert.rejects(core.snapshot({ library, backups, now: at(20, 10) }), { code: 'ENOENT' });
+  assert.strictEqual(await backups.fs.stat(''), null);
 });
 
 test('same-hour rename preserves a snapshot that now occupies the notebook’s old path', async () => {
@@ -547,4 +614,11 @@ test('archive import extracts into a hidden sibling and cleans it up on failure'
   await assert.rejects(backup.importLibrary({ platform, source: 'archive', dest: 'Imported' }), /corrupt entry/);
   assert.match(filesExtracted[0], /^\.studynotes-import-[a-f0-9]+\/notebook\.json$/);
   assert.deepStrictEqual(await platform.fs.list(''), []);
+});
+
+test('archive import reports its temporary directory if cleanup fails', async () => {
+  const { platform } = importPlatform(['library/notebook.json', 'library/fail.json']);
+  platform.fs.remove = async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+  await assert.rejects(backup.importLibrary({ platform, source: 'archive', dest: 'Imported' }),
+    /corrupt entry.*\.studynotes-import-[a-f0-9]{16}/);
 });

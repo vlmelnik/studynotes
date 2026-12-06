@@ -56,12 +56,14 @@
  *   Creates the folder and its parents; an existing folder is fine.
  * @property {(p: string) => Promise<void>} mkdir
  *   Creates one folder under an existing parent. An existing entry gives EEXIST.
- * @property {(from: string, to: string) => Promise<void>} rename
+ * @property {(from: string, to: string, opts?: {directory?: boolean}) => Promise<void>} rename
  *   Moves a file or folder. A file replaces an existing file at `to`; a
  *   folder may only move to a path that does not exist yet. Creates the
- *   parent folders of `to`.
- * @property {(p: string) => Promise<void>} remove
- *   Deletes a file, or a folder with everything in it. Missing: no error.
+ *   parent folders of `to`. Callers may set directory when the source is
+ *   known to be a directory.
+ * @property {(p: string, opts?: {retry?: boolean}) => Promise<void>} remove
+ *   Deletes a file or folder tree. Missing: no error. With retry enabled,
+ *   desktop retries transient filesystem locks.
  * @property {(p: string) => Promise<void>} removeFile
  *   Deletes a file. Missing: no error. Rejects directories.
  * @property {(p: string) => Promise<void>} removeEmptyDir
@@ -122,7 +124,7 @@
 
 /**
  * @typedef {Object} PlatformZipWriter
- * @property {(p: string, name: string, opts?: {compress?: boolean}) => void} addFile
+ * @property {(p: string, name: string, opts?: {compress?: boolean}) => Promise<void>|void} addFile
  *   Adds the platform file `p` as entry `name` (read when the archive is written).
  * @property {(bytes: Uint8Array, name: string) => void} addBytes
  * @property {() => Promise<{bytes: number}>} finish  writes the archive; its size

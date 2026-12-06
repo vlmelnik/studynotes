@@ -25,6 +25,7 @@ const NOTEBOOK_FILE = 'notebook.json';
 const KEEP_DAYS = 7;
 const IMMUTABLE = /\.(pdf|png|jpe?g|gif|webp|bmp)$/i;
 const COPY_BATCH_SIZE = 8;
+const DIRECTORY_MOVE = { directory: true };
 const snapshotEntry = (name, dir) => !name.startsWith('.') && notTmpFile(name, dir);
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -124,20 +125,27 @@ async function copyFile(source, from, target, to, link) {
  *   now?: Date, skip?: (rel: string) => boolean }} args
  * @returns {Promise<{ saved: string[], failed: string[] }>} notebook rels
  */
-async function snapshot({ library, backups, now = new Date(library.now()), skip = () => false }) {
+async function snapshot({ library, backups, now = new Date(library.now()), skip }) {
+  await requireDirectory(library.fs, '');
   const store = backups.fs;
   await store.mkdirp('');
   const ix = await loadIndex(store);
   const stamp = stampOf(now);
   const saved = [], failed = [];
-  for (const nbRel of await findNotebooks(library.fs)) {
-    if (skip(nbRel)) continue;
+  const notebooks = await findNotebooks(library.fs);
+  const inspect = (rel) => rel && Promise.all([
+    notebookFiles(library.fs, rel),
+    notebookId(library.fs, rel, { strictRead: true }),
+  ]).catch(() => null);
+  let next = skip ? null : inspect(notebooks[0]);
+  // Read one notebook ahead while keeping all writes in notebook order.
+  for (const [i, nbRel] of notebooks.entries()) {
+    if (skip?.(nbRel)) continue;
+    const inspection = next ?? inspect(nbRel);
+    if (!skip) next = inspect(notebooks[i + 1]);
     try {
-      const [files, notebook] = await Promise.all([
-        notebookFiles(library.fs, nbRel),
-        notebookId(library.fs, nbRel, { strictRead: true }),
-      ]);
-      if (!files.some((file) => file.rel === NOTEBOOK_FILE)) {
+      const [files, notebook] = (await inspection) || [];
+      if (!files?.some((file) => file.rel === NOTEBOOK_FILE)) {
         failed.push(nbRel);
         continue;
       }
@@ -163,15 +171,24 @@ async function snapshot({ library, backups, now = new Date(library.now()), skip 
       }
       // Replace this hour's earlier snapshot only once the new one is complete.
       const old = dest + '.old';
-      if (await store.stat(dest)) {
+      const previousMoved = await store.stat(dest);
+      if (previousMoved) {
         await store.remove(old);
-        await store.rename(dest, old);
+        await store.rename(dest, old, previousMoved.dir ? DIRECTORY_MOVE : undefined);
       }
-      await store.rename(tmp, dest);
-      await store.remove(old);
+      try {
+        await store.rename(tmp, dest, DIRECTORY_MOVE);
+      } catch (err) {
+        if (previousMoved) {
+          // On rollback failure, retain .old.
+          await store.rename(old, dest, previousMoved.dir ? DIRECTORY_MOVE : undefined).catch(() => {});
+        }
+        throw err;
+      }
+      if (previousMoved || rec.paths[stamp]) await store.remove(old);
       // An earlier snapshot of this hour under another path (renamed meanwhile)
       const previous = checkedSnapshotPath(stamp, rec.paths[stamp]);
-      if (previous && !samePath(backups, previous, dest) && await notebookId(store, previous) === id) {
+      if (previous && !containsPath(backups, previous, dest) && await notebookId(store, previous) === id) {
         await store.remove(previous);
       }
       rec.sig = sig;
@@ -244,8 +261,9 @@ async function listSnapshots({ library, backups, rel }) {
   return out;
 }
 
-function samePath(platform, a, b) {
-  return platform.features?.caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+function containsPath(platform, parent, child) {
+  if (platform.features?.caseInsensitive) return paths.isInside(parent.toLowerCase(), child.toLowerCase());
+  return paths.isInside(parent, child);
 }
 
 function checkedSnapshotPath(stamp, rel) {

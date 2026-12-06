@@ -2,14 +2,15 @@
 // Desktop platform adapter: Node fs.promises + crypto under one library root.
 // Behaviour is defined in ./types.js and checked by test/unit/platform/contract.js.
 
-const { promises: fsp, createReadStream, createWriteStream } = require('fs');
+const fsNode = require('fs');
+const { promises: fsp, createReadStream, createWriteStream } = fsNode;
 const { pipeline } = require('stream/promises');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
 
 // Windows sync clients and antivirus scanners briefly lock files. A rename
-// gets eight attempts, with lock failures waiting 50, 100, ... 400 ms.
+// gets eight attempts, with lock failures waiting 50, 100, ... 350 ms.
 const LOCK_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 const LOCK_ATTEMPTS = 8;
 const LOCK_DELAY_MS = 50;
@@ -22,19 +23,22 @@ function fsError(code, message) {
   return err;
 }
 
-async function renameRetry(from, to) {
+async function retryOnLock(operation, attempts) {
   let lastErr;
-  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      await fsp.rename(from, to);
-      return;
+      return await operation();
     } catch (err) {
       lastErr = err;
-      if (!LOCK_CODES.includes(err.code)) break;
+      if (!LOCK_CODES.includes(err.code) || attempt + 1 === attempts) break;
       await sleep(LOCK_DELAY_MS * (attempt + 1));
     }
   }
   throw lastErr;
+}
+
+function renameRetry(from, to) {
+  return retryOnLock(() => fsp.rename(from, to), LOCK_ATTEMPTS);
 }
 
 // A Buffer would let callers use Buffer-only methods that do not exist on
@@ -65,9 +69,17 @@ async function md5File(file) {
 }
 
 // Fill a temp file next to the target, then rename it over the target.
+const creatingParents = new Map();
 async function replaceVia(target, fill) {
-  await fsp.mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${randomHex(8)}.tmp`;
+  const dir = path.dirname(target);
+  let parent = creatingParents.get(dir);
+  if (!parent) {
+    // Parallel copies into one folder share the in-flight mkdir.
+    parent = fsp.mkdir(dir, { recursive: true }).finally(() => creatingParents.delete(dir));
+    creatingParents.set(dir, parent);
+  }
+  await parent;
+  const tmp = path.join(dir, `.sn-${randomHex(8)}.tmp`);
   try {
     const res = await fill(tmp);
     await renameRetry(tmp, target);
@@ -120,23 +132,48 @@ function createZip(abs, absTarget) {
       const tmp = target + '.part';
       const out = createWriteStream(tmp);
       const closed = new Promise((resolve) => out.once('close', resolve));
+      const inputs = new Map();
       let cleanup;
       function abort(err) {
         if (!cleanup) {
+          cleanup = Promise.all([closed, ...inputs.values()])
+            .then(() => retryOnLock(() => fsp.rm(tmp, { force: true }), 3))
+            .catch((cause) => { throw new Error(`Could not remove temporary archive '${tmp}': ${cause.message}`, { cause }); });
+          for (const input of inputs.keys()) input.destroy();
           zip.outputStream.destroy(err);
           out.destroy();
-          cleanup = closed.then(() => fsp.rm(tmp, { force: true })).catch(() => {});
         }
         return cleanup;
       }
-      zip.on('error', abort);
+      zip.on('error', (err) => { abort(err).catch(() => {}); });
       const done = pipeline(zip.outputStream, out).catch(async (err) => {
         await abort();
         throw err;
       });
       done.catch(() => {}); // The walk can still be adding files when the stream fails.
       return {
-        addFile(p, name, { compress = true } = {}) { zip.addFile(abs(p), name, { compress }); },
+        async addFile(p, name, { compress = true } = {}) {
+          try {
+            const file = abs(p);
+            const stat = await fsp.stat(file);
+            if (!stat.isFile()) throw fsError('EISDIR', `not a file: '${p}'`);
+            if (cleanup) return done;
+            const { size, mtime, mode } = stat;
+            zip.addReadStreamLazy(name, { compress, size, mtime, mode }, (callback) => {
+              if (cleanup) return;
+              const input = fsNode.createReadStream(file);
+              inputs.set(input, new Promise((resolve) => input.once('close', () => {
+                inputs.delete(input);
+                resolve();
+              })));
+              input.once('error', (err) => zip.emit('error', err));
+              callback(null, input);
+            });
+          } catch (err) {
+            await abort(err);
+            throw err;
+          }
+        },
         addBytes(bytes, name) { zip.addBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), name); },
         async finish() {
           try {
@@ -284,9 +321,17 @@ function createNodePlatform(rootDir) {
       await fsp.mkdir(absTarget(p, 'mkdir'));
     },
 
-    async rename(from, to) {
+    async rename(from, to, { directory = false } = {}) {
       const a = absTarget(from, 'rename');
       const b = absTarget(to, 'rename');
+      const sameParent = path.dirname(a) === path.dirname(b);
+      // Windows cannot rename a directory over an existing entry.
+      if (directory && sameParent && process.platform === 'win32' && a.toLowerCase() !== b.toLowerCase()) {
+        try {
+          await fsp.rename(a, b);
+          return;
+        } catch { /* Check the paths and retry transient errors below. */ }
+      }
       const [src, dst] = await Promise.all([statAbs(a), a === b ? null : statAbs(b)]);
       if (!src) throw fsError('ENOENT', `no such file or directory, rename '${from}'`);
       if (a === b) return;
@@ -296,12 +341,15 @@ function createNodePlatform(rootDir) {
       if (dst && (src.isDirectory() || dst.isDirectory())) {
         throw fsError(dst.isDirectory() ? 'EISDIR' : 'EEXIST', `rename '${from}' -> '${to}': target exists`);
       }
-      if (path.dirname(a) !== path.dirname(b)) await fsp.mkdir(path.dirname(b), { recursive: true });
+      if (!sameParent) await fsp.mkdir(path.dirname(b), { recursive: true });
       await renameRetry(a, b);
     },
 
-    async remove(p) {
-      await fsp.rm(absTarget(p, 'remove'), { recursive: true, force: true });
+    async remove(p, { retry = false } = {}) {
+      const target = absTarget(p, 'remove');
+      const remove = () => fsp.rm(target, { recursive: true, force: true });
+      if (retry) await retryOnLock(remove, 3);
+      else await remove();
     },
 
     async removeFile(p) {

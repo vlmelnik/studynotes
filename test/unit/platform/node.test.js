@@ -146,6 +146,87 @@ test('node: importFrom replaces via temp file so hard-link siblings are never co
   assert.deepStrictEqual((await b.platform.fs.list('snap')).map((e) => e.name), ['out.pdf']);
 });
 
+test('node: importFrom accepts a long valid filename', async (t) => {
+  const { platform, root, cleanup } = await makePlatform();
+  t.after(cleanup);
+  const name = 'a'.repeat(240) + '.png';
+  await fs.promises.writeFile(path.join(root, name), 'image');
+  await platform.fs.importFrom(platform.fs, name, 'snap/' + name);
+  assert.strictEqual(await platform.fs.readText('snap/' + name), 'image');
+  assert.deepStrictEqual((await platform.fs.list('snap')).map((file) => file.name), [name]);
+});
+
+test('node: moving a known sibling directory preserves an existing target', async (t) => {
+  const { platform, cleanup } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('from/notebook.json', 'data');
+  await platform.fs.mkdir('existing');
+  await assert.rejects(platform.fs.rename('from', 'existing', { directory: true }), { code: 'EISDIR' });
+  assert.deepStrictEqual(await platform.fs.list('existing'), []);
+  await platform.fs.rename('from', 'saved', { directory: true });
+  assert.strictEqual(await platform.fs.readText('saved/notebook.json'), 'data');
+});
+
+test('node: archive abort closes its active input stream', async (t) => {
+  const { platform, root, cleanup } = await makePlatform();
+  t.after(cleanup);
+  const source = path.join(root, 'large.pdf');
+  await fs.promises.writeFile(source, Buffer.alloc(1024 * 1024));
+  const zip = platform.zip.create(path.join(root, 'backup.studynotes'));
+  let stream;
+  const opened = new Promise((resolve) => {
+    const read = fs.createReadStream;
+    t.mock.method(fs, 'createReadStream', (...args) => {
+      const input = read(...args);
+      if (args[0] === source) {
+        stream = input;
+        input.once('open', () => { input.pause(); resolve(); });
+      }
+      return input;
+    });
+  });
+  await zip.addFile('large.pdf', 'library/large.pdf', { compress: false });
+  await opened;
+  try {
+    await zip.abort();
+    assert.strictEqual(stream.closed, true);
+  } finally { stream.destroy(); }
+});
+
+test('node: temporary archive and import removal retry locks and report a persistent leftover', async (t) => {
+  const { platform, root, cleanup } = await makePlatform();
+  t.after(cleanup);
+  const target = path.join(root, 'backup.studynotes');
+  const rm = fs.promises.rm;
+  let failures = 2;
+  let counts = 0;
+  const lock = t.mock.method(fs.promises, 'rm', async (p, opts) => {
+    if (p === target + '.part' || /[\\/]\.studynotes-import-0123456789abcdef$/.test(p)) {
+      counts++;
+      if (failures-- > 0) throw Object.assign(new Error('busy'), { code: counts % 2 ? 'EBUSY' : 'EPERM' });
+    }
+    return rm(p, opts);
+  });
+  try {
+    const zip = platform.zip.create(target);
+    const errors = [];
+    try { await zip.abort(); } catch (err) { errors.push(err); }
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(counts, 3);
+
+    const stage = '.studynotes-import-0123456789abcdef';
+    await platform.fs.mkdir(stage);
+    failures = 2;
+    counts = 0;
+    await platform.fs.remove(stage, { retry: true });
+    assert.strictEqual(await platform.fs.stat(stage), null);
+    assert.strictEqual(counts, 3);
+
+    failures = Infinity;
+    await assert.rejects(platform.zip.create(target).abort(), /backup\.studynotes\.part/);
+  } finally { lock.mock.restore(); }
+});
+
 test('node: zip finish uses renameRetry and cleans up .part on failure; abort cleans up .part', async (t) => {
   const { platform, cleanup, root } = await makePlatform();
   t.after(cleanup);
@@ -165,7 +246,7 @@ test('node: zip finish uses renameRetry and cleans up .part on failure; abort cl
     return origRename(from, to);
   });
   const z1 = platform.zip.create(target1);
-  z1.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  await z1.addFile('nb/notebook.json', 'library/nb/notebook.json');
   const res = await z1.finish();
   assert.ok(res.bytes > 0);
   assert.ok(renameMock.mock.callCount() >= 3);
@@ -181,7 +262,7 @@ test('node: zip finish uses renameRetry and cleans up .part on failure; abort cl
     throw Object.assign(new Error('invalid'), { code: 'EXDEV' });
   });
   const z2 = platform.zip.create(target2);
-  z2.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  await z2.addFile('nb/notebook.json', 'library/nb/notebook.json');
   await assert.rejects(z2.finish(), { code: 'EXDEV' });
   assert.ok(!fs.existsSync(target2 + '.part'), '.part must be removed on finish failure');
   failMock.mock.restore();
@@ -191,7 +272,7 @@ test('node: zip finish uses renameRetry and cleans up .part on failure; abort cl
   t.after(() => fs.promises.rm(target3 + '.part', { force: true }));
   const z3 = platform.zip.create(target3);
   assert.strictEqual(typeof z3.abort, 'function');
-  z3.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  await z3.addFile('nb/notebook.json', 'library/nb/notebook.json');
   await z3.abort();
   assert.ok(!fs.existsSync(target3 + '.part'), '.part must be removed on abort');
 
@@ -218,7 +299,15 @@ test('node: zip handles source file disappearing after addFile without uncaught 
   t.after(() => fs.promises.rm(target + '.part', { force: true }));
 
   const z = platform.zip.create(target);
-  z.addFile('does-not-exist.json', 'library/does-not-exist.json');
+  const file = path.join(root, 'vanish.json');
+  await fs.promises.writeFile(file, '{}');
+  const stat = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', async (p, ...args) => {
+    const result = await stat(p, ...args);
+    if (p === file) await fs.promises.unlink(file);
+    return result;
+  });
+  await z.addFile('vanish.json', 'library/vanish.json');
   await assert.rejects(z.finish(), { code: 'ENOENT' });
   assert.strictEqual(fs.existsSync(target), false);
   assert.strictEqual(fs.existsSync(target + '.part'), false, '.part must be removed after ZipFile error');

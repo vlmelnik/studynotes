@@ -9,15 +9,18 @@ const paths = require('../shared/paths');
 const { BACKUP_VERSION } = require('../shared/format');
 const { IMPORT_PREFIX, notTmpFile, isSafeRelative, requireDirectory } = require('./backup-paths');
 const LIBRARY_PREFIX = 'library/';
-const exportEntry = (name, dir) => notTmpFile(name, dir) && !(dir && name.startsWith(IMPORT_PREFIX));
+const IMPORT_TOKEN_BYTES = 8;
+const importTempDir = (name) => name.startsWith(IMPORT_PREFIX) &&
+  /^[0-9a-f]+$/.test(name.slice(IMPORT_PREFIX.length)) && name.length === IMPORT_PREFIX.length + IMPORT_TOKEN_BYTES * 2;
 
 function zipOf(platform) {
   if (!platform.zip) throw new Error('Backups are not available on this platform');
   return platform.zip;
 }
 
-async function* walk(fs, dir, base = '') {
-  for (const e of await fs.list(dir, { directoryStats: false, strict: true, filter: exportEntry })) {
+async function* walk(fs, dir, base = '', skipImportDirs = false) {
+  const filter = (name, isDir) => notTmpFile(name, isDir) && !(skipImportDirs && isDir && importTempDir(name));
+  for (const e of await fs.list(dir, { directoryStats: false, strict: true, filter })) {
     const rel = base ? base + '/' + e.name : e.name;
     if (e.dir) yield* walk(fs, paths.join(dir, e.name), rel);
     else yield rel;
@@ -45,10 +48,10 @@ async function zipFolder(platform, dir, prefix, target, appVersion, onProgress) 
   const zip = zipAdapter.create(target);
   try {
     let files = 0;
-    for await (const rel of walk(platform.fs, dir)) {
+    for await (const rel of walk(platform.fs, dir, '', prefix === LIBRARY_PREFIX)) {
       // PDFs and images are already compressed – store them as they are (much faster).
       const compress = !/\.(pdf|png|jpe?g|gif|webp)$/i.test(rel);
-      zip.addFile(paths.join(dir, rel), prefix + rel, { compress });
+      await zip.addFile(paths.join(dir, rel), prefix + rel, { compress });
       files++;
       if (onProgress && files % 50 === 0) onProgress(files);
     }
@@ -57,7 +60,10 @@ async function zipFolder(platform, dir, prefix, target, appVersion, onProgress) 
     const { bytes } = await zip.finish();
     return { files, bytes };
   } catch (err) {
-    await zip.abort().catch(() => {});
+    await zip.abort().catch((cleanupErr) => {
+      if (cleanupErr === err) throw err;
+      throw new Error(`${err.message}; ${cleanupErr.message}`, { cause: err });
+    });
     throw err;
   }
 }
@@ -108,7 +114,7 @@ async function importLibrary({ platform, source, dest, onProgress }) {
     if (!root) throw new Error('Cannot import over the library root');
     const plan = extractionPlan(zip.entries);
     if (await platform.fs.stat(root)) throw Object.assign(new Error('Backup destination already exists'), { code: 'EEXIST' });
-    const stage = paths.join(paths.dirname(root), IMPORT_PREFIX + platform.randomHex(8));
+    const stage = paths.join(paths.dirname(root), IMPORT_PREFIX + platform.randomHex(IMPORT_TOKEN_BYTES));
     await platform.fs.mkdir(stage);
     let n = 0;
     try {
@@ -119,7 +125,9 @@ async function importLibrary({ platform, source, dest, onProgress }) {
       }
       await platform.fs.rename(stage, root);
     } catch (err) {
-      await platform.fs.remove(stage).catch(() => {});
+      await platform.fs.remove(stage, { retry: true }).catch((cleanupErr) => {
+        throw new Error(`${err.message}; could not remove temporary import folder '${stage}': ${cleanupErr.message}`, { cause: err });
+      });
       throw err;
     }
     return { files: n, manifest };
