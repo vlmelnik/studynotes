@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-  OcrPool, OCR_MODELS, readerCount, linesFromResult, STARTUP_TIMEOUT_MS, JOB_TIMEOUT_MS, IDLE_STOP_MS,
+  OcrPool, OCR_MODELS, OCR_CLOSED_ERROR, readerCount, linesFromResult, STARTUP_TIMEOUT_MS, JOB_TIMEOUT_MS, IDLE_STOP_MS,
 } = require('../../../src/shared/ocr-pool');
 const { OCR_DATA_ERROR, OCR_TIMEOUT_ERROR } = require('../../../src/shared/ocr-errors');
 const { sha256Hex } = require('../../../src/shared/hash');
@@ -321,6 +321,85 @@ test('ocr pool: idle readers are ended after two minutes; waiting jobs are kept 
   await settle();
   st.finish(1);
   assert.strictEqual(textOf(await two), 'job 2 by 1');
+});
+
+// ---------- a model check that did not finish ----------
+
+test('ocr pool: a model read that fails is retried by the next call, not remembered as missing', async () => {
+  let down = true;
+  const { pool, st } = fakePool({ max: 1, read: (f) => {
+    if (down && f.lang === 'deu') throw new Error('network down');
+    return MODELS.find((m) => m.file === f.file).bytes;
+  } });
+  const [a, b] = await Promise.all([pool.status(), pool.status()]);
+  assert.strictEqual(st.reads, 3, 'concurrent calls share the check in flight');
+  assert.deepStrictEqual([a.installed, a.langs], [false, ['eng', 'rus']]);
+  assert.deepStrictEqual(b, a);
+  // a job that needs the unchecked language asks for a retry instead of a reinstall
+  await assert.rejects(pool.recognize(img(1), ['deu']), { message: OCR_TIMEOUT_ERROR });
+  assert.deepStrictEqual(st.made, []);
+  assert.ok(st.reads > 3, 'every call checks again while the read fails');
+  down = false;
+  assert.strictEqual((await pool.status()).installed, true, 'the next call checks again');
+  const reads = st.reads;
+  await pool.status();
+  assert.strictEqual(st.reads, reads, 'a complete check is kept');
+  const job = pool.recognize(img(2), ['deu']);
+  await settle();
+  st.finish(0);
+  assert.strictEqual(textOf(await job), 'job 2 by 0');
+});
+
+test('ocr pool: a failing digest is retried too; a wrong digest is remembered', async () => {
+  let calls = 0;
+  const clock = fakeClock();
+  const pool = new OcrPool({
+    clock, files: MODELS, createWorker: () => Promise.reject(new Error('unused')),
+    readModel: async (f) => MODELS.find((m) => m.file === f.file).bytes,
+    sha256: (bytes) => { if (++calls <= 3) throw new Error('digest unavailable'); return sha256Hex(bytes); },
+  });
+  assert.deepStrictEqual((await pool.status()).langs, []);
+  assert.strictEqual((await pool.status()).installed, true);
+  assert.strictEqual(calls, 6);
+});
+
+// ---------- closing for good ----------
+
+test('ocr pool: close() during a startup rejects the job, ends the reader and never starts another', async () => {
+  const hold = gate();
+  let kills = 0;
+  const { pool, st } = fakePool({ max: 2, start: () => ({ ready: hold.promise, kill: () => { kills++; return undefined; } }) });
+  const jobs = [pool.recognize(img(1), ['eng']), pool.recognize(img(2), ['eng'])];
+  await settle();
+  assert.strictEqual(st.made.length, 2);
+  await pool.close();
+  const res = await Promise.allSettled(jobs);
+  assert.ok(res.every((r) => r.status === 'rejected' && r.reason.message === OCR_CLOSED_ERROR), JSON.stringify(res.map((r) => r.reason?.message)));
+  await settle();
+  assert.strictEqual(kills, 2, 'both starting readers are ended');
+  hold.open({ recognize: () => {}, terminate: async () => { st.ended++; } });
+  await settle();
+  assert.strictEqual(pool.workers.length, 0, 'a reader that comes up after close() is not kept');
+  await assert.rejects(pool.recognize(img(3), ['eng']), { message: OCR_CLOSED_ERROR });
+  await settle();
+  assert.strictEqual(st.made.length, 2, 'nothing starts after close()');
+});
+
+test('ocr pool: close() rejects running and queued jobs, ends the readers and leaves no timers', async () => {
+  const { pool, st, clock } = fakePool({ max: 1 });
+  const running = pool.recognize(img(1), ['eng']);
+  const queued = pool.recognize(img(2), ['eng']);
+  const checking = pool.recognize(img(3), ['deu']);
+  await settle();
+  assert.strictEqual(st.calls.length, 1);
+  await pool.close();
+  for (const job of [running, queued, checking]) await assert.rejects(job, { message: OCR_CLOSED_ERROR });
+  assert.strictEqual(st.ended, 1);
+  assert.strictEqual(clock.pending(), 0, 'no job, startup or idle timer is left');
+  st.finish(0); // (a late answer changes nothing)
+  await settle();
+  assert.strictEqual(st.made.length, 1);
+  await pool.close(); // (twice is fine)
 });
 
 // ---------- the parts every engine shares ----------

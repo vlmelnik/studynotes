@@ -861,6 +861,108 @@ test('ocrStatus and ocrRecognize use the shared OCR pool with the web model file
   assert.equal(webReaderCount({}), 1);
 });
 
+test('the OCR worker only hands Tesseract model bytes that match their SHA-256', async () => {
+  const { verifyingFetch } = await import('../../../src/renderer/ocr-model-fetch.js');
+  const { OCR_MODELS } = require('../../../src/shared/ocr-pool');
+  const { OCR_DATA_ERROR } = require('../../../src/shared/ocr-errors');
+  const real = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'assets', 'ocr', 'deu.traineddata.gz'));
+  const changed = Buffer.from(real);
+  changed[changed.length - 1] ^= 1; // same size, one bit off
+  let body = real;
+  const seen = [];
+  const fetchModel = verifyingFetch(async (url) => { seen.push(url); return new Response(url.endsWith('.gz') ? body : 'other'); }, OCR_MODELS);
+  const url = 'https://app.test/ocr/deu.traineddata.gz';
+  const ok = await fetchModel(url);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), real);
+  body = changed;
+  await assert.rejects(fetchModel(url), { message: OCR_DATA_ERROR });
+  body = real.subarray(1);
+  await assert.rejects(fetchModel(url), { message: OCR_DATA_ERROR });
+  assert.equal(await (await fetchModel('https://app.test/tesseract/core.js')).text(), 'other', 'other requests pass through');
+  const missing = await verifyingFetch(async () => new Response('', { status: 404 }), OCR_MODELS)(url);
+  assert.equal(missing.status, 404, 'a missing file stays a failed response');
+  assert.equal(seen.length, 4);
+});
+
+test('the web model check has a deadline and retries a failed request on the next call', async () => {
+  const { createWebOcr } = await import('../../../src/renderer/web-ocr.js');
+  const { OCR_MODELS } = require('../../../src/shared/ocr-pool');
+  const assets = path.join(__dirname, '..', '..', '..', 'assets', 'ocr');
+  let now = 0;
+  const timers = new Map();
+  let seq = 0;
+  const clock = {
+    setTimeout: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  const tick = (ms) => {
+    now += ms;
+    for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); }
+  };
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+  let mode = 'stall';
+  const signals = [];
+  const ocr = createWebOcr({
+    base: new URL('https://app.test/'),
+    max: 1,
+    clock,
+    fetchImpl: async (url, init) => {
+      signals.push(init && init.signal);
+      const file = path.join(assets, url.split('/').pop());
+      if (mode === 'fail') throw new TypeError('Failed to fetch');
+      if (mode === 'stall') return { ok: true, status: 200, arrayBuffer: () => new Promise(() => {}) };
+      return { ok: true, status: 200, arrayBuffer: async () => fs.readFileSync(file) };
+    },
+    createWorker: () => Promise.reject(new Error('unused')),
+  });
+  // a body that never ends: the check gives up at its deadline
+  const stalled = ocr.status();
+  await settle();
+  assert.equal(signals.length, 3);
+  assert.ok(signals.every((s) => s && !s.aborted));
+  tick(20_000);
+  const st1 = await stalled;
+  assert.equal(st1.installed, false);
+  assert.ok(signals.every((s) => s.aborted), 'the requests are aborted');
+  // a request that fails: also not remembered
+  mode = 'fail';
+  assert.equal((await ocr.status()).installed, false);
+  assert.equal(signals.length, 6);
+  // the network is back: the next call checks again and succeeds
+  mode = 'ok';
+  const st3 = await ocr.status();
+  assert.equal(st3.installed, true);
+  assert.deepEqual(st3.langs, OCR_MODELS.map((f) => f.lang));
+  assert.equal(timers.size, 0, 'no deadline timer is left');
+});
+
+test('disposing the web API during an OCR startup ends it and starts nothing more', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const { createWebOcr } = await import('../../../src/renderer/web-ocr.js');
+  const { OCR_CLOSED_ERROR } = require('../../../src/shared/ocr-pool');
+  const assets = path.join(__dirname, '..', '..', '..', 'assets', 'ocr');
+  let starts = 0, kills = 0, release;
+  const ocr = createWebOcr({
+    base: new URL('https://app.test/'),
+    max: 2,
+    fetchImpl: async (url) => ({ ok: true, status: 200, arrayBuffer: async () => fs.readFileSync(path.join(assets, url.split('/').pop())) }),
+    createWorker: () => {
+      starts++;
+      return { ready: new Promise((resolve) => { release = resolve; }), kill: () => { kills++; return undefined; } };
+    },
+  });
+  const { api, dispose } = await createLocalApi({ platform: createMemoryPlatform(), blobUrlApi: makeFakeBlobApi(), ocr });
+  const job = api.ocrRecognize(new Uint8Array(1), ['eng']);
+  while (!starts) await new Promise((r) => setImmediate(r));
+  dispose();
+  await assert.rejects(job, { message: OCR_CLOSED_ERROR });
+  release({ recognize: async () => ({ data: { blocks: [] } }), terminate: async () => {} });
+  await assert.rejects(api.ocrRecognize(new Uint8Array(1), ['eng']), { message: OCR_CLOSED_ERROR });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(starts, 1);
+  assert.equal(kills, 1);
+});
+
 test('the web OCR pool reports damaged or missing model files instead of starting a reader', async () => {
   const { createWebOcr } = await import('../../../src/renderer/web-ocr.js');
   let started = 0;

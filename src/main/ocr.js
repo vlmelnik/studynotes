@@ -65,7 +65,8 @@ class Ocr extends OcrPool {
       // as many as this computer carries – see readerCount
       max: maxWorkers || readerCount(os.availableParallelism ? os.availableParallelism() : os.cpus().length, os.freemem()),
       createWorker: createWorker || nodeWorkerFactory(bundledDir), // (tests: a stand-in for the real reader)
-      readModel: (f) => fsp.readFile(path.join(bundledDir, f.file)),
+      // (a file that cannot be read on this PC is missing: reinstall)
+      readModel: (f) => fsp.readFile(path.join(bundledDir, f.file)).catch(() => null),
       sha256: (data) => createHash('sha256').update(data).digest('hex'),
     });
     this.dir = dir;
