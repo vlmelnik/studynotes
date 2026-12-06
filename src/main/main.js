@@ -17,7 +17,7 @@ const tr = (s) => ((config && config.settings && config.settings.lang === 'ru' &
 const { searchLibrary } = require('./search');
 const { exportLibrary, exportNotebookArchive, importLibrary } = require('./backup');
 const localBackup = require('./localbackup');
-const { sendMail, sendTelegram } = require('./send');
+const { sendMail, sendTelegram, exportTelegramPdf, pruneTelegramExports } = require('./send');
 const { makeSettingsExport, readSettingsImport } = require('../shared/format');
 const { binding, bindingError } = require('../shared/shortcuts');
 const { CloudSync } = require('./cloud');
@@ -567,14 +567,18 @@ function safeName(s) {
 }
 
 // ---------- send ----------
+const sendDir = path.join(os.tmpdir(), 'StudyNotes-send');
 handle('lib:send', async (rel, pageIds, via, label) => {
   const notebook = await library.readNotebook(rel);
-  const dir = path.join(os.tmpdir(), 'StudyNotes-send');
-  await fsp.mkdir(dir, { recursive: true });
+  await fsp.mkdir(sendDir, { recursive: true });
   const name = safeName(notebook.title) + (label ? ' - ' + safeName(label) : '') + '.pdf';
-  const file = path.join(dir, name);
-  await exportTo(rel, notebook, pageIds, file);
-  if (via === 'mail') return { file, ...(await sendMail(file, notebook.title + (label ? ' – ' + label : ''), shell)) };
+  if (via === 'mail') {
+    const file = path.join(sendDir, name);
+    await exportTo(rel, notebook, pageIds, file);
+    return { file, ...(await sendMail(file, notebook.title + (label ? ' – ' + label : ''), shell)) };
+  }
+  // Telegram may still be waiting for a chat when another export of the same notebook starts.
+  const file = await exportTelegramPdf(sendDir, name, (target) => exportTo(rel, notebook, pageIds, target));
   return { file, ...(await sendTelegram(file, shell)) };
 });
 
@@ -1132,6 +1136,7 @@ handle('backup:restore', async (rel, stamp) => {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
+  pruneTelegramExports(sendDir).catch(() => {});
   await loadConfig();
   if (config.settings.proActivation) await licenceDevice().catch(() => {});
   if (!validBindings(config.settings.keys)) delete config.settings.keys;
