@@ -20,3 +20,14 @@ test('Russian dictionary covers both OCR startup messages by exact text', () => 
   assert.match(ru.words[OCR_DATA_ERROR], /переустановите StudyNotes/);
   assert.match(ru.words['Text recognition did not answer – please try again'], /попробуйте ещё раз/);
 });
+
+test('Russian dictionary covers study review picture/text role strings', () => {
+  const ru = require('../../../src/shared/i18n-ru');
+  for (const key of [
+    'Text', 'Picture', 'All as text', 'All as pictures',
+    'Text pictures are read by the AI and become text in your notes; pictures are inserted as pictures.',
+  ]) {
+    assert.strictEqual(typeof ru.words[key], 'string', key);
+    assert.ok(ru.words[key].length > 0, key);
+  }
+});

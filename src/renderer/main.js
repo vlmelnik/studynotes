@@ -1317,6 +1317,8 @@ class App {
       actions: [{ label: 'Close', primary: true, result: true }],
     });
   }
+
+  reviewStudy(st) { return reviewStudy(this, st); }
 }
 
 const sub = /^#sub=(\w+)/.exec(location.hash);

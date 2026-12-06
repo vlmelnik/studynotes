@@ -52,3 +52,86 @@ test('forPrompt: one line per item with its id, pictures as refs, cut at the bud
   const cut = C.forPrompt(s, { budget: 400 });
   assert.ok(cut.text.length < 520 && /more items left out/.test(cut.text), cut.text);
 });
+
+test('setRole and setAllRoles: default picture, immutable updates, pictures only, validation', () => {
+  let s = C.newSession({ id: 's', topic: 'Optics', startedAt: T });
+  s = C.addItem(s, { id: 'c1', kind: 'region', at: T + 1, title: 'Optics - Google Chrome', image: { hash: 'h1', width: 400, height: 200 } });
+  s = C.addItem(s, { id: 'c2', kind: 'page', at: T + 2, image: { hash: 'h2', width: 800, height: 600 } });
+  s = C.addItem(s, { id: 'c3', kind: 'text', at: T + 3, text: 'Snell law' });
+  s = C.addItem(s, { id: 'c4', kind: 'note', at: T + 4, text: 'check angle' });
+
+  // absent role defaults to picture
+  assert.strictEqual(s.items[0].role, undefined);
+  assert.strictEqual(C.itemRole(s.items[0]), 'picture');
+
+  // setRole updates only the target picture and leaves input untouched
+  const s1 = C.setRole(s, 'c1', 'text');
+  assert.strictEqual(s.items[0].role, undefined);
+  assert.strictEqual(s1.items[0].role, 'text');
+  assert.strictEqual(C.itemRole(s1.items[0]), 'text');
+  assert.strictEqual(C.itemRole(s1.items[1]), 'picture');
+
+  // setRole ignores text/note items and unknown ids
+  const sIgnored = C.setRole(s1, 'c3', 'text');
+  assert.strictEqual(sIgnored.items[2].role, undefined);
+  const sMissing = C.setRole(s1, 'nope', 'text');
+  assert.deepStrictEqual(sMissing.items, s1.items);
+
+  // setRole can toggle back to picture
+  const sBack = C.setRole(s1, 'c1', 'picture');
+  assert.strictEqual(sBack.items[0].role, 'picture');
+  assert.strictEqual(C.itemRole(sBack.items[0]), 'picture');
+
+  // setAllRoles updates every picture, ignores text/note, leaves input untouched
+  const allText = C.setAllRoles(s, 'text');
+  assert.strictEqual(s.items[0].role, undefined);
+  assert.deepStrictEqual(allText.items.map((x) => x.role), ['text', 'text', undefined, undefined]);
+  const allPic = C.setAllRoles(allText, 'picture');
+  assert.deepStrictEqual(allPic.items.map((x) => x.role), ['picture', 'picture', undefined, undefined]);
+
+  // invalid roles throw
+  assert.throws(() => C.setRole(s, 'c1', 'diagram'), /Unknown role/);
+  assert.throws(() => C.setAllRoles(s, 'other'), /Unknown role/);
+  assert.throws(() => C.addItem(s, { id: 'c5', kind: 'region', at: T + 5, image: { hash: 'h5', width: 10, height: 10 }, role: 'bad' }), /Unknown role/);
+});
+
+test('forPrompt and studyPrompt: role marks and prompt text with and without text sources', () => {
+  let s = C.newSession({ id: 's', topic: 'Optics', startedAt: T });
+  s = C.addItem(s, { id: 'c1', kind: 'region', at: T + 1, title: 'Optics - Google Chrome', image: { hash: 'h1', width: 400, height: 200 } });
+  s = C.addItem(s, { id: 'c2', kind: 'region', at: T + 2, title: 'Optics - Google Chrome', image: { hash: 'h2', width: 500, height: 300 }, text: 'slide 2' });
+  s = C.addItem(s, { id: 'c3', kind: 'text', at: T + 3, title: 'Optics - Google Chrome', text: 'n1 sin(a1) = n2 sin(a2)' });
+
+  // Without any text-marked picture: no role marks, today's prompt unchanged
+  const plainFp = C.forPrompt(s);
+  assert.strictEqual(plainFp.hasText, false);
+  assert.ok(!/\(text source\)|\(picture\)/.test(plainFp.text), plainFp.text);
+  const plainPrompt = C.studyPrompt(s, { topic: 'Optics', prompt: 'add formulas', ids: new Map([['c1', 'a1'], ['c2', 'a2']]) });
+  assert.match(plainPrompt, /a screenshot that is mostly text becomes text in the notes \(transcribe it, no image\)/);
+  assert.ok(!/never insert it as an image/.test(plainPrompt));
+  assert.match(plainPrompt, /\[a1\] \(region, Chrome: Optics\) picture 400x200\n\[a2\] \(region, Chrome: Optics\) picture 500x300 – slide 2/);
+  assert.match(plainPrompt, /The user's wishes: add formulas/);
+
+  // Mark the second picture as text source: EVERY picture gets marked, even the earlier picture item
+  const mixed = C.setRole(s, 'c2', 'text');
+  const mixedFp = C.forPrompt(mixed);
+  assert.strictEqual(mixedFp.hasText, true);
+  assert.strictEqual(mixedFp.text, [
+    '[c1] (region, Chrome: Optics) picture 400x200 (picture)',
+    '[c2] (region, Chrome: Optics) picture 500x300 (text source) – slide 2',
+    '[c3] (text, Chrome: Optics) n1 sin(a1) = n2 sin(a2)',
+  ].join('\n'));
+  const mixedPrompt = C.studyPrompt(mixed, { topic: 'Optics', ids: new Map([['c1', 'a1'], ['c2', 'a2']]) });
+  assert.ok(!/a screenshot that is mostly text becomes text in the notes/.test(mixedPrompt));
+  assert.match(mixedPrompt, /read it and use its content as source text for the notes; never insert it as an image/);
+  assert.match(mixedPrompt, /insert it as an image block with its id and a short, relevant caption \(remove_background: true when it sits on a plain page background\)/);
+  assert.match(mixedPrompt, /\[a1\] \(region, Chrome: Optics\) picture 400x200 \(picture\)/);
+  assert.match(mixedPrompt, /\[a2\] \(region, Chrome: Optics\) picture 500x300 \(text source\) – slide 2/);
+
+  // All pictures marked text
+  const allText = C.setAllRoles(s, 'text');
+  const allFp = C.forPrompt(allText);
+  assert.strictEqual(allFp.hasText, true);
+  assert.match(allFp.text, /\[c1\].*\(text source\)/);
+  assert.match(allFp.text, /\[c2\].*\(text source\)/);
+  assert.ok(!/\(picture\)/.test(allFp.text));
+});
