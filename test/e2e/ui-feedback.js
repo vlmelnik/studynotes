@@ -332,6 +332,12 @@ async function sizeFits(input) {
       for (const tab of await tabs.all()) {
         const key = await tab.getAttribute('data-key');
         await tab.click();
+        if (key === 'pro') {
+          const pro = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
+          await pro.waitFor();
+          await win.keyboard.press('Escape');
+          await pro.waitFor({ state: 'hidden' });
+        }
         check(`Settings frame and tab list stay put on ${key} at ${size}`,
           JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame) &&
           JSON.stringify(await dialog.locator('.settings-nav').boundingBox()) === JSON.stringify(nav));
