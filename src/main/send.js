@@ -5,6 +5,7 @@
 
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 
 function run(cmd, args, opts = {}) {
@@ -15,25 +16,37 @@ function run(cmd, args, opts = {}) {
   });
 }
 
-// PowerShell single-quoted string literal.
-function psQuote(s) {
-  return "'" + String(s).replace(/'/g, "''") + "'";
+function powershell(script, variables, execute) {
+  return execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { env: { ...process.env, ...variables } });
 }
 
-function powershell(script) {
-  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
-}
-
-function outlookScript(file, subject) {
-  return [
-    '$ErrorActionPreference = "Stop"',
-    '$o = New-Object -ComObject Outlook.Application',
-    '$m = $o.CreateItem(0)',
-    `$m.Subject = ${psQuote(subject)}`,
-    `[void]$m.Attachments.Add(${psQuote(file)})`,
-    '$m.Display()',
-  ].join('; ');
-}
+const OUTLOOK_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  '$o = New-Object -ComObject Outlook.Application',
+  '$m = $o.CreateItem(0)',
+  '$m.Subject = $env:SN_SUBJECT',
+  '[void]$m.Attachments.Add($env:SN_PATH)',
+  '$m.Display()',
+].join('; ');
+const VERSION_SCRIPT = '[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:SN_PATH).ProductVersion';
+const CLIPBOARD_SCRIPT = 'Set-Clipboard -LiteralPath $env:SN_PATH -ErrorAction Stop';
+const TELEGRAM_ASSOCIATION_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+  "Add-Type -Namespace StudyNotes -Name ShellAssociation -MemberDefinition @'",
+  '[System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]',
+  'public static extern int AssocQueryStringW(uint flags, uint str, string assoc, string extra, System.Text.StringBuilder output, ref uint length);',
+  'public static string TelegramCommand() {',
+  '  const uint IsProtocol = 0x1000, Command = 1;',
+  '  uint length = 0;',
+  '  if (AssocQueryStringW(IsProtocol, Command, "tg", "open", null, ref length) != 1 || length == 0) return null;',
+  '  var output = new System.Text.StringBuilder((int)length);',
+  '  return AssocQueryStringW(IsProtocol, Command, "tg", "open", output, ref length) == 0 ? output.ToString() : null;',
+  '}',
+  "'@",
+  '[StudyNotes.ShellAssociation]::TelegramCommand()',
+].join('\n');
 
 function findThunderbird() {
   const candidates = [
@@ -50,13 +63,13 @@ function thunderbirdArgs(file, subject) {
 }
 
 /** Returns { method: 'outlook'|'thunderbird'|'fallback' }. */
-async function sendMail(file, subject, shell) {
-  if (process.platform === 'win32') {
-    const r = await powershell(outlookScript(file, subject));
+async function sendMail(file, subject, shell, { platform = process.platform, execute = run } = {}) {
+  if (platform === 'win32') {
+    const r = await powershell(OUTLOOK_SCRIPT, { SN_PATH: file, SN_SUBJECT: subject }, execute);
     if (r.ok) return { method: 'outlook' };
     const tb = findThunderbird();
     if (tb) {
-      const t = await run(tb, thunderbirdArgs(file, subject), { timeout: 5000 });
+      const t = await execute(tb, thunderbirdArgs(file, subject), { timeout: 5000 });
       if (t.ok || /timed out|ETIMEDOUT|SIGTERM/i.test(t.stderr)) return { method: 'thunderbird' };
     }
   }
@@ -66,41 +79,49 @@ async function sendMail(file, subject, shell) {
   return { method: 'fallback' };
 }
 
-async function telegramProtocolCommands() {
-  const r = await powershell([
-    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
-    "foreach ($hive in 'HKCU:', 'HKLM:') {",
-    "  $key = Get-Item -LiteralPath ($hive + '\\Software\\Classes\\tg\\shell\\open\\command') -ErrorAction SilentlyContinue",
-    "  if ($key) { $key.GetValue('') }",
-    '}',
-  ].join('\n'));
-  return r.ok ? r.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
+function statPath(file) {
+  try { return fs.statSync(file); } catch { return null; }
 }
 
-async function findTelegram({ readProtocolCommands = telegramProtocolCommands, env = process.env, exists = fs.existsSync } = {}) {
+function absoluteWindowsPath(file) {
+  return path.win32.isAbsolute(file) && path.win32.parse(file).root.length > 1;
+}
+
+async function findTelegram({ execute = run, env = process.env, stat = statPath } = {}) {
   const vars = Object.fromEntries(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]));
-  const isDesktop = (exe) => path.win32.isAbsolute(exe) && /^telegram\.exe$/i.test(path.win32.basename(exe)) &&
-    !/[\\/]WindowsApps[\\/]/i.test(exe) && exists(exe);
-  for (const command of await readProtocolCommands()) {
-    const expanded = command.replace(/%([^%]+)%/g, (original, name) => vars[name.toUpperCase()] ?? original);
+  const isDesktop = (exe) => absoluteWindowsPath(exe) && /^telegram\.exe$/i.test(path.win32.basename(exe)) &&
+    !/[\\/]WindowsApps[\\/]/i.test(exe) && stat(exe)?.isFile();
+  const association = await powershell(TELEGRAM_ASSOCIATION_SCRIPT, {}, execute);
+  if (association.ok) {
+    const expanded = association.stdout.trim().replace(/%([\w()]+)%/g, (original, name) => vars[name.toUpperCase()] ?? original);
     const match = /^(?:"([^"]+)"|([^"\r\n]+?\.exe))(?:\s|$)/i.exec(expanded);
     const exe = match && (match[1] || match[2]);
-    if (exe && isDesktop(exe)) return exe;
+    if (exe && isDesktop(exe)) {
+      const args = [...expanded.slice(match[0].length).matchAll(/"([^"]*)"|([^\s"]+)/g)].map((arg) => arg[1] ?? arg[2]);
+      let workdir;
+      for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+        if (args[i] === '-workdir') workdir = args[++i];
+      }
+      if (workdir && absoluteWindowsPath(workdir) && stat(workdir)?.isDirectory()) return { exe, workdir };
+      return { exe };
+    }
   }
-  // Telegram's Store manifest declares tg:, but no app execution alias.
+  // Store-only installations use the clipboard fallback through the tg: association.
   for (const root of [vars.APPDATA, vars.PROGRAMFILES, vars['PROGRAMFILES(X86)']].filter(Boolean)) {
     const exe = path.win32.join(root, 'Telegram Desktop', 'Telegram.exe');
-    if (isDesktop(exe)) return exe;
+    if (isDesktop(exe)) return { exe };
   }
   return null;
 }
 
-function telegramArgs(file, version) {
-  if (!path.win32.isAbsolute(file)) throw new Error('Telegram requires an absolute file path');
-  const [major, minor, patch] = version.trim().split('.').map(Number);
+function telegramArgs(file, version, workdir) {
+  if (!absoluteWindowsPath(file)) throw new Error('Telegram requires an absolute file path');
+  const parts = /^[1-9]\d{0,4}\.\d{1,5}\.\d{1,5}(?:\.\d{1,5})?$/.exec(version.trim());
+  if (!parts) return null;
+  const [major, minor, patch] = parts[0].split('.').map(Number);
   // Telegram Desktop 6.2.5 replaced its Send To switch with -- <file>.
   const modern = major > 6 || (major === 6 && (minor > 2 || (minor === 2 && patch >= 5)));
-  return [modern ? '--' : '-sendpath', file];
+  return [...(workdir ? ['-workdir', workdir] : []), modern ? '--' : '-sendpath', file];
 }
 
 function launchTelegram(exe, args, start = spawn) {
@@ -112,17 +133,18 @@ function launchTelegram(exe, args, start = spawn) {
 }
 
 /** Open Telegram's chat picker, or copy the PDF as a file and open Telegram. */
-async function sendTelegram(file, shell) {
+async function sendTelegram(file, shell, { platform = process.platform, execute = run, find = findTelegram, launch = launchTelegram } = {}) {
   let copied = false;
-  if (process.platform === 'win32') {
-    const exe = await findTelegram();
-    if (exe) {
-      const version = await powershell(`[System.Diagnostics.FileVersionInfo]::GetVersionInfo(${psQuote(exe)}).ProductVersion`);
-      if (await launchTelegram(exe, telegramArgs(file, version.stdout)).catch(() => false)) {
+  if (platform === 'win32') {
+    const desktop = await find({ execute });
+    if (desktop) {
+      const version = await powershell(VERSION_SCRIPT, { SN_PATH: desktop.exe }, execute);
+      const args = version.ok && telegramArgs(file, version.stdout, desktop.workdir);
+      if (args && await launch(desktop.exe, args).catch(() => false)) {
         return { attached: true, copied: false, desktop: true };
       }
     }
-    const r = await powershell(`Set-Clipboard -LiteralPath ${psQuote(file)}`);
+    const r = await powershell(CLIPBOARD_SCRIPT, { SN_PATH: file }, execute);
     copied = r.ok;
   }
   let opened = false;
@@ -135,4 +157,27 @@ async function sendTelegram(file, shell) {
   return { copied, desktop: opened };
 }
 
-module.exports = { sendMail, sendTelegram, outlookScript, thunderbirdArgs, psQuote, findTelegram, telegramArgs, launchTelegram };
+async function exportTelegramPdf(root, name, exportPdf) {
+  const dir = await fsp.mkdtemp(path.join(root, 'telegram-'));
+  const file = path.join(dir, name);
+  try {
+    await exportPdf(file);
+    return file;
+  } catch (error) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function pruneTelegramExports(root, now = Date.now()) {
+  const entries = await fsp.readdir(root, { withFileTypes: true });
+  const cutoff = now - 60 * 60 * 1000;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^telegram-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
+    const dir = path.join(root, entry.name);
+    const info = await fsp.lstat(dir).catch(() => null);
+    if (info?.isDirectory() && info.mtimeMs < cutoff) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+module.exports = { sendMail, sendTelegram, thunderbirdArgs, findTelegram, telegramArgs, launchTelegram, exportTelegramPdf, pruneTelegramExports };

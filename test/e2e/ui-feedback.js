@@ -6,6 +6,47 @@ const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
 const { at } = require('./harness/page');
 
+async function sizeFits(input) {
+  await input.fill('123');
+  const fits = await input.evaluate((field) => {
+    const control = field.closest('.size-ctl');
+    const fieldBox = field.getBoundingClientRect();
+    const chevron = control.querySelector('.size-chevron').getBoundingClientRect();
+    const buttons = [...control.querySelectorAll('.size-steppers button')];
+    const [up, down] = buttons.map((b) => b.getBoundingClientRect());
+    const style = getComputedStyle(field);
+    const left = fieldBox.left + parseFloat(style.paddingLeft);
+    const right = fieldBox.right - parseFloat(style.paddingRight);
+    const center = (left + right) / 2;
+    // Number inputs draw their value in native controls. Measure the live value in a DOM box with the same font.
+    const value = document.createElement('span');
+    Object.assign(value.style, {
+      position: 'fixed', visibility: 'hidden', whiteSpace: 'pre', font: style.font,
+      fontVariantNumeric: style.fontVariantNumeric, letterSpacing: style.letterSpacing,
+    });
+    value.textContent = field.value;
+    document.body.append(value);
+    const valueWidth = value.getBoundingClientRect().width;
+    value.remove();
+    const glyphsVisible = buttons.every((button) => {
+      const glyph = button.querySelector('.size-step-glyph');
+      const box = glyph.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return glyph.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        box.width >= 10 && box.height >= 6 && getComputedStyle(glyph).borderBottomStyle === 'solid' &&
+        !!hit && button.contains(hit);
+    });
+    return field.value === '123' && valueWidth > 0 && style.textAlign === 'center' &&
+      Math.abs(center - (fieldBox.left + chevron.left) / 2) <= 1 &&
+      center - valueWidth / 2 >= left && center + valueWidth / 2 <= right &&
+      right <= chevron.left && chevron.right <= up.left && up.right <= fieldBox.right &&
+      up.width >= 20 && up.height >= 15 && down.height >= 15 &&
+      up.top >= fieldBox.top && up.bottom <= down.top && down.bottom <= fieldBox.bottom && glyphsVisible;
+  });
+  await input.press('Escape');
+  return fits;
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ui-'));
   const { app, win, ed } = await launch({ tmp, viewport: { width: 900, height: 640 }, env: { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0-beta.6' } });
@@ -33,24 +74,8 @@ const { at } = require('./harness/page');
     for (const theme of ['light', 'dark']) {
       await ed((t) => window.__app.setTheme(t), theme);
       await shot(`notebook-${theme}`);
-      check(`three-digit sizes fit beside larger steppers in ${theme} at minimum window width`, await ed(() => {
-        const input = document.querySelector('.tool-size');
-        const control = input.closest('.size-ctl');
-        const field = input.getBoundingClientRect();
-        const chevron = control.querySelector('.size-chevron').getBoundingClientRect();
-        const [up, down] = [...control.querySelectorAll('.size-steppers button')].map((b) => b.getBoundingClientRect());
-        const style = getComputedStyle(input);
-        const left = field.left + parseFloat(style.paddingLeft);
-        const right = field.right - parseFloat(style.paddingRight);
-        const ctx = document.createElement('canvas').getContext('2d');
-        ctx.font = `${style.fontSize} ${style.fontFamily}`;
-        return field.width > 0 && style.textAlign === 'center' &&
-          Math.abs((left + right) / 2 - (field.left + chevron.left) / 2) <= 1 &&
-          right - left >= ctx.measureText('399.9').width &&
-          right <= chevron.left && chevron.right <= up.left && up.right <= field.right &&
-          up.width >= 20 && up.height >= 15 && down.height >= 15 &&
-          up.top >= field.top && up.bottom <= down.top && down.bottom <= field.bottom;
-      }));
+      check(`a three-digit pen entry fits beside visible steppers in ${theme} at minimum window width`,
+        await sizeFits(win.locator('.tool-size')));
       check(`sidebar labels and tooltips fit in ${theme} at minimum window width`, await ed(() => {
         const bar = document.querySelector('.thumb-filter');
         return bar.scrollWidth <= bar.clientWidth && [...bar.children].every((b) => b.title && b.scrollWidth <= b.clientWidth);
@@ -240,6 +265,7 @@ const { at } = require('./harness/page');
     await win.locator('.text-bar').getByRole('button', { name: 'Increase size' }).click();
     check('the text size stepper increases the selected text size', Number(await textSize.inputValue()) === originalSize + 1);
     await win.locator('.text-bar').getByRole('button', { name: 'Decrease size' }).click();
+    check('a three-digit text size fits beside visible steppers', await sizeFits(textSize));
     for (const [trigger, content] of [
       ['.tb-font', '.font-menu'], ['.tb-color', '.menu .color-grid'],
       ['.tb-box', '.box-menu'], ['button[title="More"]', '.menu .menu-item'],
@@ -310,11 +336,24 @@ const { at } = require('./harness/page');
           JSON.stringify(await dialog.locator('.settings-nav').boundingBox()) === JSON.stringify(nav));
       }
       await dialog.locator('[data-key=shortcuts]').click();
-      check(`Keyboard shortcuts scroll inside Settings at ${viewport.width}px`, await dialog.evaluate((box) => {
-        const pane = box.querySelector('.settings-pane');
-        pane.scrollTop = pane.scrollHeight;
-        return pane.scrollTop > 0 && box.scrollTop === 0;
-      }));
+      const controls = dialog.locator('.settings-pane button:not(:disabled)');
+      const offscreen = await controls.evaluateAll((buttons) => {
+        const bottom = buttons[0].closest('.settings-pane').getBoundingClientRect().bottom;
+        return buttons.findIndex((b) => b.getBoundingClientRect().top >= bottom);
+      });
+      check('Keyboard shortcuts has an off-screen control', offscreen > 0);
+      if (offscreen > 0) {
+        await controls.nth(offscreen - 1).evaluate((b) => b.focus({ preventScroll: true }));
+        await win.keyboard.press('Tab');
+        check(`Tab scrolls a shortcut into view without moving Settings at ${viewport.width}px`,
+          await controls.nth(offscreen).evaluate((b) => {
+            const pane = b.closest('.settings-pane');
+            const buttonBox = b.getBoundingClientRect();
+            const paneBox = pane.getBoundingClientRect();
+            return document.activeElement === b && pane.scrollTop > 0 && b.closest('.modal').scrollTop === 0 &&
+              buttonBox.top >= paneBox.top && buttonBox.bottom <= paneBox.bottom;
+          }) && JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame));
+      }
       await dialog.getByRole('button', { name: 'Done' }).click();
     }
     await win.setViewportSize({ width: 1500, height: 940 });

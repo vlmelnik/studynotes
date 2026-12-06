@@ -1316,7 +1316,7 @@ export class Editor {
       } else if (r.attached) {
         toast('Choose a chat in Telegram to send the attached PDF', { timeout: 9000 });
       } else if (r.copied) {
-        toast('Telegram is opening – choose a chat and press Ctrl+V to send the PDF', { timeout: 9000 });
+        toast('Telegram opened – paste the file into a chat', { timeout: 9000 });
       } else {
         toast('Telegram is opening – drag the PDF from the Explorer window into the chat', { timeout: 9000 });
       }

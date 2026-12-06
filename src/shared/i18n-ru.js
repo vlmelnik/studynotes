@@ -238,6 +238,7 @@ const words = {
   'Shows the AI assistant button in the notebook toolbar.': 'Показывает кнопку ИИ-ассистента на панели инструментов тетради.',
   'Increase size': 'Увеличить размер',
   'Choose a chat in Telegram to send the attached PDF': 'Выберите чат в Telegram, чтобы отправить прикреплённый PDF',
+  'Telegram opened – paste the file into a chat': 'Telegram открыт. Вставьте файл в чат',
   'Decrease size': 'Уменьшить размер',
   'On': 'Вкл.',
   'Off': 'Выкл.',

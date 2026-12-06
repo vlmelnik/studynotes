@@ -39,7 +39,7 @@ export function sizeControl(value, apply, cls = 'tb-size', { list = TEXT_SIZES, 
     type: 'button', 'aria-label': label, title: label,
     onmousedown: (e) => e.preventDefault(),
     onclick: (e) => { e.stopPropagation(); stepSize(dir); },
-  });
+  }, h('span', { class: 'size-step-glyph', 'aria-hidden': 'true' }));
   const ctl = h('div', { class: 'size-ctl' }, input,
     h('span', { class: 'size-chevron', html: icon('chevronDown', 14) }),
     h('span', { class: 'size-steppers' }, stepButton(1, 'Increase size'), stepButton(-1, 'Decrease size')));

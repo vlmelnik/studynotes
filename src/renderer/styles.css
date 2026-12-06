@@ -763,8 +763,8 @@ button.contents-row { cursor: pointer; }
 .size-chevron { position: absolute; right: 24px; display: flex; pointer-events: none; opacity: .75; }
 .size-steppers { position: absolute; right: 2px; display: grid; }
 .size-ctl .size-steppers button { display: grid; place-items: center; width: 22px; height: 15px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.size-steppers button::before { content: ''; border-inline: 5px solid transparent; border-bottom: 6px solid currentColor; }
-.size-steppers button:last-child::before { transform: rotate(180deg); }
+.size-step-glyph { border-inline: 5px solid transparent; border-bottom: 6px solid currentColor; }
+.size-steppers button:last-child .size-step-glyph { transform: rotate(180deg); }
 .size-ctl .size-steppers button:hover { background: rgba(122, 167, 236, .22); }
 .size-list { min-width: 54px; }
 .size-list .menu-item { padding-inline: 6px; }
