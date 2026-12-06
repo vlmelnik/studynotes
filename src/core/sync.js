@@ -97,6 +97,8 @@ async function pruneEmptyDirs(fs, dir) {
   }
 }
 
+const isAuthError = (err) => !!err && (err.code === 'NOT_SIGNED_IN' || /^AUTH_/.test(err.code || ''));
+
 const isNotebookJson = (rel) => rel === NOTEBOOK_FILE || rel.endsWith('/' + NOTEBOOK_FILE);
 
 // ---------------------------------------------------------------- engine
@@ -339,7 +341,9 @@ async function syncLibrary({
         log(`sync: conflict on ${rel}, Drive version kept as ${copyRel}`);
       }
     } catch (err) {
-      if (err && (err.code === 'NOT_SIGNED_IN' || err.code === 'AUTH_REVOKED')) { await saveState(); throw err; }
+      // A sign-in problem (signed out, revoked, a blocked or cancelled Google
+      // window…) would fail every remaining file the same way: stop here.
+      if (isAuthError(err)) { await saveState(); throw err; }
       summary.errors.push({ path: rel, message: err.message });
       log(`sync: ${op.kind} ${rel} failed: ${err.message}`);
     }
@@ -351,4 +355,4 @@ async function syncLibrary({
   return summary;
 }
 
-module.exports = { syncLibrary, validRemotePath, conflictName };
+module.exports = { syncLibrary, validRemotePath, conflictName, isAuthError };

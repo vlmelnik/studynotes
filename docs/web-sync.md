@@ -26,15 +26,19 @@ no secret, so nothing secret goes into the build.
   that do not follow a click, so only a sync the user starts (Sync now, the
   cloud button, Ctrl+S) may renew it; the 15-minute timer passes
   `{ background: true }` and never opens Google. After expiry, and after every
-  reload, the status asks for one click. If Google answers a silent renewal
-  with `consent_required`, `login_required`, `interaction_required` or
-  `access_denied`, the next click opens the account chooser instead. A
-  blocked pop-up is reported as a warning.
-- Signing out ends a running sync: it can finish its current request, but it
-  can no longer write the sync state or report a status. When Google rejects
-  the token for good (401 after a renewal), the browser signs out and
-  Settings offers "Sign in with Google" again; the sync state is kept for
-  that sign-in.
+  reload, the status asks for one click. A blocked pop-up is reported as a
+  warning. A Google sign-in problem stops the whole pass at the first file
+  (it would fail every file the same way).
+- A renewal never opens the account chooser: the user could pick another
+  account while the app still shows the old one. When Google answers a
+  silent renewal with `consent_required`, `login_required`,
+  `interaction_required` or `access_denied`, or rejects the token for good
+  (401 after a renewal), the browser signs out and Settings offers "Sign in
+  with Google" again. That sign-in records the chosen account; the sync
+  state is kept for it.
+- Signing out (and closing the page) ends a running sync: it can finish its
+  current request, but it gets no new token and can no longer change a
+  library file, write the sync state or report a status.
 - The sync is the shared engine (`src/core/sync.js`) with the shared Drive
   client (`src/core/drive.js`): same folder layout, same appProperties, same
   three-way MD5 rules as the desktop. Code: `src/renderer/web-cloud.js`.

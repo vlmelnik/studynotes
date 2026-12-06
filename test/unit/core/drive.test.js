@@ -17,18 +17,20 @@ function setup({ fetch } = {}) {
 }
 
 test('a resumable upload stops at once when the sign-in is gone (no backoff, no resume query)', async () => {
-  const { drive, auth, remote, sleeps } = setup();
-  await remote.init();
-  const fetch = drive.fetch;
-  drive.fetch = async (url, o) => {
-    const res = await fetch(url, o);
-    if (/uploadType=resumable/.test(url)) auth.fail = 'NOT_SIGNED_IN'; // token gone after the session opened
-    return res;
-  };
-  remote.fetch = drive.fetch;
-  await assert.rejects(remote.upload('Big/source.pdf', new Uint8Array(BIG)), { code: 'NOT_SIGNED_IN' });
-  assert.deepEqual(sleeps, []);
-  assert.equal(drive.calls.filter((c) => c.startsWith('PUT')).length, 0);
+  for (const code of ['NOT_SIGNED_IN', 'AUTH_POPUP_BLOCKED', 'AUTH_CANCELLED', 'AUTH_SIGN_IN_REQUIRED']) {
+    const { drive, auth, remote, sleeps } = setup();
+    await remote.init();
+    const fetch = drive.fetch;
+    drive.fetch = async (url, o) => {
+      const res = await fetch(url, o);
+      if (/uploadType=resumable/.test(url)) auth.fail = code; // token gone after the session opened
+      return res;
+    };
+    remote.fetch = drive.fetch;
+    await assert.rejects(remote.upload('Big/source.pdf', new Uint8Array(BIG)), { code });
+    assert.deepEqual(sleeps, [], code);
+    assert.equal(drive.calls.filter((c) => c.startsWith('PUT')).length, 0, code);
+  }
 });
 
 test('a resumable upload stops at once when access was revoked (401 after a forced renewal)', async () => {

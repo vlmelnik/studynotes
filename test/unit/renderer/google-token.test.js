@@ -136,18 +136,17 @@ test('a failed silent renewal asks for a click; without user activation no pop-u
   assert.equal(gis.requests[2].prompt, '');
 });
 
-test('when Google needs the user, the next click signs in interactively instead of looping', async () => {
+test('when Google needs the user, renewal asks for a real sign-in and never picks an account itself', async () => {
   for (const error of ['consent_required', 'login_required', 'interaction_required', 'access_denied']) {
     const { gis, tokens, clock } = await setup([undefined, { error }]);
     await tokens.signIn();
     tokens.setHint('student@example.com');
     clock.t += 3600_000;
+    await assert.rejects(tokens.getAccessToken(CLICK), { code: 'AUTH_SIGN_IN_REQUIRED' }, error);
+    assert.equal(tokens.signedIn, false, error);
     await assert.rejects(tokens.getAccessToken(CLICK), { code: 'NOT_SIGNED_IN' }, error);
-    assert.equal(await tokens.getAccessToken(CLICK), 'tok3', error);
-    assert.deepEqual(gis.requests[2], { prompt: 'select_account', login_hint: 'student@example.com' }, error);
-    clock.t += 3600_000;
-    assert.equal(await tokens.getAccessToken(CLICK), 'tok4', error);
-    assert.equal(gis.requests[3].prompt, '', `${error}: silent again after a good sign-in`);
+    assert.equal(gis.requests.length, 2, `${error}: no account chooser from a sync`);
+    assert.ok(gis.requests.every((r) => r.prompt !== 'select_account' || r === gis.requests[0]), error);
   }
 });
 
@@ -197,4 +196,22 @@ test('loadGis adds the script once and fails cleanly when it cannot load', async
   } finally {
     delete globalThis.google;
   }
+});
+
+test('signOut while the Google script is still loading cancels the sign-in before any pop-up', async () => {
+  const { createGisTokenProvider } = await load();
+  let finishLoad;
+  const requests = [];
+  const tokens = createGisTokenProvider({
+    clientId: 'web-client',
+    canPrompt: () => true,
+    loadGis: () => new Promise((r) => { finishLoad = r; }),
+  });
+  const p = tokens.signIn();
+  await new Promise((r) => setImmediate(r));
+  tokens.signOut();
+  finishLoad({ initTokenClient: (cfg) => ({ requestAccessToken: (o) => { requests.push(o); cfg.callback({ access_token: 'late', expires_in: 3600, scope: SCOPE }); } }) });
+  await assert.rejects(p, { code: 'NOT_SIGNED_IN' });
+  assert.deepEqual(requests, []);
+  assert.equal(tokens.signedIn, false);
 });

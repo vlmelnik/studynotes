@@ -475,3 +475,76 @@ test('signing out during a sync stops it: no state written afterwards, status st
     assert.equal(r.deletedLocal, 0);
   } finally { a.dispose(); }
 });
+
+test('signing out while the Drive listing is in flight deletes and writes no local file', async () => {
+  const drive = new FakeDriveApi();
+  let hold = false;
+  let release = null;
+  const listing = (url) => /\/drive\/v3\/files\?/.test(url) && decodeURIComponent(url).includes("value='sync'") && decodeURIComponent(url).includes('snLib');
+  const a = await browser(drive, {
+    fetch: async (url, o) => {
+      if (hold && listing(url)) { hold = false; await new Promise((r) => { release = r; }); }
+      return drive.fetch(url, o);
+    },
+  });
+  const b = await browser(drive);
+  try {
+    await a.api.cloudSignIn();
+    await b.api.cloudSignIn();
+    const rel = await a.api.createNotebook('', { title: 'Kept here', paper: 'lined', pageCount: 2 });
+    await a.api.createNotebook('', { title: 'Other', paper: 'lined', pageCount: 1 });
+    await a.api.cloudSync();
+    await b.api.cloudSync();
+    await b.api.trash(rel); // deleted on the other browser: A would plan trashLocal for every file
+    const gone = await b.api.cloudSync();
+    assert.ok(gone && gone.deletedRemote >= 1, JSON.stringify(gone));
+    const before = await syncedFiles(a.platform);
+    let writes = 0;
+    for (const m of ['writeAtomic', 'removeFile', 'removeEmptyDir', 'rename', 'remove', 'mkdirp']) {
+      const orig = a.platform.fs[m];
+      a.platform.fs[m] = (...args) => { writes++; return orig(...args); };
+    }
+
+    hold = true;
+    const syncing = a.api.cloudSync();
+    while (!release) await tick();
+    const leaving = a.api.cloudSignOut();
+    await tick();
+    release();
+    const [result] = await Promise.all([syncing, leaving]);
+    assert.equal(result, null);
+    assert.deepEqual(await syncedFiles(a.platform), before, 'no local file deleted');
+    assert.equal(writes, 0, 'nothing written to the library after sign-out');
+    assert.deepEqual((await a.state.fs.list('')).map((e) => e.name), []);
+  } finally { a.dispose(); b.dispose(); }
+});
+
+test('when Google wants a real sign-in, the browser signs out and the next sign-in records the chosen account', async () => {
+  const drive = new FakeDriveApi();
+  const a = await browser(drive);
+  try {
+    await a.api.cloudSignIn();
+    const ownGet = a.tokens.getAccessToken;
+    a.tokens.getAccessToken = async () => { throw Object.assign(new Error('Sign in to Google again'), { code: 'AUTH_SIGN_IN_REQUIRED' }); };
+    assert.equal(await a.api.cloudSync(), null);
+    assert.equal(a.statuses.at(-1).state, 'error');
+    assert.match(a.statuses.at(-1).message, /sign in to Google again/);
+    assert.equal((await a.api.cloudInfo()).account, null, 'Settings offers sign-in');
+    assert.equal(a.cloud.timer, null);
+
+    a.tokens.getAccessToken = ownGet;
+    drive.user = { emailAddress: 'other@example.com', displayName: 'Other Student' };
+    const { account } = await a.api.cloudSignIn();
+    assert.equal(account.email, 'other@example.com');
+    assert.equal((await a.api.cloudInfo()).account.email, 'other@example.com');
+    assert.equal(JSON.parse(await a.state.fs.readText('drive-account.json')).email, 'other@example.com');
+  } finally { a.dispose(); }
+});
+
+test('dispose signs the token provider out', async () => {
+  const drive = new FakeDriveApi();
+  const a = await browser(drive);
+  await a.api.cloudSignIn();
+  a.dispose();
+  assert.equal(a.tokens.signedIn, false);
+});

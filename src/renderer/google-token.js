@@ -24,9 +24,11 @@ function hasUserActivation() {
 }
 const expired = () => authError('Google sign-in expired – click Sync now to continue', 'NOT_SIGNED_IN');
 const blocked = () => authError('The Google sign-in window was blocked. Allow pop-ups for this site and try again.', 'AUTH_POPUP_BLOCKED');
-// Silent renewal failed because Google wants to see the user: the next click
-// signs in with the account chooser instead of trying silently again.
+// Silent renewal failed because Google wants to see the user. A renewal never
+// opens the account chooser itself (the user could pick another account while
+// the app still shows the old one): it asks for a real sign-in instead.
 const NEEDS_USER = new Set(['consent_required', 'login_required', 'interaction_required', 'access_denied']);
+const signInAgain = () => authError('Google needs you to sign in again', 'AUTH_SIGN_IN_REQUIRED');
 
 let gisLoading = null;
 
@@ -70,8 +72,8 @@ export function createGisTokenProvider({
   let token = null;     // { accessToken, expiresAt }
   let signedIn = false; // the user agreed once; silent renewal may work
   let hint = '';
-  let needsUser = false; // the last silent renewal needs the account chooser
   let pending = null;   // one GIS request at a time
+  let generation = 0;   // bumped by signOut: requests from before are void
   let settle = null;
 
   const finish = (fn) => { const s = settle; settle = null; if (s) fn(s); };
@@ -90,8 +92,11 @@ export function createGisTokenProvider({
 
   function request({ interactive }) {
     if (pending) return pending;
+    const gen = generation;
     pending = (async () => {
       const c = await tokenClient();
+      // signed out while the Google script was loading
+      if (gen !== generation) throw authError('Signed out of Google', 'NOT_SIGNED_IN');
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => finish((s) => s.reject(authError('Google sign-in timed out', 'AUTH_TIMEOUT'))), timeoutMs);
         settle = {
@@ -100,8 +105,9 @@ export function createGisTokenProvider({
             clearTimeout(timer);
             if (resp.error || !resp.access_token) {
               const code = resp.error === 'access_denied' ? 'AUTH_CANCELLED' : 'AUTH_FAILED';
-              if (!interactive && NEEDS_USER.has(resp.error)) needsUser = true;
-              reject(interactive ? authError(`Sign-in did not complete (${resp.error_description || resp.error || 'no token'})`, code) : expired());
+              if (interactive) reject(authError(`Sign-in did not complete (${resp.error_description || resp.error || 'no token'})`, code));
+              else if (NEEDS_USER.has(resp.error)) { token = null; signedIn = false; reject(signInAgain()); }
+              else reject(expired());
               return;
             }
             const scopes = String(resp.scope || '').split(/\s+/);
@@ -111,7 +117,6 @@ export function createGisTokenProvider({
             }
             token = { accessToken: resp.access_token, expiresAt: now() + (Number(resp.expires_in) || 3600) * 1000 };
             signedIn = true;
-            needsUser = false;
             resolve(token.accessToken);
           },
           onError: (err) => {
@@ -145,7 +150,9 @@ export function createGisTokenProvider({
      * A valid token. It is renewed when it expires within a minute, or with
      * force=true (after a 401, which also drops the cached one). Renewing
      * opens a Google pop-up, so it happens only with allowPrompt (a sync the
-     * user clicked); background syncs fail with NOT_SIGNED_IN instead.
+     * user clicked); background syncs fail with NOT_SIGNED_IN instead. When
+     * Google wants the user, it fails with AUTH_SIGN_IN_REQUIRED and the app
+     * must run signIn() again.
      */
     async getAccessToken({ force = false, allowPrompt = false } = {}) {
       if (force) token = null;
@@ -153,7 +160,7 @@ export function createGisTokenProvider({
       if (!signedIn) throw authError('Not signed in to Google', 'NOT_SIGNED_IN');
       if (pending) return pending;
       if (!allowPrompt || !canPrompt()) throw expired();
-      return request({ interactive: needsUser });
+      return request({ interactive: false });
     },
     /** Remember that this account agreed before (after a reload): renewal may work without a prompt. */
     restore(account) {
@@ -166,8 +173,8 @@ export function createGisTokenProvider({
     signOut() {
       token = null;
       signedIn = false;
-      needsUser = false;
       hint = '';
+      generation++;
       finish((s) => s.reject(authError('Signed out of Google', 'NOT_SIGNED_IN')));
     },
   };

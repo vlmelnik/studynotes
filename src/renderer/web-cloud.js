@@ -8,8 +8,9 @@
 // account label and the sync state file.
 //
 // Signing out (or disposing) starts a new generation. A sync pass of an older
-// generation may still finish its current request, but it can no longer
-// write the sync state, report a status or announce library changes.
+// generation may still finish its current request, but it can no longer get
+// a token, change a library file, write the sync state, report a status or
+// announce library changes.
 
 import syncMod from '../core/sync.js';
 import driveMod from '../core/drive.js';
@@ -26,8 +27,22 @@ async function readJson(fs, file) {
   try { return JSON.parse(await fs.readText(file)); } catch { return null; }
 }
 
+// (an AUTH_ code: the sync engine stops at the first one)
 function staleError() {
-  return Object.assign(new Error('Signed out during the sync'), { code: 'SIGNED_OUT' });
+  return Object.assign(new Error('Signed out during the sync'), { code: 'AUTH_SIGNED_OUT' });
+}
+
+// The library writes a sync pass may make (src/core/sync.js and its default
+// download and trash steps).
+const FS_WRITES = ['writeAtomic', 'removeFile', 'removeEmptyDir', 'remove', 'rename', 'mkdirp', 'mkdir', 'copy'];
+
+/** `fs` whose writes fail once `live()` is false; reads pass through. */
+function guardFs(fs, live) {
+  const out = { ...fs };
+  for (const m of FS_WRITES) {
+    if (typeof fs[m] === 'function') out[m] = (...a) => (live() ? fs[m](...a) : Promise.reject(staleError()));
+  }
+  return out;
 }
 
 export class WebCloud extends SyncScheduler {
@@ -79,9 +94,16 @@ export class WebCloud extends SyncScheduler {
   remote() {
     if (!this._remote) {
       const tokens = this.o.tokens;
+      const gen = this.generation;
       this._remote = new DriveRemote({
-        // Background passes must never open a Google pop-up.
-        auth: { getAccessToken: (opts = {}) => tokens.getAccessToken({ ...opts, allowPrompt: this.allowPrompt }) },
+        // No token for a pass from before a sign-out; background passes must
+        // never open a Google pop-up.
+        auth: {
+          getAccessToken: async (opts = {}) => {
+            if (gen !== this.generation) throw staleError();
+            return tokens.getAccessToken({ ...opts, allowPrompt: this.allowPrompt });
+          },
+        },
         fetch: this.o.fetch || ((...a) => globalThis.fetch(...a)),
         state: this.remoteState,
         roles: ['sync'],
@@ -150,8 +172,9 @@ export class WebCloud extends SyncScheduler {
     const live = () => gen === this.generation;
     const status = (patch) => { if (live()) this.setStatus(patch); };
     const changed = () => { if (live() && this.o.onLibraryChanged) this.o.onLibraryChanged(); };
-    // A pass from before a sign-out must not write the sync state.
-    const stateFs = { ...this.o.stateFs, writeAtomic: (p, d) => (live() ? this.o.stateFs.writeAtomic(p, d) : Promise.reject(staleError())) };
+    // A pass from before a sign-out must not touch the library or the sync state.
+    const platform = { ...this.o.platform, fs: guardFs(this.o.platform.fs, live) };
+    const stateFs = guardFs(this.o.stateFs, live);
     const inOpen = (rel) => this.openNotebooks.some((nb) => rel === nb || rel.startsWith(nb + '/'));
     let touched = false; // local files may have changed
     this.allowPrompt = !opts.background;
@@ -159,8 +182,9 @@ export class WebCloud extends SyncScheduler {
     try {
       const remote = this.remote();
       const summary = await syncLibrary({
-        platform: this.o.platform,
+        platform,
         stateFs,
+        skip: () => !live(),
         statePath: SYNC_STATE_FILE,
         remote,
         rootLabel: 'browser storage',
@@ -199,12 +223,14 @@ export class WebCloud extends SyncScheduler {
         status({ state: 'warning', message: err.message, progress: null });
         return null;
       }
-      if (code === 'AUTH_REVOKED') {
-        // Access is gone for good: sign out so Settings offers sign-in again
-        // and the timer stops retrying. The sync state stays for that sign-in.
+      if (code === 'AUTH_REVOKED' || code === 'AUTH_SIGN_IN_REQUIRED') {
+        // Access is gone, or Google wants the user to choose the account:
+        // sign out so Settings offers sign-in again (which records the chosen
+        // account) and the timer stops retrying. The sync state stays.
         this._forget();
+        const gen2 = this.generation;
         await this.o.stateFs.removeFile(ACCOUNT_FILE).catch(() => {});
-        this.setStatus({ state: 'error', message: 'Signed out – please sign in to Google again', progress: null });
+        if (gen2 === this.generation) this.setStatus({ state: 'error', message: 'Signed out – please sign in to Google again', progress: null });
         return null;
       }
       const message = code === 'MASS_DELETE' ? 'Stopped: one side looks empty, nothing was deleted. Check your library and Drive.'
@@ -227,5 +253,6 @@ export class WebCloud extends SyncScheduler {
   dispose() {
     this.generation++;
     this.stopTimer();
+    this.o.tokens.signOut();
   }
 }

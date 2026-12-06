@@ -227,3 +227,18 @@ test('memory sync: a fresh remote root repopulates from both libraries', async (
   assert.equal((await b.state()).remoteRoot, 'new-root');
   await assertPages({ [page]: 'original', [spare]: 'second page', [extra]: 'B only before reset' });
 });
+
+test('a Google sign-in problem stops the pass at the first file instead of repeating it per file', async () => {
+  for (const code of ['AUTH_POPUP_BLOCKED', 'AUTH_CANCELLED', 'AUTH_SIGN_IN_REQUIRED', 'AUTH_REVOKED', 'NOT_SIGNED_IN']) {
+    const remote = new FakeRemote();
+    const platform = createMemoryPlatform();
+    const stateFs = createMemoryPlatform().fs;
+    await platform.fs.writeAtomic('A/x.json', '1');
+    await platform.fs.writeAtomic('A/y.json', '2');
+    let calls = 0;
+    remote.upload = async () => { calls++; throw Object.assign(new Error(code), { code }); };
+    await assert.rejects(syncLibrary({ platform, stateFs, statePath: 's.json', remote }), { code });
+    assert.equal(calls, 1, code);
+    assert.ok(await stateFs.stat('s.json'), `${code}: the checkpoint is saved`);
+  }
+});

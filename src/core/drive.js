@@ -357,8 +357,8 @@ class DriveRemote {
             tries: 1, // don't blindly resend a chunk: ask the server what it has instead
           });
         } catch (err) {
-          // Signed out or access revoked: asking the server again cannot help.
-          if (err.code === 'NOT_SIGNED_IN' || err.code === 'AUTH_REVOKED') throw err;
+          // Signed out, revoked, a blocked Google window…: asking the server again cannot help.
+          if (err.code === 'NOT_SIGNED_IN' || /^AUTH_/.test(err.code || '')) throw err;
           if (err.status === 404 || err.status === 410 || ++failures >= MAX_TRIES) throw err; // session expired
           await this.sleep(this._backoff(failures));
           offset = await this._resumeOffset(session, size);
