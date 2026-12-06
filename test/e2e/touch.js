@@ -76,6 +76,7 @@ const { launch } = require('./harness/app');
     await touch('touchStart', [l0]);
     await touch('touchStart', [l0, l1]);
     await slide([l0, l1], [l0m, l1m], 6);
+    await win.waitForFunction((zoom) => Math.abs(window.__app.active.viewer.zoom - zoom) < 0.01, v.zoom * 0.7);
     const vMid = await view();
     await ed(() => {
       document.addEventListener('touchend', (e) => {
@@ -122,27 +123,32 @@ const { launch } = require('./harness/app');
       !laserWhilePanning && Math.abs((await view()).st - v.st - 100) <= 3);
 
     // finger tap on .page-end-btn reaches its click handler
-    const endBefore = await ed(() => {
-      const e = window.__app.active;
-      e.viewer.scroller.scrollTop = e.viewer.scroller.scrollHeight;
-      return e.pages.length;
+    const endBefore = await ed(() => window.__app.active.pages.length);
+    const addPage = win.locator('.page-end-btn');
+    await addPage.scrollIntoViewIfNeeded();
+    const buttonCenter = async () => {
+      const b = await addPage.boundingBox();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    };
+    const endBtn = await buttonCenter();
+    await win.waitForFunction(([x, y]) => document.elementFromPoint(x, y)?.closest('.page-end-btn'), endBtn);
+    await ed(() => {
+      const btn = document.querySelector('.page-end-btn');
+      window.addPageEvents = [];
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        btn.addEventListener(type, (e) => window.addPageEvents.push(`${e.type}:${e.pointerType}`), { once: true });
+      }
     });
-    await win.waitForTimeout(100);
-    const endBtn = await ed(() => {
-      const b = window.__app.active.viewer.scroller.querySelector('.page-end-btn');
-      b.scrollIntoView({ block: 'center', inline: 'center' });
-      const r = b.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    await touch('touchStart', [[endBtn.x, endBtn.y]]);
+    await touch('touchStart', [endBtn]);
+    await win.waitForFunction(() => window.addPageEvents.includes('pointerdown:touch'));
     await lift();
-    await win.waitForTimeout(150);
+    await win.waitForFunction((count) => window.__app.active.pages.length > count, endBefore, { timeout: 1000 }).catch(() => {});
     const endAfter = await ed(() => window.__app.active.pages.length);
-    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1, `pages ${endBefore} → ${endAfter}`);
+    const addPageEvents = await ed(() => window.addPageEvents);
+    check('finger tap on .page-end-btn adds a page', endAfter === endBefore + 1, `pages ${endBefore} → ${endAfter}, events ${addPageEvents.join(', ')}`);
 
-    await win.locator('.page-end-btn').scrollIntoViewIfNeeded();
-    const button = await win.locator('.page-end-btn').boundingBox();
-    const first = [button.x + button.width / 2, button.y + button.height / 2];
+    await addPage.scrollIntoViewIfNeeded();
+    const first = await buttonCenter();
     const second = [first[0] + 80, first[1] - 80];
     const controlZoom = (await view()).zoom;
     await touch('touchStart', [first]);
@@ -381,18 +387,19 @@ const { launch } = require('./harness/app');
     await lift();
 
     const other = [v.cx + 150, v.cy + 90];
+    const selectionStart = [v.cx - 155, v.cy - 105];
     for (const [tool, kind, overlay] of [['lasso', 'lasso', '.lasso-svg'], ['select', 'band', '.band-rect']]) {
       await setTool(tool);
-      await touch('touchStart', [start]);
-      await slide([start], [end]);
-      const wasActive = (await activeGesture()) === kind;
+      await touch('touchStart', [selectionStart]);
+      await slide([selectionStart], [end]);
+      const gesture = await activeGesture();
       await touch('touchStart', [end, other]);
       const clean = await ed((overlay) => {
         const t = window.__app.active.tools;
         return !!t.pinch && !t.cur && !t.sel && !document.querySelector(overlay);
       }, overlay);
       await lift();
-      check(`second finger cancels the ${kind} without applying it`, wasActive && clean);
+      check(`second finger cancels the ${kind} without applying it`, gesture === kind && clean, `gesture=${gesture}, clean=${clean}`);
     }
 
     await setTool('text');
