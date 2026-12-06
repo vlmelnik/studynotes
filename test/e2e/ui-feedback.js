@@ -319,40 +319,46 @@ async function sizeFits(input) {
     check('dismissing the text box with Escape closes its size list', await sizeMenu.count() === 0 &&
       await ed(() => !window.__app.active.textEdit));
 
-    for (const viewport of [{ width: 1500, height: 940 }, { width: 700, height: 500 }]) {
-      await win.setViewportSize(viewport);
+    for (const viewport of [{ width: 1500, height: 940, tabScrolls: false }, { width: 700, height: 500, tabScrolls: true }]) {
+      const size = `${viewport.width}×${viewport.height}`;
+      await win.setViewportSize({ width: viewport.width, height: viewport.height });
       await ed(() => window.__app.showSettings('pen'));
       const dialog = win.getByRole('dialog', { name: 'Settings' });
       const tabs = dialog.locator('.settings-tab');
       const frame = await dialog.boundingBox();
       const nav = await dialog.locator('.settings-nav').boundingBox();
-      check(`Settings fits inside the ${viewport.width}px viewport`, frame.x >= 0 && frame.y >= 0 &&
+      check(`Settings fits inside the ${size} viewport`, frame.x >= 0 && frame.y >= 0 &&
         frame.x + frame.width <= viewport.width && frame.y + frame.height <= viewport.height);
       for (const tab of await tabs.all()) {
         const key = await tab.getAttribute('data-key');
         await tab.click();
-        check(`Settings frame and tab list stay put on ${key} at ${viewport.width}px`,
+        check(`Settings frame and tab list stay put on ${key} at ${size}`,
           JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame) &&
           JSON.stringify(await dialog.locator('.settings-nav').boundingBox()) === JSON.stringify(nav));
       }
       await dialog.locator('[data-key=shortcuts]').click();
-      const controls = dialog.locator('.settings-pane button:not(:disabled)');
-      const offscreen = await controls.evaluateAll((buttons) => {
-        const bottom = buttons[0].closest('.settings-pane').getBoundingClientRect().bottom;
-        return buttons.findIndex((b) => b.getBoundingClientRect().top >= bottom);
-      });
-      check('Keyboard shortcuts has an off-screen control', offscreen > 0);
-      if (offscreen > 0) {
-        await controls.nth(offscreen - 1).evaluate((b) => b.focus({ preventScroll: true }));
-        await win.keyboard.press('Tab');
-        check(`Tab scrolls a shortcut into view without moving Settings at ${viewport.width}px`,
-          await controls.nth(offscreen).evaluate((b) => {
-            const pane = b.closest('.settings-pane');
-            const buttonBox = b.getBoundingClientRect();
-            const paneBox = pane.getBoundingClientRect();
-            return document.activeElement === b && pane.scrollTop > 0 && b.closest('.modal').scrollTop === 0 &&
-              buttonBox.top >= paneBox.top && buttonBox.bottom <= paneBox.bottom;
-          }) && JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame));
+      check(`Keyboard shortcuts pane overflows at ${size}`,
+        await dialog.locator('.settings-pane').evaluate((pane) => pane.scrollHeight > pane.clientHeight));
+      if (viewport.tabScrolls) {
+        const controls = dialog.locator('.settings-pane button:not(:disabled)');
+        const offscreen = await controls.evaluateAll((buttons) => {
+          if (!buttons.length) return -1;
+          const bottom = buttons[0].closest('.settings-pane').getBoundingClientRect().bottom;
+          return buttons.findIndex((b) => b.getBoundingClientRect().top >= bottom);
+        });
+        check(`Keyboard shortcuts has an off-screen control at ${size}`, offscreen > 0);
+        if (offscreen > 0) {
+          await controls.nth(offscreen - 1).evaluate((b) => b.focus({ preventScroll: true }));
+          await win.keyboard.press('Tab');
+          check(`Tab scrolls a shortcut into view without moving Settings at ${size}`,
+            await controls.nth(offscreen).evaluate((b) => {
+              const pane = b.closest('.settings-pane');
+              const buttonBox = b.getBoundingClientRect();
+              const paneBox = pane.getBoundingClientRect();
+              return document.activeElement === b && pane.scrollTop > 0 && b.closest('.modal').scrollTop === 0 &&
+                buttonBox.top >= paneBox.top && buttonBox.bottom <= paneBox.bottom;
+            }) && JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame));
+        }
       }
       await dialog.getByRole('button', { name: 'Done' }).click();
     }

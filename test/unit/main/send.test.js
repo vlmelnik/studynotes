@@ -40,6 +40,68 @@ test('Thunderbird arguments keep the attachment path together', () => {
   assert.ok(args[1].includes("attachment='file:///C:/Temp/x y.pdf'") && !args[1].includes("Sub'ject"));
 });
 
+test('sendMail uses Thunderbird when Outlook fails and handles its timeout as success', async () => {
+  const tbExe = 'C:\\Program Files\\Mozilla Thunderbird\\thunderbird.exe';
+  const subject = "Lecture's notes & summary";
+  for (const tbResult of [
+    { ok: true, stdout: '', stderr: '' },
+    { ok: false, stdout: '', stderr: 'Command failed: ETIMEDOUT' },
+    { ok: false, stdout: '', stderr: 'process timed out' },
+    { ok: false, stdout: '', stderr: 'killed by SIGTERM' },
+  ]) {
+    const calls = [];
+    const shell = {
+      showItemInFolder: () => assert.fail('fallback should not run when Thunderbird handles the mail'),
+      openExternal: async () => assert.fail('fallback should not run when Thunderbird handles the mail'),
+    };
+    const result = await sendMail(unusualFile, subject, shell, {
+      platform: 'win32',
+      findThunderbird: () => tbExe,
+      execute: async (exe, args, opts) => {
+        calls.push({ exe, args, opts });
+        if (exe === 'powershell.exe') return { ok: false, stdout: '', stderr: 'No Outlook' };
+        assert.strictEqual(exe, tbExe);
+        assert.deepStrictEqual(args, thunderbirdArgs(unusualFile, subject));
+        assert.deepStrictEqual(opts, { timeout: 5000 });
+        return tbResult;
+      },
+    });
+    assert.deepStrictEqual(result, { method: 'thunderbird' });
+    assert.deepStrictEqual(calls.map((c) => c.exe), ['powershell.exe', tbExe]);
+  }
+});
+
+test('sendMail falls back to Explorer and mailto when Outlook and Thunderbird are unavailable or fail', async () => {
+  const tbExe = 'C:\\Program Files\\Mozilla Thunderbird\\thunderbird.exe';
+  const subject = 'Notes & summary 100%';
+  for (const scenario of [
+    { platform: 'win32', findThunderbird: () => null, tbResult: null },
+    { platform: 'win32', findThunderbird: () => tbExe, tbResult: { ok: false, stdout: '', stderr: 'spawn ENOENT' } },
+    { platform: 'linux', findThunderbird: () => assert.fail('win32 only'), tbResult: null },
+  ]) {
+    const events = [];
+    const shell = {
+      showItemInFolder: (file) => events.push(['show', file]),
+      openExternal: async (url) => events.push(['open', url]),
+    };
+    const result = await sendMail(unusualFile, subject, shell, {
+      platform: scenario.platform,
+      findThunderbird: scenario.findThunderbird,
+      execute: async (exe) => {
+        assert.strictEqual(scenario.platform, 'win32');
+        events.push(['exec', exe]);
+        return exe === 'powershell.exe' ? { ok: false, stdout: '', stderr: 'No Outlook' } : scenario.tbResult;
+      },
+    });
+    assert.deepStrictEqual(result, { method: 'fallback' });
+    const expected = [];
+    if (scenario.platform === 'win32') expected.push(['exec', 'powershell.exe']);
+    if (scenario.tbResult) expected.push(['exec', tbExe]);
+    expected.push(['show', unusualFile], ['open', 'mailto:?subject=' + encodeURIComponent(subject)]);
+    assert.deepStrictEqual(events, expected);
+  }
+});
+
 test('Telegram prefers the effective protocol command and keeps a validated portable profile', async () => {
   const workdir = 'D:\\Portable Apps\\Profile data';
   const options = {
@@ -52,34 +114,83 @@ test('Telegram prefers the effective protocol command and keeps a validated port
     stat: (file) => ({ isFile: () => [telegram, roaming].includes(file), isDirectory: () => file === workdir }),
   };
   assert.deepStrictEqual(await findTelegram(options), { exe: telegram, workdir });
+  // No valid association (target exe missing) falls back to probing standard Desktop paths.
   assert.deepStrictEqual(await findTelegram({
     ...options, stat: (file) => ({ isFile: () => file === roaming, isDirectory: () => false }),
   }), { exe: roaming });
+  // -workdir after -- is ignored as a payload argument, not a Telegram option.
+  assert.deepStrictEqual(await findTelegram({
+    ...options, execute: async () => ({ ok: true, stdout: '"' + telegram + '" -- "%1" -workdir "' + workdir + '"' }),
+  }), { exe: telegram });
+});
+
+test('Telegram returns null when -workdir before -- is missing, not absolute, or not an existing directory', async () => {
+  const workdir = 'D:\\Portable Apps\\Profile data';
+  const seen = [];
   for (const command of [
+    '"' + telegram + '" -workdir',
+    '"' + telegram + '" -workdir -- "%1"',
+    '"' + telegram + '" -workdir "" -- "%1"',
     telegram + ' -workdir "relative profile" -- "%1"',
-    '"' + telegram + '" -- "%1" -workdir "' + workdir + '"',
     '"' + telegram + '" -workdir "\\Profile data" -- "%1"',
+    '"' + telegram + '" -workdir "D:\\Portable Apps\\Missing" -- "%1"',
+    '"' + telegram + '" -workdir "' + telegram + '" -- "%1"',
   ]) {
-    assert.deepStrictEqual(await findTelegram({
-      ...options, execute: async () => ({ ok: true, stdout: command }),
-    }), { exe: telegram });
+    seen.length = 0;
+    assert.strictEqual(await findTelegram({
+      env: { APPDATA: 'C:\\Example\\Roaming' },
+      execute: async () => ({ ok: true, stdout: command }),
+      stat: (file) => {
+        seen.push(file);
+        return { isFile: () => [telegram, roaming].includes(file), isDirectory: () => file === workdir };
+      },
+    }), null, command);
+    assert.ok(!seen.includes(roaming), 'must not probe standard Desktop path for: ' + command);
   }
 });
 
-test('Telegram skips missing, unrelated and Store protocol handlers', async () => {
-  const seen = [];
-  for (const command of [
-    '"C:\\Apps\\Other.exe" "C:\\Apps\\Telegram.exe" "%1"',
-    'Telegram.exe "%1"',
-    '"C:\\Example\\Local\\Microsoft\\WindowsApps\\Telegram.exe" -- "%1"',
-    '"D:\\Missing\\Telegram.exe" -- "%1"',
+test('Telegram returns null without probing standard paths for existing non-Desktop handlers', async () => {
+  const storeExe = 'C:\\Example\\Local\\Microsoft\\WindowsApps\\Telegram.exe';
+  const unigramExe = 'C:\\Apps\\Unigram\\Unigram.exe';
+  const otherExe = 'C:\\Apps\\Other.exe';
+  for (const [exe, command] of [
+    [storeExe, `"${storeExe}" -- "%1"`],
+    [unigramExe, `"${unigramExe}" "%1"`],
+    [otherExe, `"${otherExe}" "C:\\Apps\\Telegram.exe" "%1"`],
   ]) {
+    const seen = [];
     assert.strictEqual(await findTelegram({
-      env: {}, execute: async () => ({ ok: true, stdout: command }),
-      stat: (file) => { seen.push(file); },
-    }), null);
+      env: { APPDATA: 'C:\\Example\\Roaming' },
+      execute: async () => ({ ok: true, stdout: command }),
+      stat: (file) => {
+        seen.push(file);
+        return { isFile: () => [exe, roaming].includes(file), isDirectory: () => false };
+      },
+    }), null, command);
+    assert.deepStrictEqual(seen, [exe]);
   }
-  assert.deepStrictEqual(seen, ['D:\\Missing\\Telegram.exe']);
+});
+
+test('Telegram probes standard paths only when there is no valid association', async () => {
+  for (const association of [
+    { ok: false, stdout: '' },
+    { ok: true, stdout: '' },
+    { ok: true, stdout: 'Telegram.exe "%1"' },
+    { ok: true, stdout: '"D:\\Missing\\Telegram.exe" -- "%1"' },
+    { ok: true, stdout: '"C:\\Apps\\MissingUnigram.exe" "%1"' },
+  ]) {
+    const seen = [];
+    assert.deepStrictEqual(await findTelegram({
+      env: { APPDATA: 'C:\\Example\\Roaming' },
+      execute: async () => association,
+      stat: (file) => {
+        seen.push(file);
+        return { isFile: () => file === roaming, isDirectory: () => false };
+      },
+    }), { exe: roaming });
+    assert.ok(seen.includes(roaming));
+    assert.ok(!seen.includes('Telegram.exe'));
+  }
 });
 
 test('Telegram uses one absolute file argument and the switch the installed version supports', () => {
@@ -163,6 +274,13 @@ test('Telegram removes failed exports and prunes only its old export directories
   await pruneTelegramExports(root, now);
   await assert.rejects(fs.stat(old), { code: 'ENOENT' });
   assert.strictEqual(await fs.readFile(recent, 'utf8'), 'PDF');
+  assert.strictEqual(await fs.readFile(other, 'utf8'), 'PDF');
+
+  // Subsequent Telegram exports also prune expired export directories lazily.
+  await fs.utimes(path.dirname(recent), expired, expired);
+  const fresh = await exportTelegramPdf(root, 'Example.pdf', exportPdf, now);
+  await assert.rejects(fs.stat(recent), { code: 'ENOENT' });
+  assert.strictEqual(await fs.readFile(fresh, 'utf8'), 'PDF');
   assert.strictEqual(await fs.readFile(other, 'utf8'), 'PDF');
 });
 

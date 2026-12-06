@@ -63,11 +63,11 @@ function thunderbirdArgs(file, subject) {
 }
 
 /** Returns { method: 'outlook'|'thunderbird'|'fallback' }. */
-async function sendMail(file, subject, shell, { platform = process.platform, execute = run } = {}) {
+async function sendMail(file, subject, shell, { platform = process.platform, execute = run, findThunderbird: locateThunderbird = findThunderbird } = {}) {
   if (platform === 'win32') {
     const r = await powershell(OUTLOOK_SCRIPT, { SN_PATH: file, SN_SUBJECT: subject }, execute);
     if (r.ok) return { method: 'outlook' };
-    const tb = findThunderbird();
+    const tb = locateThunderbird();
     if (tb) {
       const t = await execute(tb, thunderbirdArgs(file, subject), { timeout: 5000 });
       if (t.ok || /timed out|ETIMEDOUT|SIGTERM/i.test(t.stderr)) return { method: 'thunderbird' };
@@ -89,24 +89,34 @@ function absoluteWindowsPath(file) {
 
 async function findTelegram({ execute = run, env = process.env, stat = statPath } = {}) {
   const vars = Object.fromEntries(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]));
-  const isDesktop = (exe) => absoluteWindowsPath(exe) && /^telegram\.exe$/i.test(path.win32.basename(exe)) &&
-    !/[\\/]WindowsApps[\\/]/i.test(exe) && stat(exe)?.isFile();
+  const isDesktopName = (exe) => /^telegram\.exe$/i.test(path.win32.basename(exe)) && !/[\\/]WindowsApps[\\/]/i.test(exe);
+  const isDesktop = (exe) => absoluteWindowsPath(exe) && isDesktopName(exe) && stat(exe)?.isFile();
   const association = await powershell(TELEGRAM_ASSOCIATION_SCRIPT, {}, execute);
   if (association.ok) {
     const expanded = association.stdout.trim().replace(/%([\w()]+)%/g, (original, name) => vars[name.toUpperCase()] ?? original);
     const match = /^(?:"([^"]+)"|([^"\r\n]+?\.exe))(?:\s|$)/i.exec(expanded);
     const exe = match && (match[1] || match[2]);
-    if (exe && isDesktop(exe)) {
+    if (exe && absoluteWindowsPath(exe) && stat(exe)?.isFile()) {
+      // An existing non-Desktop handler (Store/WindowsApps, Unigram, etc.) uses the clipboard fallback via tg://.
+      if (!isDesktopName(exe)) return null;
       const args = [...expanded.slice(match[0].length).matchAll(/"([^"]*)"|([^\s"]+)/g)].map((arg) => arg[1] ?? arg[2]);
+      let hasWorkdir = false;
       let workdir;
       for (let i = 0; i < args.length && args[i] !== '--'; i++) {
-        if (args[i] === '-workdir') workdir = args[++i];
+        if (args[i] === '-workdir') {
+          hasWorkdir = true;
+          if (i + 1 >= args.length || args[i + 1] === '--') return null;
+          workdir = args[++i];
+        }
       }
-      if (workdir && absoluteWindowsPath(workdir) && stat(workdir)?.isDirectory()) return { exe, workdir };
+      if (hasWorkdir) {
+        if (!workdir || !absoluteWindowsPath(workdir) || !stat(workdir)?.isDirectory()) return null;
+        return { exe, workdir };
+      }
       return { exe };
     }
   }
-  // Store-only installations use the clipboard fallback through the tg: association.
+  // Probe standard Desktop paths only when there is no valid tg: association.
   for (const root of [vars.APPDATA, vars.PROGRAMFILES, vars['PROGRAMFILES(X86)']].filter(Boolean)) {
     const exe = path.win32.join(root, 'Telegram Desktop', 'Telegram.exe');
     if (isDesktop(exe)) return { exe };
@@ -157,7 +167,8 @@ async function sendTelegram(file, shell, { platform = process.platform, execute 
   return { copied, desktop: opened };
 }
 
-async function exportTelegramPdf(root, name, exportPdf) {
+async function exportTelegramPdf(root, name, exportPdf, now = Date.now()) {
+  await pruneTelegramExports(root, now).catch(() => {});
   const dir = await fsp.mkdtemp(path.join(root, 'telegram-'));
   const file = path.join(dir, name);
   try {
