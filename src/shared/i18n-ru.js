@@ -306,7 +306,7 @@ const words = {
   'Select the picture': 'Выделить картинку',
   'Download': 'Скачать',
   'Recognising text…': 'Распознаю текст…',
-  'No printed text found here': 'Здесь не найден печатный текст',
+  'Could not read the text here': 'Не удалось прочитать текст в этой области',
   'Copy as text': 'Копировать как текст',
   'To text': 'В текст',
   'Recognise the handwriting and copy it as text': 'Распознать рукописный текст и скопировать его',
