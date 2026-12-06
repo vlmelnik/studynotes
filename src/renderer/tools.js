@@ -136,6 +136,8 @@ export class Tools {
     s.addEventListener('pointerleave', () => { if (!this.cur) this.eraserCursor.remove(); if (!this.laser.active) { this.laser.dot = null; this.laser.kick(); } });
     s.addEventListener('contextmenu', (e) => e.preventDefault());
     s.addEventListener('lostpointercapture', (e) => {
+      // The child's implicit touch capture can transfer to the viewer mid-pinch.
+      if (e.target !== s && this.touches.has(e.pointerId) && s.hasPointerCapture(e.pointerId)) return;
       if ((this.cur && this.cur.pointerId === e.pointerId) ||
           (this.laser.active && this.laser.pointerId === e.pointerId) ||
           this.touches.has(e.pointerId)) this.onUp(e, true);
@@ -168,7 +170,7 @@ export class Tools {
     this.endPinch();
     for (const id of this.touches.keys()) this.release(id);
     this.touches.clear();
-    if (this.cur) this.cancelGesture(this.cur);
+    if (this.cur) this.onUp({ pointerId: this.cur.pointerId }, true);
     if (this.laser.active) this.laser.up(null, true);
   }
 
@@ -224,13 +226,21 @@ export class Tools {
       if (hit) { e.preventDefault(); return placeAt(this.editor, hit); }
     }
     const wantsPan = e.button === 1 || this.spaceHeld || this.tool === 'hand' ||
-      (e.pointerType === 'touch' && !this.editor.settings.fingerDraws && drawTool) ||
+      (e.pointerType === 'touch' && !this.editor.settings.fingerDraws && (drawTool || this.tool === 'laser')) ||
       (e.pointerType === 'mouse' && e.button === 0 && !this.editor.settings.mouseDraws && drawTool);
     if (wantsPan) return this.startPan(e);
     // Some tablet drivers turn the pen's side button into a right mouse click:
     // a right click right after pen use is the pen button → erase.
     const penAsMouse = e.pointerType === 'mouse' && e.button === 2 && performance.now() - (this.lastPenAt || -1e9) < 1500;
     if (e.pointerType === 'mouse' && e.button !== 0 && !penAsMouse) return;
+    if (this.tool === 'text' && e.pointerType === 'touch') {
+      const hit = this.viewer.hit(e.clientX, e.clientY);
+      if (!hit || !this.viewer.view(hit.index)) return;
+      e.preventDefault();
+      this.cur = { kind: 'textTap', pointerId: e.pointerId, pointerType: e.pointerType, hit, x: e.clientX, y: e.clientY };
+      this.capture(e);
+      return;
+    }
     // Text tool while a box is being edited: the first tap elsewhere only
     // finishes editing (the frame disappears); the next one starts a new box.
     const wasEditingText = !!this.editor.textEdit;
@@ -284,13 +294,7 @@ export class Tools {
       case 'eraser': this.startErase(e, hit, view); if (barrel && this.cur) this.cur.viaButton = true; return;
       case 'lasso': return this.startLasso(e, hit, view);
       case 'shape': return this.startShape(e, hit, view);
-      case 'text': {
-        // Text tool on a table: type into that cell.
-        const cell = this.cellAt(e.clientX, e.clientY);
-        const obj = cell && this.objectAt(hit.page.id, hit.x, hit.y);
-        if (cell && obj && obj.kind === 'item') return this.editor.editCell(hit.page.id, obj.id, +cell.dataset.r, +cell.dataset.c);
-        return this.createText(hit);
-      }
+      case 'text': return this.placeText(hit, e.clientX, e.clientY);
     }
   }
 
@@ -340,6 +344,7 @@ export class Tools {
         break;
       }
       case 'stroke': for (const ev of events.length ? events : [e]) this.addPoint(ev); this.requestLive(); break;
+      case 'textTap': if (Math.hypot(e.clientX - c.x, e.clientY - c.y) >= 8) c.moved = true; break;
       case 'erase': for (const ev of events.length ? events : [e]) this.eraseTo(ev); break;
       case 'lasso': this.lassoTo(e); break;
       case 'band': this.bandTo(e); break;
@@ -354,7 +359,7 @@ export class Tools {
     if (e.pointerType === 'touch' && this.touches.delete(e.pointerId) && this.pinch) {
       // One finger of the pinch lifted: the pinch ends; the other finger
       // does nothing until it lifts too.
-      if (this.pinch.ids.includes(e.pointerId)) this.endPinch();
+      if (this.pinch.ids.includes(e.pointerId)) this.pinch = null;
       return;
     }
     const c = this.cur;
@@ -364,6 +369,19 @@ export class Tools {
     switch (c.kind) {
       case 'pan': this.viewer.scroller.classList.remove('panning'); this.viewer.resetOverscroll(); break;
       case 'stroke': this.endStroke(c, cancelled); break;
+      case 'textTap':
+        if (!cancelled && !c.moved && this.tool === 'text' && Math.hypot(e.clientX - c.x, e.clientY - c.y) < 8) {
+          if (this.editor.textEdit) {
+            this.editor.finishEditing(true);
+            this.viewer.scroller.focus({ preventScroll: true });
+          } else {
+            this.editor.finishEditing();
+            if (this.sel) this.clearSelection();
+            this.textSel.clear();
+            this.placeText(c.hit, c.x, c.y);
+          }
+        }
+        break;
       case 'erase': this.endErase(c, cancelled); break;
       case 'lasso': this.endLasso(c, cancelled); break;
       case 'band': this.endBand(c, cancelled); break;
@@ -469,12 +487,10 @@ export class Tools {
     this.viewer.pinchTo(step.zoom, p.anchor, step.mid.x, step.mid.y);
   }
 
-  // End the gesture as cancelled; a line being drawn is dropped, however long.
+  // Cancel a touch gesture while keeping its contact available for the pinch.
   cancelGesture(c, keepCapture = false) {
-    c.discard = true;
     c.keepCapture = keepCapture;
-    const t = this.touches.get(c.pointerId) || { x: 0, y: 0 };
-    this.onUp({ pointerId: c.pointerId, clientX: t.x, clientY: t.y }, true);
+    this.onUp({ pointerId: c.pointerId }, true);
   }
 
   // ---------- panning ----------
@@ -561,7 +577,7 @@ export class Tools {
 
   endBand(c, cancelled) {
     c.band.remove();
-    if (cancelled || c.discard) return;
+    if (cancelled) return;
     const [x0, y0] = c.start, [x1, y1] = c.end;
     const r = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
     if (r[2] - r[0] < 2 && r[3] - r[1] < 2) return;
@@ -712,7 +728,7 @@ export class Tools {
   endStroke(c, cancelled) {
     clearTimeout(this.holdTimer);
     releaseCanvas(c.live.canvas);
-    if (c.discard || (cancelled && c.st.p.length < 9)) return;
+    if (cancelled && (c.pointerType === 'touch' || c.st.p.length < 9)) return;
     const st = c.st;
     if (c.rawEnd && st.t !== 'hl' && !c.snapped && !c.straight && st.p.length >= 3) {
       const n = st.p.length, [x, y] = c.rawEnd;
@@ -837,10 +853,9 @@ export class Tools {
   }
 
   startErase(e, hit, view) {
-    const data = this.editor.pageData(hit.page.id);
     this.cur = {
       kind: 'erase', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id,
-      rect: this.viewer.pageClientRect(hit.index), last: [hit.x, hit.y], before: data, changed: false,
+      rect: this.viewer.pageClientRect(hit.index), last: [hit.x, hit.y], ink: new Map(), objects: new Set(),
     };
     this.capture(e);
     this.moveEraserCursor(e);
@@ -855,47 +870,69 @@ export class Tools {
     const r = this.eraserRadius();
     const { mode, hlOnly, exact, objects } = this.state.eraser;
     const data = this.editor.pageData(c.pageId);
-    let out = null;
-    data.strokes.forEach((st, i) => {
-      if (hlOnly && st.t !== 'hl') return;
-      if (mode === 'stroke') {
-        if (strokeHit(st, lx, ly, x, y, r)) { out = out || data.strokes.slice(0, i); return; }
-      } else {
-        const pieces = eraseFromStroke(st, lx, ly, x, y, r, !!exact);
-        if (pieces) {
-          out = out || data.strokes.slice(0, i);
-          for (const pc of pieces) {
-            const n = { ...st, id: uid(), p: pc.p.map(round2) };
-            const k = mapCuts(pc.k, (px, py) => [px, py]);
-            if (k) n.k = k; else delete n.k;
-            out.push(n);
-          }
-          return;
-        }
+    const eraseStroke = (st) => {
+      if (mode === 'stroke') return strokeHit(st, lx, ly, x, y, r) ? [] : null;
+      const pieces = eraseFromStroke(st, lx, ly, x, y, r, !!exact);
+      return pieces && pieces.map((pc) => {
+        const n = { ...st, id: uid(), p: pc.p.map(round2) };
+        const k = mapCuts(pc.k, (px, py) => [px, py]);
+        if (k) n.k = k; else delete n.k;
+        return n;
+      });
+    };
+    let inkChanged = false;
+    for (const st of data.strokes) {
+      if (hlOnly && st.t !== 'hl') continue;
+      const parts = c.ink.get(st);
+      let cut = false;
+      const remaining = parts
+        ? parts.flatMap((part) => {
+          const next = eraseStroke(part);
+          if (!next) return [part];
+          cut = true;
+          return next;
+        })
+        : eraseStroke(st);
+      if (parts ? cut : remaining) {
+        c.ink.set(st, remaining);
+        inkChanged = true;
       }
-      if (out) out.push(st);
-    });
+    }
+    if (inkChanged) this.editor.redrawPageInk(c.pageId, 'frame');
     // Option: the eraser also removes text boxes and pictures it touches.
-    let texts = data.texts, items = data.items;
     if (objects && !hlOnly) {
+      const count = c.objects.size;
       const touches = (b) => segTouchesRect(lx, ly, x, y, r, b);
-      texts = data.texts.filter((t) => !touches(textBBox(t)));
-      items = data.items.filter((it) => !touches(itemBBox(it)));
+      for (const t of data.texts) if (touches(textBBox(t))) c.objects.add(t);
+      for (const it of data.items) if (touches(itemBBox(it))) c.objects.add(it);
+      const view = c.objects.size > count && this.viewer.viewById(c.pageId);
+      if (view) this.editor.renderObjects(view);
     }
-    if (out || texts.length !== data.texts.length || items.length !== data.items.length) {
-      c.changed = true;
-      this.editor.setPageData(c.pageId, { ...data, strokes: out || data.strokes, texts, items }, { redraw: 'frame' });
-    }
+  }
+
+  // Match the exact objects seen by the eraser so a newer edit still wins.
+  erasePreview(pageId, data, c = this.cur) {
+    if (c?.kind !== 'erase' || c.pageId !== pageId || (!c.ink.size && !c.objects.size)) return data;
+    return {
+      ...data,
+      strokes: c.ink.size ? data.strokes.flatMap((st) => c.ink.get(st) || [st]) : data.strokes,
+      texts: c.objects.size ? data.texts.filter((t) => !c.objects.has(t)) : data.texts,
+      items: c.objects.size ? data.items.filter((it) => !c.objects.has(it)) : data.items,
+    };
   }
 
   endErase(c, cancelled) {
     if (c.pointerType === 'touch') this.eraserCursor.remove();
-    if (!c.changed) return;
-    if (c.discard || cancelled) {
-      this.editor.setPageData(c.pageId, c.before);
-      return;
+    if (!c.ink.size && !c.objects.size) return;
+    const before = this.editor.pageData(c.pageId);
+    if (!cancelled && (before.strokes.some((st) => c.ink.has(st)) ||
+        before.texts.some((t) => c.objects.has(t)) || before.items.some((it) => c.objects.has(it)))) {
+      this.editor.commit(c.pageId, before, this.erasePreview(c.pageId, before, c));
+    } else {
+      this.viewer.invalidateInk(c.pageId);
+      const view = this.viewer.viewById(c.pageId);
+      if (view && c.objects.size) this.editor.renderObjects(view);
     }
-    this.editor.pushUndo(c.pageId, c.before, this.editor.pageData(c.pageId));
   }
 
   // ---------- lasso ----------
@@ -935,7 +972,7 @@ export class Tools {
 
   endLasso(c, cancelled) {
     c.svg.remove();
-    if (cancelled || c.discard) return;
+    if (cancelled) return;
     if (c.textArea) {
       if (!c.end) return;
       const [x0, y0] = c.pts[0], [x1, y1] = c.end;
@@ -1701,6 +1738,14 @@ export class Tools {
   }
 
   // ---------- text ----------
+  placeText(hit, x, y) {
+    // Text tool on a table: type into that cell.
+    const cell = this.cellAt(x, y);
+    const obj = cell && this.objectAt(hit.page.id, hit.x, hit.y);
+    if (cell && obj && obj.kind === 'item') return this.editor.editCell(hit.page.id, obj.id, +cell.dataset.r, +cell.dataset.c);
+    return this.createText(hit);
+  }
+
   createText(hit) {
     const ts = this.state.text;
     const fs = ts.size;

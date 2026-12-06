@@ -330,7 +330,7 @@ class PageView {
 
   drawInk(force = false) {
     this.hlCanvas.style.mixBlendMode = this.highlighterBlend() || '';
-    const data = this.viewer.editor.pageData(this.page.id);
+    const data = this.viewer.editor.displayPageData(this.page.id);
     if (!data.strokes.length) {
       if (this.inkCanvas.width) { this.inkCanvas.width = 0; this.inkCanvas.height = 0; }
       if (this.hlCanvas.width) { this.hlCanvas.width = 0; this.hlCanvas.height = 0; }
