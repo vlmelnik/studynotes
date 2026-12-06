@@ -138,6 +138,7 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       if (section === 'ai') {
         await unlock.waitFor();
         check('activation plays the seal and staggered row unlock', await animation('.pro-logo') === 'pro-seal' &&
+          await animation('.pro-feature >> nth=0') === 'pro-lit' &&
           await animation('.pro-lock >> nth=0') === 'pro-unlock' &&
           await unlock.locator('.pro-lock').first().evaluate((el) => getComputedStyle(el).animationDelay) !==
             await unlock.locator('.pro-lock').last().evaluate((el) => getComputedStyle(el).animationDelay));

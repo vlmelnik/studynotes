@@ -654,7 +654,7 @@ class App {
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
-    const openKey = () => { show('about'); pane.querySelector('.pro-key').focus(); };
+    const openKey = () => { show('about'); pane.querySelector('.pro-key')?.focus(); };
     const openPro = () => this.openPro(openKey);
     const show = (key) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
@@ -729,7 +729,7 @@ class App {
         line(r.bridge === 'ok' && r.tools > 0, r.bridge === 'ok' ? `The bridge answers: ${r.tools} tools` : `The bridge: ${r.error || 'no answer'}`));
     };
     const claudeBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.hasPro()) { toast(tr('Part of StudyNotes Pro')); return; } this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
+      h('div', { class: 'row' }, sw(!!s.mcp, (v) => { if (v && !this.needPro('mcp')) return; this.mcp.setEnabled(v).catch((err) => toast(String(err.message || err), { error: true })); }, 'Claude (MCP)'), h('b', {}, 'Let the Claude app use StudyNotes')),
       h('ol', { class: 'steps' },
         h('li', {}, 'Switch it on (above).'),
         h('li', {}, 'Click "Connect Claude Desktop".'),

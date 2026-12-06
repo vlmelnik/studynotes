@@ -32,11 +32,11 @@ export function showProWindow(state, { openKey, unlocked = false } = {}) {
   const active = unlocked || !!state?.pro;
   const title = unlocked ? 'Pro is unlocked' : 'StudyNotes Pro';
   const close = () => current?.close();
-  const enterKey = () => { close(); openKey(); };
+  const enterKey = () => { close(); openKey?.(); };
   const content = h('div', { class: 'pro-content' },
     h('header', { class: 'pro-hero' },
       h('div', { class: 'pro-logo', html: icon('proNib', unlocked ? 60 : 58) }),
-      h('h1', {}, unlocked ? title : ['StudyNotes ', h('span', { class: 'pro-badge' }, 'PRO')]),
+      h('h1', {}, unlocked ? title : ['StudyNotes ', h('span', { class: 'pro-badge no-i18n' }, 'PRO')]),
       h('p', { class: 'pro-lead' }, unlocked ? 'Thank you for supporting StudyNotes. Everything below is yours, for good.'
         : active ? [h('span', {}, 'Pro is active'), state.name ? h('span', { class: 'pro-licensee no-i18n' }, ' · ', state.name) : null]
           : 'AI, dictation and live handwriting. One purchase unlocks Pro for good.')),
@@ -52,11 +52,11 @@ export function showProWindow(state, { openKey, unlocked = false } = {}) {
 
   const body = h('div', { class: 'pro-screen', onclick: unlocked ? close : null },
     stars(unlocked),
-    h('button', { type: 'button', class: 'pro-close', 'aria-label': 'Close', html: icon('close', 20), onclick: unlocked ? null : close }),
+    unlocked ? null : h('button', { type: 'button', class: 'pro-close', 'aria-label': 'Close', html: icon('close', 20), onclick: close }),
     content);
   current = modal({
     title, body,
-    onClose: () => { current = null; opener?.focus({ preventScroll: true }); },
+    onClose: () => { current = null; if (opener?.isConnected) opener.focus?.({ preventScroll: true }); },
   });
   current.box.classList.add('pro-window');
   current.box.classList.toggle('pro-unlock', unlocked);
