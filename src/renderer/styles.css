@@ -931,6 +931,19 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .hint.wrap, .settings .hint { white-space: normal; }
 @media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .settings-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 6px; } .settings .settings-pane { padding: 12px 0 0; } }
 
+/* Feature guide */
+.guide { display: grid; grid-template-columns: minmax(155px, 1fr) minmax(0, 2fr); gap: 16px; }
+.guide input { width: 100%; }
+.guide-list { margin-top: 8px; max-height: 46vh; overflow-y: auto; }
+.guide-list h3 { margin: 10px 0 4px; font-size: .85em; color: var(--muted); }
+.guide-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; text-align: left; font: inherit; color: var(--text); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.guide-list button:hover { background: var(--hover); }
+.guide-list button[aria-current] { color: var(--accent); background: var(--accent-soft); }
+.guide-detail h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.guide-detail p { line-height: 1.5; margin: 8px 0 12px; }
+.guide-detail video { display: block; width: 100%; border-radius: 8px; background: var(--panel-2); }
+@media (max-width: 500px) { .guide { grid-template-columns: minmax(0, 1fr); } .guide-list { max-height: 24vh; } }
+
 /* Add-ons: tiles, a page per add-on */
 .addon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .addon-grid .addon { cursor: pointer; background: var(--panel-2); transition: border-color .12s, box-shadow .12s; min-height: 112px; }

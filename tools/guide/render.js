@@ -1,0 +1,222 @@
+/* Composite a renderer recording with the timed pointer, camera and captions. */
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const { width, height } = canvas;
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
+function interval(keys, time) {
+  const next = keys.findIndex((key) => key.time > time);
+  if (next === 0) return [keys[0], keys[0], 0];
+  if (next < 0) return [keys.at(-1), keys.at(-1), 0];
+  const a = keys[next - 1], b = keys[next];
+  return [a, b, (time - a.time) / (b.time - a.time)];
+}
+
+function pointerAt(events, time) {
+  const [a, b, t] = interval(events, time);
+  if (a === b) return a;
+  const i = events.indexOf(a);
+  const prev = events[i - 1] || a, next = events[i + 2] || b;
+  const point = (axis) => {
+    // Hermite interpolation rounds small turns while keeping press coordinates exact.
+    const delta = Math.abs(b[axis] - a[axis]);
+    const d0 = clamp((b[axis] - prev[axis]) * 0.4, -delta, delta);
+    const d1 = clamp((next[axis] - a[axis]) * 0.4, -delta, delta);
+    return lerp(a[axis], b[axis], ease(t)) + d0 * t * (t - 1) ** 2 + d1 * t ** 2 * (t - 1);
+  };
+  return { x: point('x'), y: point('y') };
+}
+
+function rounded(x, y, w, h, radius) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+}
+
+const backdrop = ctx.createLinearGradient(0, 0, width, height);
+backdrop.addColorStop(0, '#f3f0e9');
+backdrop.addColorStop(0.52, '#dfe9f3');
+backdrop.addColorStop(1, '#aebfda');
+const light = ctx.createRadialGradient(width * 0.14, 0, 20, width * 0.14, 0, width * 0.8);
+light.addColorStop(0, '#ffffffae');
+light.addColorStop(1, '#ffffff00');
+
+const cursorPath = new Path2D('M0 0 L6 36 L14 27 L22 39 L28 35 L20 23 L33 22 Z');
+
+function drawCursor(pointer, scale, time, events, opacity) {
+  ctx.save();
+  for (const press of events) {
+    if (!press.click || press.time > time || time - press.time >= 0.46) continue;
+    const age = (time - press.time) / 0.46;
+    const p = scale(press);
+    ctx.globalAlpha = opacity * (1 - age);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, lerp(6, 32, ease(age)), 0, 2 * Math.PI);
+    ctx.fillStyle = '#4f9ef75e';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#3b84d8';
+    ctx.stroke();
+  }
+  const pos = scale(pointer);
+  ctx.globalAlpha = opacity;
+  ctx.translate(pos.x, pos.y);
+  ctx.rotate(-0.09);
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#16335e';
+  ctx.lineWidth = 2.8;
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = '#1f345366';
+  ctx.shadowBlur = 9;
+  ctx.shadowOffsetY = 3;
+  ctx.fill(cursorPath);
+  ctx.shadowColor = 'transparent';
+  ctx.stroke(cursorPath);
+  ctx.restore();
+}
+
+function drawCaption(keys, time) {
+  const [a, b] = interval(keys, time);
+  if (!a.text || time < a.time) return;
+  ctx.save();
+  ctx.globalAlpha = ease((time - a.time) / 0.17) * (a === b ? 1 : ease((b.time - time) / 0.16));
+  ctx.font = '600 27px "Segoe UI", sans-serif';
+  const w = ctx.measureText(a.text).width + 52;
+  rounded((width - w) / 2, height - 90, w, 52, 26);
+  ctx.fillStyle = '#102b4eed';
+  ctx.shadowColor = '#142e5060';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 5;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(a.text, width / 2, height - 64);
+  ctx.restore();
+}
+
+function drawScene(video, timeline, time, follow) {
+  ctx.fillStyle = backdrop;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, width, height);
+  const iw = video.videoWidth, ih = video.videoHeight - 10;
+  const [a, b, t] = interval(timeline.camera, time);
+  const zoom = lerp(a.zoom, b.zoom, ease(t));
+  const pointer = pointerAt(timeline.events, time);
+  follow.x = lerp(follow.x, pointer.x, 0.085);
+  follow.y = lerp(follow.y, pointer.y, 0.085);
+  const base = Math.min((width - 164) / iw, (height - 110) / ih);
+  const scale = base * zoom;
+  const focus = clamp((zoom - 1) / 0.75, 0, 1);
+  const dx = width / 2 - lerp(iw / 2, follow.x, focus * 0.78) * scale;
+  const dy = height / 2 - lerp(ih / 2, follow.y + 38, focus * 0.75) * scale;
+  const w = iw * scale, h = ih * scale, r = 19 * zoom;
+
+  ctx.save();
+  rounded(dx, dy, w, h, r);
+  ctx.fillStyle = '#f9fafc';
+  ctx.shadowColor = '#203b6664';
+  ctx.shadowBlur = 46;
+  ctx.shadowOffsetY = 24;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.clip();
+  ctx.drawImage(video, 0, 0, iw, ih, dx, dy, w, h);
+  ctx.restore();
+  rounded(dx, dy, w, h, r);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#ffffffce';
+  ctx.stroke();
+
+  const opacity = ease((time - 0.76) / 0.22) * ease((timeline.duration - time - 0.42) / 0.44);
+  drawCursor(pointer, ({ x, y }) => ({ x: dx + x * scale, y: dy + y * scale }), time, timeline.events, opacity);
+  drawCaption(timeline.captions, time);
+}
+
+const once = (target, type) => new Promise((resolve, reject) => {
+  const events = new AbortController();
+  const options = { once: true, signal: events.signal };
+  target.addEventListener(type, (event) => {
+    events.abort();
+    resolve(event);
+  }, options);
+  target.addEventListener('error', () => {
+    events.abort();
+    reject(new Error('Failed to ' + type + ' for guide media'));
+  }, options);
+});
+
+async function seek(video, time) {
+  if (Math.abs(video.currentTime - time) < 0.001) return;
+  const ready = once(video, 'seeked');
+  video.currentTime = time;
+  await ready;
+}
+
+async function sceneOffset(video) {
+  const patch = document.createElement('canvas');
+  patch.width = patch.height = 1;
+  const sample = patch.getContext('2d', { willReadFrequently: true });
+  const marked = async (time) => {
+    await seek(video, time);
+    sample.drawImage(video, 4, video.videoHeight - 5, 1, 1, 0, 0, 1, 1);
+    const [r, g, b] = sample.getImageData(0, 0, 1, 1).data;
+    return r > 165 && g < 95 && b > 165;
+  };
+  // The mark stays visible from the first action frame to the end of the raw recording.
+  let lo = 0, hi = video.duration - 0.25;
+  if (!await marked(hi)) throw new Error('No sync mark in the raw guide video');
+  while (hi - lo > 0.015) {
+    const mid = (lo + hi) / 2;
+    if (await marked(mid)) hi = mid;
+    else lo = mid;
+  }
+  await seek(video, hi);
+  return hi;
+}
+
+window.renderGuide = async (timeline) => {
+  const video = document.createElement('video');
+  video.muted = true;
+  const ready = once(video, 'loadeddata');
+  video.src = 'raw.webm';
+  await ready;
+  const offset = await sceneOffset(video);
+  if (video.duration - offset < timeline.duration) throw new Error('Raw guide video ended before the last shot');
+
+  const follow = { ...timeline.events[0] };
+  drawScene(video, timeline, 0, follow);
+  const fps = 30;
+  const stream = canvas.captureStream(0);
+  const [track] = stream.getVideoTracks();
+  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: 1_050_000 });
+  const data = once(recorder, 'dataavailable');
+  recorder.start();
+  try {
+    await video.play();
+    await new Promise((resolve) => {
+      const start = performance.now();
+      let frames = 0;
+      const frame = () => {
+        const time = Math.min(timeline.duration, video.currentTime - offset);
+        drawScene(video, timeline, time, follow);
+        track.requestFrame();
+        frames++;
+        if (time < timeline.duration) setTimeout(frame, Math.max(0, start + frames * 1000 / fps - performance.now()));
+        else resolve();
+      };
+      frame();
+    });
+  } finally {
+    video.pause();
+    recorder.stop();
+    stream.getTracks().forEach((track) => track.stop());
+  }
+  return (await data).data;
+};
