@@ -51,6 +51,7 @@ export class Laser {
   down(e) {
     this.active = true;
     this.pointerId = e.pointerId;
+    this.pointerType = e.pointerType;
     try { this.tools.viewer.scroller.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     const p = this.local(e);
     this.dot = p;
@@ -82,11 +83,20 @@ export class Laser {
     this.kick();
   }
 
-  up(e) {
+  up(e, cancelled = false, keepCapture = false) {
     if (e && e.pointerId !== this.pointerId) return;
     this.active = false;
-    if (this.trail) { this.trail.up = performance.now(); this.trail = null; }
-    try { this.tools.viewer.scroller.releasePointerCapture(this.pointerId); } catch { /* ignore */ }
+    if (this.trail) {
+      if (cancelled) {
+        const i = this.trails.indexOf(this.trail);
+        if (i >= 0) this.trails.splice(i, 1);
+      } else {
+        this.trail.up = performance.now();
+      }
+      this.trail = null;
+    }
+    if (cancelled || this.pointerType === 'touch') this.dot = null;
+    if (!keepCapture) try { this.tools.viewer.scroller.releasePointerCapture(this.pointerId); } catch { /* ignore */ }
     this.kick();
   }
 

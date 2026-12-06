@@ -1311,3 +1311,26 @@ body.sub-sniplive.drawing .snip-veil { opacity: 0; }
 .bar-more-pop.open { display: flex; }
 .bar-more-pop .sep, .bar-more-pop .opt-sep { display: none; }
 .live-type { position: fixed; z-index: 50; pointer-events: none; backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); border-radius: 3px; }
+
+/* ---------- touch screens and small windows (groundwork for phones) ---------- */
+/* Notches and system bars: the app shell keeps out of them (0 on the desktop). */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+#app { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+/* Below 600 px the tools no longer fit even with the side buttons in "More":
+   the top bar scrolls sideways instead of running out of the window. */
+@media (max-width: 600px) {
+  .topbar { grid-template-columns: auto auto auto; justify-content: space-between; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar .nb-title { max-width: 120px; }
+  .tool-btn { width: 36px; }
+  .tool-options { max-width: calc(100% - 8px); }
+}
+@media (max-width: 400px) {
+  .topbar .nb-title { max-width: 72px; }
+  .tool-btn { width: 32px; }
+}
