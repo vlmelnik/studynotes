@@ -759,10 +759,12 @@ button.contents-row { cursor: pointer; }
 .size-row { display: flex; align-items: center; gap: 6px; color: #c3c5cc; margin-top: 6px; }
 .size-num { width: 70px; background: #26272c; color: #fff; border: 1px solid #44464d; border-radius: 6px; padding: 4px 6px; }
 .size-ctl { position: relative; display: inline-flex; align-items: center; }
-.size-ctl .tb-size, .size-ctl .opt-size { width: 66px; padding-inline: 5px 32px; text-align: left; }
-.size-chevron { position: absolute; right: 17px; display: flex; pointer-events: none; opacity: .75; }
-.size-steppers { position: absolute; right: 3px; display: grid; }
-.size-ctl .size-steppers button { width: 14px; height: 12px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
+.size-ctl .tb-size, .size-ctl .opt-size { width: 84px; padding-inline: 2px 38px; text-align: center; }
+.size-chevron { position: absolute; right: 24px; display: flex; pointer-events: none; opacity: .75; }
+.size-steppers { position: absolute; right: 2px; display: grid; }
+.size-ctl .size-steppers button { display: grid; place-items: center; width: 22px; height: 15px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.size-step-glyph { border-inline: 5px solid transparent; border-bottom: 6px solid currentColor; }
+.size-steppers button:last-child .size-step-glyph { transform: rotate(180deg); }
 .size-ctl .size-steppers button:hover { background: rgba(122, 167, 236, .22); }
 .size-list { min-width: 54px; }
 .size-list .menu-item { padding-inline: 6px; }
@@ -918,18 +920,21 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .ai-custom { width: 100%; box-sizing: border-box; font: inherit; }
 
 /* Settings (1.9): sections on the left, one pane on the right */
-.settings { display: grid; grid-template-columns: 200px 1fr; gap: 0; min-height: min(560px, 70vh); margin: -6px -4px 0; }
-.settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 10px 4px 0; border-right: 1px solid var(--line); }
-.settings .settings-tab { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; border-radius: 8px; padding: 8px 10px; margin: 0; color: var(--text); font-weight: 500; }
+.modal:has(> .modal-body > .settings) { height: 720px; display: flex; flex-direction: column; overflow: hidden; }
+.modal:has(> .modal-body > .settings) > .modal-body { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
+.modal:has(> .modal-body > .settings) > :is(.modal-title, .modal-actions) { flex-shrink: 0; }
+.settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); margin: -6px -4px 0; }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 10px 4px 0; border-right: 1px solid var(--line); overflow: auto; }
+.settings .settings-tab { display: flex; flex: none; align-items: center; gap: 10px; text-align: left; border: 0; border-radius: 8px; padding: 8px 10px; margin: 0; color: var(--text); font-weight: 500; }
 .settings .settings-tab:hover { background: var(--hover); }
 .settings .settings-tab.active { background: var(--accent-soft); color: var(--accent); border: 0; }
 .settings-ic { display: inline-flex; width: 20px; justify-content: center; opacity: .85; }
-.settings .settings-pane { padding: 0 6px 0 22px; overflow-y: auto; max-height: 70vh; min-width: 0; }
+.settings .settings-pane { padding: 0 6px 0 22px; overflow: auto; }
 .settings-h { font-size: 19px; margin: 2px 0 14px; }
 .settings-h3 { font-weight: 600; margin: 16px 0 8px; }
 .settings-section { display: flex; flex-direction: column; gap: 12px; }
 .hint.wrap, .settings .hint { white-space: normal; }
-@media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .settings-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 6px; } .settings .settings-pane { padding: 12px 0 0; } }
+@media (max-width: 760px) { .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .settings-nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 6px; } .settings .settings-pane { padding: 12px 0 0; } }
 
 /* Feature guide */
 .guide { display: grid; grid-template-columns: minmax(155px, 1fr) minmax(0, 2fr); gap: 16px; }
