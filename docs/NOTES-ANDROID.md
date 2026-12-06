@@ -33,3 +33,44 @@ The plan does not touch the filesystem. Next, wire it into the desktop and
 Android adapters. Recheck destination availability when applying the plan,
 and handle rollback or recovery if the second rename fails. Verify the
 case-only path on both platforms before replacing the existing library logic.
+
+## 2026-12-06 — Text recognition in the page
+
+`src/shared/ocr-pool.js` holds the recognition pool once: the queue in call
+order, readers by device, language switching, the 180 s job and 30 s startup
+timeouts, the two-minute idle stop, the size and SHA-256 model check, and the
+failure rules. The first startup failure rejects every queued job with the
+same error and invalidates the model check. A check whose reads did not finish
+is not kept: the next call checks again, and a job that needs such a language
+gets the retry message. `close()` ends the pool for good (the web API calls it
+on teardown); the idle stop can still restart. The pool takes a worker
+factory, a model reader, a digest function and a clock.
+
+The desktop (`src/main/ocr.js`) keeps Node worker threads, reads the models
+from `assets/ocr` and captures the thread through `worker_threads`
+diagnostics. The web build (`src/renderer/web-ocr.js`) uses tesseract.js
+browser workers. `npm run build:web` copies the same model files to
+`dist-web/ocr/`, and tesseract.js' worker script and the three LSTM
+WebAssembly cores to `dist-web/tesseract/`. It also builds
+`src/renderer/ocr-worker.js` there. The page checks the models with
+WebCrypto, with a 20 s deadline per file. Each worker starts as
+`ocr-worker.js`, which replaces the worker's `fetch` and then loads
+tesseract.js' worker script. A model file reaches Tesseract only if the bytes
+the worker fetched have the shipped size and SHA-256; otherwise the language
+fails with the data error. The worker is a plain same-origin script, so the
+page's CSP does not block its WebAssembly. tesseract.js 7 cannot take
+in-memory model bytes: `initialize` joins `data` instead of `code` for
+language objects.
+
+`npm run test:web` reads the desktop reference image
+(`test/golden/ocr/v17-h-body.png`) and German, English and Russian lines
+rendered in the page. Each PNG then goes through the desktop engine in Node.
+Lines, words, confidences, boxes and baselines matched exactly in Chromium on
+Windows x86-64.
+
+Measure on Android devices in Phase 5b:
+- recognition time and memory per reader in the WebView, and the reader count
+  (`webReaderCount` estimates free memory from `navigator.deviceMemory`);
+- which core the device loads (relaxed SIMD, SIMD or plain). The equality
+  above was measured on x86-64 only, so compare the reference image on ARM;
+- WebView limits on several Web Workers that each hold a WebAssembly heap.
