@@ -92,9 +92,8 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
       await settings.getByText('The AI assistant is part of StudyNotes Pro', { exact: true }).isVisible() &&
       await settings.getByRole('switch').count() === 0);
     await settings.getByRole('button', { name: 'What does it do?' }).click({ timeout: 5000 });
-    const description = win.getByRole('dialog', { name: 'What does it do?' });
-    check('AI settings explains the assistant in a built-in dialog', await description.getByText(/Ask about your notes/).isVisible());
-    await description.getByRole('button', { name: 'Close', exact: true }).click();
+    check('AI settings opens the assistant topic in the guide',
+      await settings.locator('.guide-detail[data-id="ai"]').getByText(/Ask about your notes/).isVisible());
     await settings.getByRole('button', { name: 'Done' }).click();
     check('without Pro rich paste is enabled even if previously switched off', await ed(async () => {
       const e = window.__app.active;

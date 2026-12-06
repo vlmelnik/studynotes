@@ -21,6 +21,8 @@ import { shortcutTable } from './shortcut-settings.js';
 import { PRO_FEATURES, proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
+import { GUIDE_LABEL } from '../shared/guide.js';
+import { guideView } from './guide.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -651,7 +653,12 @@ class App {
     this.setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   }
 
-  showSettings(tab = 'general') {
+  openGuide(id) {
+    if (this.showSettingsSection) this.showSettingsSection('guide', id);
+    else this.showSettings('guide', id);
+  }
+
+  showSettings(tab = 'general', guideId) {
     const s = this.settings;
     const libPath = h('code', { class: 'path' }, this.info.libraryRoot);
     const check = (label, key, hint) => {
@@ -708,6 +715,7 @@ class App {
       ...(this.hasCap('driveSync') ? [['sync', 'Google Drive', 'cloud', () => [this.driveSettings()]]] : []),
       ['ai', 'AI assistant', 'ai', () => this.hasPro() ? [this.proNote(openPro), this.aiSettings()] : [this.lockedAiSettings(openPro)]],
       ['addons', 'Add-ons', 'star', () => [this.proNote(openPro), this.addonSettings()]],
+      ['guide', GUIDE_LABEL, 'notebook', () => [guide.element]],
       ['about', 'About', 'more', () => [
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
@@ -722,10 +730,14 @@ class App {
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
+    let guide;
     const openPro = () => { show('about'); pane.querySelector('.pro-key').focus(); };
-    const show = (key) => {
+    const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
+      guide?.dispose();
+      guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
+      built.delete('guide');
       if (this.hasPro() !== hasPro) {
         built.delete('ai');
         built.delete('addons');
@@ -736,31 +748,33 @@ class App {
       if (sec[0] === 'about') pane.querySelector('.pro-key').setAttribute('aria-label', tr('StudyNotes Pro key'));
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
+      guide?.focus();
     };
     for (const [key, label, ic] of sections) {
       nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: 'settings-ic', html: icon(ic, 18) }), h('span', {}, label)));
     }
-    show(sections.some((x) => x[0] === tab) ? tab : 'general');
+    this.showSettingsSection = show;
+    show(tab, guideId);
     modal({
       title: 'Settings',
       width: 920,
       body: h('div', { class: 'settings' }, nav, pane),
       actions: [{ label: 'Done', primary: true, result: true }],
-      onClose: () => this.shortcutCapture?.stop(),
+      onClose: () => {
+        if (this.showSettingsSection === show) this.showSettingsSection = null;
+        guide?.dispose();
+        this.shortcutCapture?.stop();
+      },
     });
+    guide?.focus();
   }
 
   // ---------- AI assistant (Settings → AI assistant) ----------
   lockedAiSettings(openPro) {
-    const explain = () => modal({
-      title: 'What does it do?',
-      body: h('p', {}, 'Ask about your notes, get summaries or explanations, and generate practice questions. You can preview suggested edits before applying them to your notebook.'),
-      actions: [{ label: 'Close', primary: true }],
-    });
     return h('div', { class: 'pro-note' },
       h('b', {}, 'The AI assistant is part of StudyNotes Pro'),
       h('div', { class: 'row wrap' },
-        h('button', { class: 'btn small', onclick: explain }, 'What does it do?'),
+        h('button', { class: 'btn small', onclick: () => this.openGuide('ai') }, 'What does it do?'),
         h('button', { class: 'btn small', onclick: openPro }, 'Get StudyNotes Pro')));
   }
 
