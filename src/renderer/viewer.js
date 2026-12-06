@@ -330,7 +330,7 @@ class PageView {
 
   drawInk(force = false) {
     this.hlCanvas.style.mixBlendMode = this.highlighterBlend() || '';
-    const data = this.viewer.editor.pageData(this.page.id);
+    const data = this.viewer.editor.displayPageData(this.page.id);
     if (!data.strokes.length) {
       if (this.inkCanvas.width) { this.inkCanvas.width = 0; this.inkCanvas.height = 0; }
       if (this.hlCanvas.width) { this.hlCanvas.width = 0; this.hlCanvas.height = 0; }
@@ -400,7 +400,10 @@ export class Viewer {
     // "+" under the last page: click it, or keep scrolling down for 2 s.
     if (!this.isBoard && !this.editor.readOnly) {
       this.endZone = h('div', { class: 'page-end' },
-        h('button', { class: 'page-end-btn', title: 'Add a page (or keep scrolling down)', onclick: () => this.editor.appendPage() },
+        h('button', { class: 'page-end-btn', title: 'Add a page (or keep scrolling down)', onclick: (e) => {
+          // Tools handles touch taps directly so they can be cancelled by a pinch.
+          if (e.pointerType ? e.pointerType !== 'touch' : !e.sourceCapabilities?.firesTouchEvents) this.editor.appendPage();
+        } },
           h('span', { class: 'page-end-ring', html: '<svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="20"/><circle class="bar" cx="22" cy="22" r="20" pathLength="100"/></svg>' }),
           h('span', { class: 'page-end-plus', html: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' })));
       this.content.append(this.endZone);
@@ -729,6 +732,7 @@ export class Viewer {
     }
     const L = this.layout[index];
     const p = this.pages[index];
+    if (!L || !p) return null;
     return { index, page: p, x: (cx - L.x) / this.zoom + (p.ox || 0), y: (cy - L.y) / this.zoom + (p.oy || 0) };
   }
 
@@ -830,15 +834,10 @@ export class Viewer {
     const r = this.scroller.getBoundingClientRect();
     if (clientX === undefined) { clientX = r.left + r.width / 2; clientY = r.top + r.height / 2; }
     // Keep the point under the cursor fixed.
-    const anchor = this.hit(clientX, clientY, this.indexAtY(clientY - r.top + this.scroller.scrollTop));
+    const anchor = this.anchorAt(clientX, clientY);
     this.zoom = z;
     this.computeLayout();
-    if (anchor) {
-      const L = this.layout[anchor.index];
-      const p = this.pages[anchor.index];
-      this.scroller.scrollLeft = L.x + (anchor.x - (p.ox || 0)) * z - (clientX - r.left);
-      this.scroller.scrollTop = L.y + (anchor.y - (p.oy || 0)) * z - (clientY - r.top);
-    }
+    this.putAnchor(anchor, clientX, clientY);
     this.scheduleUpdate();
     this.onZoomChange && this.onZoomChange(z);
     // Re-render sharply once zooming pauses (stretched bitmaps meanwhile).
@@ -850,6 +849,34 @@ export class Viewer {
       this._sharpPending = false;
       this.update();
     }, 160);
+  }
+
+  // The content point under a screen point ({ index, x, y } in page units).
+  anchorAt(clientX, clientY) {
+    if (!this.layout.length) return null;
+    const r = this.scroller.getBoundingClientRect();
+    return this.hit(clientX, clientY, this.indexAtY(clientY - r.top + this.scroller.scrollTop));
+  }
+
+  // Scroll so that the content point `anchor` lies under (clientX, clientY).
+  putAnchor(anchor, clientX, clientY) {
+    if (!anchor) return;
+    const L = this.layout[anchor.index];
+    const p = this.pages[anchor.index];
+    if (!L || !p) return;
+    const r = this.scroller.getBoundingClientRect();
+    this.scroller.scrollLeft = L.x + (anchor.x - (p.ox || 0)) * this.zoom - (clientX - r.left);
+    this.scroller.scrollTop = L.y + (anchor.y - (p.oy || 0)) * this.zoom - (clientY - r.top);
+  }
+
+  // Two-finger pinch (see shared/pinch.js): zoom, and keep the content
+  // point taken at the start of the gesture under the fingers' midpoint.
+  // Live like a touchpad pinch: stretched bitmaps now, sharp once they rest.
+  pinchTo(z, anchor, clientX, clientY) {
+    this._zAnim = null;
+    this.setZoom(z, clientX, clientY);
+    this.putAnchor(anchor, clientX, clientY);
+    this.scheduleUpdate();
   }
 
   fitWidth(silent) {

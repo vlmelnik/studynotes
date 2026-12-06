@@ -381,7 +381,7 @@ export const objectsMixin = {
   // Text boxes, pictures and tables in stacking order: back layer below the
   // ink, front layer above it (see shared/stacking.js).
   renderObjects(view) {
-    const data = this.pageData(view.page.id);
+    const data = this.displayPageData(view.page.id);
     view.itemsLayer.replaceChildren();
     view.textLayer.replaceChildren();
     const dark = darkPaper(view.page);
