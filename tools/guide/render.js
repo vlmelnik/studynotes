@@ -88,6 +88,7 @@ function drawCursor(pointer, scale, time, events, opacity) {
 }
 
 function drawCaption(keys, time) {
+  if (!keys.length) return;
   const [a, b] = interval(keys, time);
   if (!a.text || time < a.time) return;
   ctx.save();
@@ -216,18 +217,28 @@ window.renderGuide = async (timeline) => {
   recorder.start();
   try {
     await video.play();
-    await new Promise((resolve) => {
-      const start = performance.now();
+    await new Promise((resolve, reject) => {
+      let start = performance.now();
       let frames = 0;
-      const frame = () => {
+      let trimmed = false;
+      const frame = async () => {
+        if (timeline.cut && !trimmed && video.currentTime - offset >= timeline.cut.from) {
+          const beforeSeek = performance.now();
+          video.pause();
+          await seek(video, offset + timeline.cut.to);
+          await video.play();
+          start += performance.now() - beforeSeek;
+          trimmed = true;
+        }
         const time = Math.min(timeline.duration, video.currentTime - offset);
         drawScene(video, timeline, time, follow, opening);
         track.requestFrame();
         frames++;
-        if (time < timeline.duration) setTimeout(frame, Math.max(0, start + frames * 1000 / fps - performance.now()));
+        if (time < timeline.duration) setTimeout(next, Math.max(0, start + frames * 1000 / fps - performance.now()));
         else resolve();
       };
-      frame();
+      const next = () => frame().catch(reject);
+      next();
     });
   } finally {
     video.pause();

@@ -12,22 +12,22 @@ const GUIDE_ENTRIES = [
   {
     id: 'lasso', group: 'Writing & ink', title: 'Lasso and selection',
     text: 'Draw a loop with the Lasso to select ink and objects. Drag the selection to move it, or use the selection toolbar to copy or delete it.',
-    media: null, pro: null,
+    media: 'lasso.webm', pro: null,
   },
   {
     id: 'shapes', group: 'Writing & ink', title: 'Shapes',
     text: 'Choose a shape in the Shapes tool and drag on the page to draw it. With Draw & hold enabled, you can also draw a shape with the pen and hold at the end to straighten it.',
-    media: null, pro: null,
+    media: 'shapes.webm', pro: null,
   },
   {
     id: 'handwriting', group: 'Writing & ink', title: 'Handwriting to text',
     text: 'Select handwritten ink with the Lasso and choose To text to turn it into a text box. Choose Copy as text to copy the words and keep the ink on the page.',
-    media: null, pro: null,
+    media: 'handwriting.webm', pro: null,
   },
   {
     id: 'rich-paste', group: 'Writing & ink', title: 'Rich paste',
     text: 'Paste formatted text, Markdown or LaTeX into a notebook. StudyNotes keeps formatting such as bold and lists and displays LaTeX as formulas.',
-    media: null, pro: null,
+    media: 'rich-paste.webm', pro: null,
   },
   {
     id: 'pdf', group: 'PDF & scans', title: 'Annotate PDFs',
@@ -37,7 +37,7 @@ const GUIDE_ENTRIES = [
   {
     id: 'recognize-text', group: 'PDF & scans', title: 'Recognize text in scans',
     text: 'Open notebook search and choose Recognize text (OCR) to make scanned pages searchable. Search for a word to highlight where it appears on the original page.',
-    media: null, pro: null,
+    media: 'recognize-text.webm', pro: null,
   },
   {
     id: 'study-capture', group: 'Study mode', title: 'Capture during a study session',
@@ -87,7 +87,7 @@ const GUIDE_ENTRIES = [
   {
     id: 'bgRemove', group: 'Pro', title: 'Remove background',
     text: 'Select a picture in a notebook and choose Remove background. StudyNotes separates the subject from its background on your computer.',
-    media: null, pro: 'bgRemove',
+    media: 'bgRemove.webm', pro: 'bgRemove',
   },
   {
     id: 'mcp', group: 'Pro', title: 'Claude app connection',

@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { launch, root } = require('./harness/app');
 const { check, finish } = require('./harness/report');
-const { GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
+const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-guide-e2e-'));
@@ -22,8 +22,10 @@ const { GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
       const url = route.request().url();
       requested.push(url);
       if (!unreachable) {
+        const entry = GUIDE_ENTRIES.find(({ media }) => media && GUIDE_MEDIA_BASE + media === url);
+        if (!entry) throw new Error('Unexpected guide media request: ' + url);
         await route.fulfill({
-          path: path.join(root, 'docs/guide/media/scribble-erase.webm'),
+          path: path.join(root, 'docs/guide/media', entry.media),
           contentType: 'video/webm',
           headers: { 'Access-Control-Allow-Origin': '*' },
         });
@@ -40,12 +42,12 @@ const { GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
     const search = settings.getByRole('searchbox', { name: 'Search the guide' });
     check('the Guide tab opens with grouped topics and does not request clips', await search.isVisible() &&
       await list.getByRole('heading', { name: 'Writing & ink' }).isVisible() && requested.length === 0);
-    await search.fill('lasso and selection');
+    await search.fill('folders and notebooks');
     check('search filters topics and their groups', await list.getByRole('button').count() === 1 &&
-      await list.getByRole('button', { name: 'Lasso and selection' }).isVisible() &&
+      await list.getByRole('button', { name: 'Folders and notebooks' }).isVisible() &&
       await list.getByRole('heading', { name: 'Pro' }).count() === 0);
-    await list.getByRole('button', { name: 'Lasso and selection' }).click();
-    check('text-only topics open without fetching a clip', await settings.locator('.guide-detail[data-id="lasso"]').isVisible() &&
+    await list.getByRole('button', { name: 'Folders and notebooks' }).click();
+    check('text-only topics open without fetching a clip', await settings.locator('.guide-detail[data-id="folders"]').isVisible() &&
       requested.length === 0);
     await search.fill('scribble');
     await list.getByRole('button', { name: 'Scribble to erase' }).click();
@@ -60,6 +62,14 @@ const { GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
     check('unreachable media leaves the explanation and an offline note visible',
       await settings.getByText('Scribble back and forth', { exact: false }).isVisible() &&
       await video.count() === 0 && requested.filter((url) => url === GUIDE_MEDIA_BASE + 'scribble-erase.webm').length === 2);
+
+    unreachable = false;
+    for (const { id, media } of GUIDE_ENTRIES.filter(({ media }) => media && media !== 'scribble-erase.webm')) {
+      await ed((id) => window.__app.openGuide(id), id);
+      await win.waitForFunction(() => document.querySelector('.guide video')?.readyState >= 2, null, { timeout: 10000 });
+      check(id + ' has a playable guide clip',
+        requested.includes(GUIDE_MEDIA_BASE + media) && await video.evaluate((el) => el.duration >= 4.8 && el.duration < 8));
+    }
 
     await settings.getByRole('button', { name: 'AI assistant', exact: true }).click();
     await settings.getByRole('button', { name: 'What does it do?' }).click();
