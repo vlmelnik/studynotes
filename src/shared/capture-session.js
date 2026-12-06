@@ -4,6 +4,7 @@
 // files it into the notebook. Pure: pictures are referenced by hash only.
 
 const KINDS = ['region', 'window', 'page', 'text', 'note'];
+const ROLES = ['picture', 'text'];
 const MERGE_MS = 10 * 60 * 1000;
 const BROWSERS = [[/^(.*) - Google Chrome$/, 'Chrome'], [/^(.*) [—-] Mozilla Firefox$/, 'Firefox'], [/^(.*) - (?:Personal - )?Microsoft[\s​]*Edge$/, 'Edge']];
 
@@ -26,12 +27,18 @@ function parseTitle(win = '', app = '') {
 
 const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 
+function itemRole(item) {
+  return item && item.role === 'text' ? 'text' : 'picture';
+}
+
 function addItem(session, raw) {
   if (!KINDS.includes(raw.kind)) throw new Error(`Unknown kind "${raw.kind}"`);
+  if (raw.role != null && !ROLES.includes(raw.role)) throw new Error(`Unknown role "${raw.role}"`);
   const src = raw.app || raw.title ? parseTitle(raw.title, raw.app) : { app: '', title: '', url: null };
   const item = {
     id: String(raw.id), kind: raw.kind, at: Number(raw.at) || 0, app: src.app, title: src.title, url: raw.url || src.url,
     text: raw.text != null ? String(raw.text) : null, image: raw.image ? { hash: String(raw.image.hash), width: raw.image.width | 0, height: raw.image.height | 0 } : null, count: 1,
+    ...(raw.image && raw.role ? { role: raw.role } : {}),
   };
   // the same picture, or the same text within ten minutes: counted, not added again
   const dup = session.items.findIndex((x) => (item.image && x.image && x.image.hash === item.image.hash)
@@ -45,6 +52,22 @@ function addItem(session, raw) {
 }
 
 function removeItem(session, id) { return { ...session, items: session.items.filter((x) => x.id !== id) }; }
+
+function setRole(session, id, role) {
+  if (!ROLES.includes(role)) throw new Error(`Unknown role "${role}"`);
+  return {
+    ...session,
+    items: session.items.map((it) => (it.id === id && it.image ? { ...it, role } : it)),
+  };
+}
+
+function setAllRoles(session, role) {
+  if (!ROLES.includes(role)) throw new Error(`Unknown role "${role}"`);
+  return {
+    ...session,
+    items: session.items.map((it) => (it.image ? { ...it, role } : it)),
+  };
+}
 
 /** Items by source (same app and page) in the order they first came, with a short label. */
 function groups(session) {
@@ -67,11 +90,13 @@ function groups(session) {
 function forPrompt(session, { budget = 60000 } = {}) {
   const lines = [];
   const refs = {};
+  const hasText = session.items.some((it) => it.image && itemRole(it) === 'text');
   let used = 0, cut = 0;
   for (const g of groups(session)) {
     for (const it of g.items) {
       const where = it.kind === 'note' ? 'own note' : `${it.kind}${g.label && g.label !== 'Screen' ? ', ' + g.label : ''}`;
-      const body = it.image ? `picture ${it.image.width}x${it.image.height}` + (it.text ? ` – ${norm(it.text)}` : '') : norm(it.text);
+      const mark = hasText ? (itemRole(it) === 'text' ? ' (text source)' : ' (picture)') : '';
+      const body = it.image ? `picture ${it.image.width}x${it.image.height}${mark}` + (it.text ? ` – ${norm(it.text)}` : '') : norm(it.text);
       const line = `[${it.id}] (${where}) ${body}`;
       if (used + line.length + 1 > budget) { cut++; continue; }
       used += line.length + 1;
@@ -80,7 +105,29 @@ function forPrompt(session, { budget = 60000 } = {}) {
     }
   }
   if (cut) lines.push(`(${cut} more item${cut === 1 ? '' : 's'} left out: too long)`);
-  return { text: lines.join('\n'), refs };
+  return { text: lines.join('\n'), refs, hasText };
+}
+
+/** Full prompt sent to Claude for a study session. */
+function studyPrompt(session, { topic = '', prompt = '', ids = null, budget = 60000 } = {}) {
+  const { text, hasText } = forPrompt(session, { budget });
+  let material = text;
+  if (ids) {
+    const map = ids instanceof Map ? ids : new Map(Object.entries(ids));
+    material = material.replace(/^\[([^\]]+)\]/gm, (m, cid) => (map.get(cid) ? `[${map.get(cid)}]` : m));
+  }
+  const picsRule = hasText
+    ? 'Look at every picture according to its mark: for each (text source), read it and use its content as source text for the notes; never insert it as an image. '
+      + 'For each (picture), insert it as an image block with its id and a short, relevant caption (remove_background: true when it sits on a plain page background). '
+    : 'Look at every picture: a screenshot that is mostly text becomes text in the notes (transcribe it, no image); a graph, diagram, figure or photo goes in as an image block with its id '
+      + 'and a short, relevant caption (remove_background: true when it sits on a plain page background). ';
+  return `Study session "${topic}" – turn the material below into well-structured, nicely laid-out study notes in this notebook with write_notes, `
+    + 'starting on the next empty page (place "next_page"). Order it by theme, not by where it came from: a level-1 heading with the topic, sections, key terms in bold, definitions, '
+    + 'formulas as formula blocks, and a box with the main points at the end. '
+    + picsRule
+    + 'Leave out repeats and things that do not belong to the topic.'
+    + (prompt ? `\nThe user's wishes: ${prompt}` : '')
+    + `\n\nMaterial (${session.items.length} items; [id] (kind, source) content):\n${material}`;
 }
 
 function summary(session, now = 0) {
@@ -90,4 +137,4 @@ function summary(session, now = 0) {
   return { counts, total: session.items.length, minutes: Math.round(((now || last) - session.startedAt) / 60000) };
 }
 
-module.exports = { KINDS, newSession, addItem, removeItem, parseTitle, groups, forPrompt, summary };
+module.exports = { KINDS, ROLES, itemRole, newSession, addItem, removeItem, setRole, setAllRoles, parseTitle, groups, forPrompt, studyPrompt, summary };

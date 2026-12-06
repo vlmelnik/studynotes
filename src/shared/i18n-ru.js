@@ -491,6 +491,10 @@ const words = {
   'For example: focus on the formulas and add exam questions at the end.': 'Например: сделай упор на формулы и добавь в конце вопросы к экзамену.',
   'Select text or copy a picture to collect it · Ctrl + drag: a region': 'Выделите текст или скопируйте картинку · Ctrl + перетаскивание: область',
   'Study session – file into the notebook': 'Учебная сессия – записать в тетрадь', 'Nothing was collected.': 'Ничего не собрано.', 'Leave out': 'Убрать',
+  'Picture': 'Картинка', 'All as text': 'Все как текст', 'All as pictures': 'Все как картинки',
+  'Text pictures are read by the AI and become text in your notes; pictures are inserted as pictures.': 'Картинки с пометкой «Текст» читает ИИ и переносит как текст в конспект; остальные вставляются картинками.',
+  'Insert as picture – click or press T to use as text source': 'Вставить картинкой – нажмите или T, чтобы использовать как источник текста',
+  'Read as text source – click or press T to insert as picture': 'Читать как источник текста – нажмите или T, чтобы вставить картинкой',
   'Lay out without AI': 'Разложить без ИИ', 'Claude writes the notes': 'Claude пишет конспект', 'Finish': 'Завершить', 'Stop without filing': 'Остановить без записи',
   'Region': 'Область', 'Window': 'Окно', 'Screen': 'Экран',
   // 1.9: built in, Codex, handwriting, study bar, bars
