@@ -415,7 +415,8 @@ export class Tools {
     if (c) this.cancelGesture(c);
     const ids = [...this.touches.keys()];
     const [a, b] = ids.map((id) => this.touches.get(id));
-    this.pinch = { ids, state: pinchStart(a, b, this.viewer.zoomTarget()) };
+    const state = pinchStart(a, b, this.viewer.zoom);
+    this.pinch = { ids, state, anchor: this.viewer.anchorAt(state.mid.x, state.mid.y) };
     return true;
   }
 
@@ -424,7 +425,7 @@ export class Tools {
     const [a, b] = p.ids.map((id) => this.touches.get(id));
     const step = pinchStep(p.state, a, b, { min: MIN_ZOOM, max: MAX_ZOOM });
     p.state = step.state;
-    this.viewer.pinchTo(step.zoom, step.from.x, step.from.y, step.to.x, step.to.y);
+    this.viewer.pinchTo(step.zoom, p.anchor, step.mid.x, step.mid.y);
   }
 
   // End the gesture as cancelled; a line being drawn is dropped, however long.

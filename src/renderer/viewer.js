@@ -830,15 +830,10 @@ export class Viewer {
     const r = this.scroller.getBoundingClientRect();
     if (clientX === undefined) { clientX = r.left + r.width / 2; clientY = r.top + r.height / 2; }
     // Keep the point under the cursor fixed.
-    const anchor = this.hit(clientX, clientY, this.indexAtY(clientY - r.top + this.scroller.scrollTop));
+    const anchor = this.anchorAt(clientX, clientY);
     this.zoom = z;
     this.computeLayout();
-    if (anchor) {
-      const L = this.layout[anchor.index];
-      const p = this.pages[anchor.index];
-      this.scroller.scrollLeft = L.x + (anchor.x - (p.ox || 0)) * z - (clientX - r.left);
-      this.scroller.scrollTop = L.y + (anchor.y - (p.oy || 0)) * z - (clientY - r.top);
-    }
+    this.putAnchor(anchor, clientX, clientY);
     this.scheduleUpdate();
     this.onZoomChange && this.onZoomChange(z);
     // Re-render sharply once zooming pauses (stretched bitmaps meanwhile).
@@ -852,14 +847,29 @@ export class Viewer {
     }, 160);
   }
 
-  // Two-finger pinch step (see shared/pinch.js): zoom keeping the content
-  // under (fromX, fromY) fixed, then move it to (toX, toY). Live like a
-  // touchpad pinch: stretched bitmaps now, sharp once the fingers rest.
-  pinchTo(z, fromX, fromY, toX, toY) {
+  // The content point under a screen point ({ index, x, y } in page units).
+  anchorAt(clientX, clientY) {
+    const r = this.scroller.getBoundingClientRect();
+    return this.hit(clientX, clientY, this.indexAtY(clientY - r.top + this.scroller.scrollTop));
+  }
+
+  // Scroll so that the content point `anchor` lies under (clientX, clientY).
+  putAnchor(anchor, clientX, clientY) {
+    if (!anchor) return;
+    const r = this.scroller.getBoundingClientRect();
+    const L = this.layout[anchor.index];
+    const p = this.pages[anchor.index];
+    this.scroller.scrollLeft = L.x + (anchor.x - (p.ox || 0)) * this.zoom - (clientX - r.left);
+    this.scroller.scrollTop = L.y + (anchor.y - (p.oy || 0)) * this.zoom - (clientY - r.top);
+  }
+
+  // Two-finger pinch (see shared/pinch.js): zoom, and keep the content
+  // point taken at the start of the gesture under the fingers' midpoint.
+  // Live like a touchpad pinch: stretched bitmaps now, sharp once they rest.
+  pinchTo(z, anchor, clientX, clientY) {
     this._zAnim = null;
-    this.setZoom(z, fromX, fromY);
-    this.scroller.scrollLeft -= toX - fromX;
-    this.scroller.scrollTop -= toY - fromY;
+    this.setZoom(z, clientX, clientY);
+    this.putAnchor(anchor, clientX, clientY);
     this.scheduleUpdate();
   }
 
