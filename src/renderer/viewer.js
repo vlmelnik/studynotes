@@ -402,7 +402,7 @@ export class Viewer {
       this.endZone = h('div', { class: 'page-end' },
         h('button', { class: 'page-end-btn', title: 'Add a page (or keep scrolling down)', onclick: (e) => {
           // Tools handles touch taps directly so they can be cancelled by a pinch.
-          if (e.pointerType !== 'touch' && !e.sourceCapabilities?.firesTouchEvents) this.editor.appendPage();
+          if (e.pointerType ? e.pointerType !== 'touch' : !e.sourceCapabilities?.firesTouchEvents) this.editor.appendPage();
         } },
           h('span', { class: 'page-end-ring', html: '<svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="20"/><circle class="bar" cx="22" cy="22" r="20" pathLength="100"/></svg>' }),
           h('span', { class: 'page-end-plus', html: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' })));

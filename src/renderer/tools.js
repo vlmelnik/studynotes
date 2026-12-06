@@ -217,7 +217,7 @@ export class Tools {
     if (this.tool === 'text' && target.closest('.textbox')) return;
 
     if (this.editor.readOnly) {
-      if (this.tool === 'laser' && e.button === 0 && !this.spaceHeld && e.pointerType !== 'touch') {
+      if (this.tool === 'laser' && e.button === 0 && !this.spaceHeld && (e.pointerType !== 'touch' || this.editor.settings.fingerDraws)) {
         e.preventDefault();
         return this.laser.down(e);
       }
@@ -937,7 +937,8 @@ export class Tools {
     if (c.pointerType === 'touch') this.eraserCursor.remove();
     if (!c.ink.size && !c.objects.size) return;
     const before = this.editor.pageData(c.pageId);
-    if (!cancelled && (before.strokes.some((st) => c.ink.has(st)) ||
+    // a lost pen/mouse capture (window blur, driver hiccup) keeps the erase, as before; only touch cancels
+    if ((!cancelled || c.pointerType !== 'touch') && (before.strokes.some((st) => c.ink.has(st)) ||
         before.texts.some((t) => c.objects.has(t)) || before.items.some((it) => c.objects.has(it)))) {
       this.editor.commit(c.pageId, before, this.erasePreview(c.pageId, before, c));
     } else {
