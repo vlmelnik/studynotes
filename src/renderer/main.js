@@ -44,28 +44,47 @@ class App {
   proField() {
     const st = h('small', { class: 'hint wrap pro-status', role: 'status' });
     const input = h('input', { type: 'text', class: 'ai-base pro-key no-i18n', placeholder: 'SNPRO-…', value: this.settings.proKey || '', spellcheck: 'false' });
-    const activate = h('button', { class: 'btn small', onclick: () => run(() => window.api.activatePro(input.value)) }, 'Activate');
-    const move = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.activatePro(input.value, true)) }, 'Move Pro to this computer');
-    const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
     let signedIn = false;
-    if (this.hasCap('driveSync')) window.api.cloudInfo().then((info) => {
-      signedIn = !!info.account && !info.ownClient;
-      restore.hidden = !signedIn || this.hasPro();
-    }).catch(() => {});
+    let linkOnMove = false;
+    const activate = h('button', { class: 'btn small', onclick: () => submit(signedIn) }, 'Activate');
+    const local = h('button', { class: 'btn small', hidden: true, onclick: () => submit(false) }, 'Activate for this computer only');
+    const move = h('button', { class: 'btn small', hidden: true, onclick: () => submit(linkOnMove, true) }, 'Move Pro to this computer');
+    const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
+    const binding = h('small', { class: 'hint wrap' }, tr('Activation binds Pro to this computer.'));
+    if (this.hasCap('driveSync')) {
+      activate.disabled = true;
+      window.api.cloudInfo().then((info) => {
+        signedIn = !!info.account && !info.ownClient;
+        if (signedIn) {
+          activate.textContent = tr('Activate with Google');
+          binding.textContent = tr('Activating with Google links Pro to your signed-in account.');
+          local.hidden = false;
+        }
+        restore.hidden = !signedIn || this.hasPro();
+      }).catch(() => {}).finally(() => { activate.disabled = false; });
+    }
+    const newDevice = () => tr('This computer looks new to StudyNotes Pro.');
+    const googleRestore = () => tr('Sign in with the Google account linked to Pro to restore it immediately.');
     const show = (p) => {
       restore.hidden = !signedIn || p.pro;
       move.hidden = true;
       st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
         : p.pro ? tr(p.accountBound ? 'Activated with your Google account; works on all your devices' : 'Activated on this computer')
           : p.reason === 'activation_required' ? tr('Activate your key to unlock StudyNotes Pro.')
-            : p.reason === 'revoked' ? tr('This Pro key has been revoked.')
+            : p.reason === 'device_changed' ? `${newDevice()} ${googleRestore()}`
+              : p.reason === 'revoked' ? tr('This Pro key has been revoked.')
               : p.reason === 'superseded' ? tr('Pro was moved to another computer or the activation was reset.')
                 : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}. ${tr(p.reason)}.`
                   : tr('Without a key: the free features.');
     };
     this.refreshProField = (p) => { if (st.isConnected) show(p); };
+    const submit = (useGoogle, transfer = false) => {
+      linkOnMove = useGoogle;
+      return run(() => window.api.activatePro(input.value, transfer, useGoogle));
+    };
     const run = async (request) => {
-      for (const control of [input, activate, move, restore]) control.disabled = true;
+      const controls = [input, activate, local, move, restore];
+      for (const control of controls) control.disabled = true;
       try {
         const { state, key, code, reason, canTransfer, transferAt } = await request();
         if (key !== undefined) this.settings.proKey = input.value = key;
@@ -75,16 +94,17 @@ class App {
         const messages = {
           revoked: 'This Pro key has been revoked.',
           offline: 'Activation is unavailable. Check your connection and try again.',
+          agreement: 'Accept the StudyNotes agreement before activating Pro.',
           google_sign_in: 'Sign in again in Google Drive settings, then try again.',
           no_licence: 'No Pro key is linked to this Google account.',
-          missing_backup: 'The key is missing from Google Drive. Activate again with your original key.',
           invalid_response: 'The activation could not be verified.',
+          invalid_device: 'The computer could not be verified. Check its date and time and try again.',
         };
         if (code === 'in_use') {
           const date = transferAt && new Date(transferAt).toLocaleDateString();
           st.textContent = date && !canTransfer
-            ? `${tr('This key is in use. You can move Pro on')} ${date}.`
-            : tr('This key is already in use.');
+            ? `${newDevice()} ${tr('You can move Pro on')} ${date}.`
+            : canTransfer ? newDevice() : `${newDevice()} ${googleRestore()}`;
           move.hidden = !canTransfer;
         } else {
           st.textContent = tr(messages[code] || reason || 'The key does not work');
@@ -92,15 +112,15 @@ class App {
       } catch {
         st.textContent = tr('Activation is unavailable. Check your connection and try again.');
       } finally {
-        for (const control of [input, activate, move, restore]) control.disabled = false;
+        for (const control of controls) control.disabled = false;
       }
     };
     input.addEventListener('input', () => { move.hidden = true; });
     show(this.info.pro);
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
-      h('small', { class: 'hint wrap' }, 'Activation sends your key, a device hash and, when available, a Google ID token to StudyNotes, and saves an account-linked key in your Google Drive for restore.'),
-      h('div', { class: 'row wrap' }, input, activate, move, restore), st);
+      h('small', { class: 'hint wrap' }, 'StudyNotes stores your signed key and device or account binding, and verifies a Google ID token when you choose Google activation.'),
+      binding, h('div', { class: 'row wrap' }, input, activate, local, move, restore), st);
   }
 
   applyProState(p) {

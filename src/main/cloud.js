@@ -204,14 +204,9 @@ class CloudSync extends SyncScheduler {
     try { return await this.auth().isSignedIn(); } catch { return false; }
   }
 
-  async licenceAccount() {
+  async licenceIdToken() {
     if (this.config().own || this.fake() || !(await this.signedIn())) return null;
-    const { idToken, accessToken } = await this.auth().licenceCredentials();
-    const drive = new DriveRemote({
-      auth: { getAccessToken: async () => accessToken },
-      fetch: (...args) => this.o.electron.net.fetch(...args),
-    });
-    return { idToken, drive };
+    return this.auth().getIdToken();
   }
 
   async _sync({ publish: doPublish = true } = {}) {

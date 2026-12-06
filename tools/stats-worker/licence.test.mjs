@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync, sign } from 'node:crypto';
+import { createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -14,7 +14,12 @@ const signer = generateKeyPairSync('ed25519');
 const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = key => key.export({ type: key.type === 'public' ? 'spki' : 'pkcs8', format: 'pem' });
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-const [a, b, c] = ['a', 'b', 'c'].map(s => s.repeat(64));
+const identities = new Map(Array.from({ length: 3 }, () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const der = publicKey.export({ type: 'spki', format: 'der' });
+  return [licence.hash(der), { publicKey: der.toString('base64url'), privateKey }];
+}));
+const [a, b, c] = identities.keys();
 const day = 86_400_000;
 
 function fixture(t) {
@@ -35,6 +40,11 @@ function fixture(t) {
     ADMIN_TOKEN: 'admin-test-only',
   };
   let time = Date.parse('2026-01-02T00:00:00Z');
+  const nonces = new Map();
+  env.STATS_SALTS = {
+    get: async key => nonces.get(key) > time ? '1' : null,
+    put: async (key, _value, { expirationTtl }) => { nonces.set(key, time + expirationTtl * 1000); },
+  };
   let googleCalls = 0;
   const cached = new Map();
   const worker = createWorker({
@@ -49,7 +59,13 @@ function fixture(t) {
       return Response.json({ keys: [{ ...google.publicKey.export({ format: 'jwk' }), kid: 'test', alg: 'RS256' }] });
     },
   });
+  const proof = (route, fields, timestamp = time) => {
+    const { publicKey, privateKey } = identities.get(fields.device);
+    const body = { ...fields, timestamp, publicKey, nonce: randomBytes(16).toString('hex') };
+    return { ...body, signature: sign(null, licence.proofMessage(route, body), privateKey).toString('base64url') };
+  };
   const call = async (route, body, method = body === undefined ? 'GET' : 'POST', admin = false) => {
+    if (['activate', 'restore'].includes(route) && body && !Object.hasOwn(body, 'signature')) body = proof(route, body);
     const jobs = [];
     const response = await worker.fetch(new Request('https://worker.example.test/v1/licence/' + route, {
       method, ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -65,7 +81,7 @@ function fixture(t) {
     return msg + '.' + sign('RSA-SHA256', Buffer.from(msg), google.privateKey).toString('base64url');
   };
   const key = issue.makeKey(pem(issuer.privateKey), { name: 'Example licensee', id: 'key-001' });
-  return { key, id: licence.keyId(key), idToken, call, db, env, cached,
+  return { key, id: licence.keyId(key), idToken, call, proof, db, env, cached, nonces, now: () => time,
     googleCalls: () => googleCalls, advance: ms => { time += ms; cached.clear(); } };
 }
 
@@ -92,12 +108,12 @@ test('one device wins a concurrent claim and moves require an explicit request a
   checkToken((await call('activate', { key, device: b, transfer: true })).data, key, b, 1);
   checkToken((await call('activate', { key, device: b, transfer: true })).data, key, b, 1);
   assert.equal((await call('activate', { key, device: a, transfer: true })).data.canTransfer, false);
-  assert.deepEqual((await call('revoked')).data, { revoked: [], superseded: [{ keyId: id, gen: 1 }] });
+  assert.deepEqual((await call('revoked')).data, { version: 1, revoked: [], superseded: [{ keyId: id, gen: 1 }] });
   assert.equal((await call('status?ids=' + id)).status, 404);
   assert.equal(db.prepare('SELECT device FROM activations').get().device, b);
 });
 
-test('Google activation allows more devices, only the matching account can restore, and D1 keeps hashes', async t => {
+test('Google activation allows more devices and only the matching account can restore the signed key', async t => {
   const { call, key, id, idToken, db, env, googleCalls } = fixture(t);
   const token = idToken();
   const first = await call('activate', { key, device: a, idToken: token });
@@ -107,15 +123,37 @@ test('Google activation allows more devices, only the matching account can resto
   assert.equal((await call('activate', { key, device: b, idToken: idToken('other'), transfer: true })).data.code, 'in_use');
   const restored = await call('restore', { device: c, idToken: token });
   checkToken(restored.data, key, c, 0);
-  assert.equal(restored.data.keyHash, licence.hash(shared.readKey(key).data));
+  assert.equal(restored.data.key, key);
   assert.equal((await call('restore', { device: c, idToken: idToken('other') })).status, 404);
   assert.equal(googleCalls(), 1);
   const row = db.prepare('SELECT * FROM activations').get();
   assert.equal(row.key_id, id);
   assert.equal(row.device, null);
   assert.equal(row.account, createHmac('sha256', env.LICENCE_ACCOUNT_SECRET).update('google-account').digest('hex'));
-  assert.equal(JSON.stringify(row).includes('Example licensee'), false);
-  assert.equal(JSON.stringify(row).includes(key), false);
+  assert.equal(row.signed_key, key);
+  assert.equal(row.key_hash, licence.hash(shared.readKey(key).data));
+  assert.equal(JSON.stringify(row).includes('google-account'), false);
+  assert.equal(Object.keys(row).some(column => /email|name/.test(column)), false);
+});
+
+test('device proofs bind the route, key, device, transfer and account, and the nonce cannot be reused', async t => {
+  const { call, proof, key, idToken, now, nonces } = fixture(t);
+  const body = proof('activate', { key, device: a });
+  const otherKey = issue.makeKey(pem(issuer.privateKey), { id: 'key-002' });
+  for (const [route, request] of [
+    ['activate', { ...body, signature: undefined }],
+    ['activate', { ...body, key: otherKey }],
+    ['activate', { ...body, device: b }],
+    ['activate', { ...body, idToken: idToken() }],
+    ['activate', { ...body, transfer: true }],
+    ['activate', proof('activate', { key, device: a }, now() - 600_001)],
+    ['activate', proof('activate', { key, device: a }, now() + 600_001)],
+    ['restore', body],
+  ]) assert.equal((await call(route, request)).data.code, 'invalid_device');
+  const replies = await Promise.all([call('activate', body), call('activate', body)]);
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await call('activate', body)).data.code, 'replayed_request');
+  assert.equal(nonces.get(`licence-nonce:${a}:${body.nonce}`), now() + 1_201_000);
 });
 
 test('a different device cannot attach a Google account without first being eligible to move', async t => {
@@ -144,10 +182,12 @@ test('admin can revoke an unclaimed key, unrevoke and reset, and public revocati
   const admin = (route, method) => call('admin' + route, undefined, method, true);
   assert.equal((await admin('/' + id + '/revoke', 'POST')).status, 200);
   assert.equal((await call('activate', { key, device: a })).data.code, 'revoked');
-  assert.deepEqual((await call('revoked?anything=ignored')).data, { revoked: [id], superseded: [] });
+  assert.deepEqual((await call('revoked?anything=ignored')).data, { version: 1, revoked: [id], superseded: [] });
   assert.equal((await admin('/' + id + '/unrevoke', 'POST')).status, 200);
   assert.deepEqual((await call('revoked')).data.revoked, [id]);
   assert.equal(cached.size, 1);
+  advance(300_000);
+  assert.deepEqual((await call('revoked')).data, { version: 2, revoked: [], superseded: [] });
   advance(300_000);
   await call('activate', { key, device: a, idToken: idToken() });
   await admin('/' + id + '/revoke', 'POST');
@@ -157,6 +197,8 @@ test('admin can revoke an unclaimed key, unrevoke and reset, and public revocati
   assert.equal((await call('restore', { device: b, idToken: idToken() })).status, 404);
   checkToken((await call('activate', { key, device: b })).data, key, b, 1);
   assert.equal((await admin('')).data[0].key_id, id);
-  assert.equal((await admin('/' + id)).data.device, b);
-  assert.deepEqual((await call('revoked')).data, { revoked: [], superseded: [{ keyId: id, gen: 1 }] });
+  const show = await admin('/' + id);
+  assert.equal(show.data.device, b);
+  assert.equal(show.data.signed_key, undefined);
+  assert.deepEqual((await call('revoked')).data, { version: 5, revoked: [], superseded: [{ keyId: id, gen: 1 }] });
 });

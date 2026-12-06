@@ -9,7 +9,7 @@ const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
-const { keyId, verify } = require('../../src/main/licence');
+const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
 
 (async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -18,7 +18,7 @@ const { keyId, verify } = require('../../src/main/licence');
   const activation = crypto.generateKeyPairSync('ed25519');
   const key = makeKey(priv, { name: 'Example licensee' });
   let response = 'offline';
-  let revocations = { revoked: [], superseded: [] };
+  let revocations = { version: 0, revoked: [], superseded: [] };
   const requests = [];
   const server = http.createServer(async (req, res) => {
     requests.push(req.url);
@@ -32,7 +32,12 @@ const { keyId, verify } = require('../../src/main/licence');
     let body = '';
     for await (const chunk of req) body += chunk;
     const posted = JSON.parse(body);
-    if (!verify(posted.key, pub) || !/^[a-f0-9]{64}$/.test(posted.device)) return json(400, { code: 'invalid_key' });
+    const der = Buffer.from(posted.publicKey, 'base64url');
+    const deviceKey = crypto.createPublicKey({ key: der, type: 'spki', format: 'der' });
+    if (!verify(posted.key, pub) || posted.device !== hash(der) || posted.idToken ||
+        !crypto.verify(null, proofMessage('activate', posted), deviceKey, Buffer.from(posted.signature, 'base64url'))) {
+      return json(400, { code: 'invalid_key' });
+    }
     if (response === 'cooldown') return json(409, { code: 'in_use', canTransfer: false, transferAt: Date.now() + 86400000 });
     if (response === 'move' && !posted.transfer) return json(409, { code: 'in_use', canTransfer: true, transferAt: Date.now() });
     const data = Buffer.from(JSON.stringify({ v: 1, keyId: keyId(posted.key), device: posted.device, issued: Date.now(), gen: 1 })).toString('base64url');
@@ -58,6 +63,13 @@ const { keyId, verify } = require('../../src/main/licence');
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a saved key from an earlier version does not unlock Pro without activation',
       (await ed(() => window.__app.info.pro)).reason === 'activation_required');
+    const gated = await ed(async k => Promise.all([window.api.activatePro(k), window.api.restorePro()]), key);
+    check('activation and restore require agreement acceptance before any licence request',
+      gated.every(r => r.code === 'agreement') && requests.length === 0);
+    await ed(async () => {
+      await window.api.setSettings({ agreement: 1 });
+      window.__app.settings.agreement = 1;
+    });
     // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
@@ -135,7 +147,7 @@ const { keyId, verify } = require('../../src/main/licence');
     check('a valid key alone cannot activate offline', (await ed(() => window.__app.info.pro)).pro === false);
     response = 'cooldown';
     await activate.click();
-    await win.getByText(/This key is in use. You can move Pro on/).waitFor();
+    await win.getByText(/This computer looks new to StudyNotes Pro. You can move Pro on/).waitFor();
     const move = win.getByRole('button', { name: 'Move Pro to this computer' });
     check('a locked transfer shows a date and no move button', !await move.isVisible());
     response = 'move';
@@ -203,12 +215,11 @@ const { keyId, verify } = require('../../src/main/licence');
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
     check('Pro stays on after an offline restart', (await ed(() => window.__app.info.pro)).pro === true);
-    check('no revocation request is sent before accepting the agreement', !requests.includes('/v1/licence/revoked'));
     await app.close();
     const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-    config.settings.agreement = 1;
+    config.lastLicenceCheck = 0;
     fs.writeFileSync(configFile, JSON.stringify(config));
-    revocations = { revoked: [keyId(key)], superseded: [] };
+    revocations = { version: 2, revoked: [keyId(key)], superseded: [] };
     response = 'ok';
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => window.__app.info.pro.reason === 'revoked');

@@ -2,14 +2,77 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { makeKey } = require('../../../tools/licence/make-key');
-const { verify, state, keyId } = require('../../../src/main/licence');
+const { verify, state, keyId, acceptsRevocations, proofMessage } = require('../../../src/main/licence');
+const { loadDevice } = require('../../../src/main/licence-device');
+const { checkKey, beforePack } = require('../../../scripts/check-activation-key');
 const { readKey, isTestBuild, licenceState } = require('../../../src/shared/licence');
 
 const pair = () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   return { pub: publicKey.export({ type: 'spki', format: 'pem' }), priv: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 };
+
+test('revocation snapshots cannot roll back a newer revoke or unrevoke', () => {
+  const snapshot = { version: 3, revoked: ['a'.repeat(64)], superseded: [] };
+  assert.equal(acceptsRevocations(snapshot, { version: 4, revoked: [] }), false);
+  assert.equal(acceptsRevocations({ ...snapshot, version: 5, revoked: [] }, snapshot), true);
+  assert.equal(acceptsRevocations({ revoked: [], superseded: [] }, snapshot), false);
+});
+
+test('stable packaging requires an Ed25519 public key and prerelease packaging stays open', () => {
+  const config = require('../../../package.json');
+  assert.equal(config.build.beforePack, './scripts/check-activation-key.js');
+  assert.doesNotThrow(() => beforePack({ packager: { appInfo: { version: '1.9.0-beta.1' } } }));
+  for (const invalid of ['REPLACE_WITH_ACTIVATION_PUBLIC_KEY', '-----BEGIN PUBLIC KEY-----\ninvalid']) {
+    assert.throws(() => checkKey('1.9.0', invalid), /Stable packaging requires a valid Ed25519 ACTIVATION_PUBLIC_KEY/);
+  }
+  assert.doesNotThrow(() => checkKey('1.9.0', pair().pub));
+});
+
+test('an encrypted device identity survives restarts, while a copy without its OS key cannot reuse it', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sn-device-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const mockStorage = label => ({
+    isEncryptionAvailable: () => true,
+    encryptString: pem => Buffer.from(label + pem),
+    decryptString: bytes => {
+      const content = bytes.toString();
+      if (!content.startsWith(label)) throw new Error('Different OS key');
+      return content.slice(label.length);
+    },
+  });
+  const storage = mockStorage('original:');
+  const profile = path.join(dir, 'original');
+  const first = await loadDevice(profile, storage);
+  const file = path.join('device-identity', 'key.json');
+  assert.equal(JSON.parse(await fs.readFile(path.join(profile, file), 'utf8')).encrypted, true);
+  await assert.rejects(loadDevice(profile, { isEncryptionAvailable: () => false }), /temporarily unavailable/);
+  const restart = await loadDevice(profile, storage);
+  assert.equal(restart.device, first.device);
+  const request = restart.request('restore', { idToken: 'test-token' });
+  const pub = crypto.createPublicKey({ key: Buffer.from(request.publicKey, 'base64url'), type: 'spki', format: 'der' });
+  assert.ok(crypto.verify(null, proofMessage('restore', request), pub, Buffer.from(request.signature, 'base64url')));
+  const copy = path.join(dir, 'copy');
+  await fs.cp(profile, copy, { recursive: true });
+  assert.notEqual((await loadDevice(copy, mockStorage('different:'))).device, first.device);
+  assert.equal((await loadDevice(profile, storage)).device, first.device);
+});
+
+test('the plain fallback logs once and can be encrypted later without changing device identity', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sn-device-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const unavailable = { isEncryptionAvailable: () => false };
+  const first = await loadDevice(dir, unavailable);
+  assert.equal((await loadDevice(dir, unavailable)).device, first.device);
+  assert.equal(warn.mock.callCount(), 1);
+  const upgraded = await loadDevice(dir, { isEncryptionAvailable: () => true, encryptString: pem => Buffer.from(pem) });
+  assert.equal(upgraded.device, first.device);
+});
 
 test('Pro keys: made with the private key, checked offline with the public one', () => {
   const k = pair();

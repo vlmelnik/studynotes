@@ -569,43 +569,18 @@ test('getAccessToken refreshes 60 s before expiry and keeps the refresh token', 
   assert.strictEqual(store.data.expires_at, t + 3600_000);
 });
 
-test('licence credentials request OpenID and keep the ID token paired with the Drive access token', async () => {
+test('Google licence sign-in requests OpenID and keeps the ID token on refresh', async () => {
   const url = new URL(buildAuthUrl({ clientId: 'cid', redirectUri: 'http://127.0.0.1:5555', openid: true }));
   assert.deepStrictEqual(url.searchParams.get('scope').split(' '), ['openid', 'https://www.googleapis.com/auth/drive.file']);
   const initial = { access_token: 'old', refresh_token: 'refresh', expires_at: 300_000 };
   const store = memStore(initial);
   const auth = new GoogleAuth({ clientId: 'cid', tokenStore: store, now: () => 0,
     fetch: async () => json({ access_token: 'drive', id_token: 'identity', expires_in: 3600 }) });
-  assert.deepStrictEqual(await auth.licenceCredentials(), { accessToken: 'drive', idToken: 'identity' });
+  assert.strictEqual(await auth.getIdToken(), 'identity');
   assert.strictEqual(store.data.id_token, 'identity');
   const legacy = new GoogleAuth({ clientId: 'cid', tokenStore: memStore(initial), now: () => 0,
     fetch: async () => json({ access_token: 'drive', expires_in: 3600 }) });
-  await assert.rejects(legacy.licenceCredentials(), { code: 'GOOGLE_SIGN_IN' });
-});
-
-test('the recovery key round-trips through its private Drive file without initializing library sync', async () => {
-  const hash = 'a'.repeat(64);
-  const key = 'SNPRO-test-key';
-  let contents;
-  const drive = new DriveRemote({ auth: { getAccessToken: async () => 'drive' }, fetch: async (url, opts) => {
-    const parsed = new URL(url);
-    if (parsed.searchParams.has('q')) {
-      assert.match(parsed.searchParams.get('q'), new RegExp(hash));
-      return json({ files: contents ? [{ id: 'key-file' }] : [] });
-    }
-    if (parsed.searchParams.get('alt') === 'media') {
-      assert.ok(parsed.pathname.endsWith('/key-file'));
-      return new Response(contents);
-    }
-    assert.ok(parsed.pathname.startsWith('/upload/drive/v3/files'));
-    assert.ok(opts.body.toString().includes(key));
-    contents = key;
-    return json({ id: 'key-file' });
-  } });
-  assert.strictEqual(await drive.loadLicenceKey(hash), null);
-  await drive.saveLicenceKey(hash, key);
-  assert.strictEqual(await drive.loadLicenceKey(hash), key);
-  assert.strictEqual(drive.rootId, null);
+  await assert.rejects(legacy.getIdToken(), { code: 'GOOGLE_SIGN_IN' });
 });
 
 test('revoked refresh token clears the store; signOut revokes and clears', async () => {

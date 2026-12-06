@@ -152,8 +152,8 @@ back into the PDF file itself.
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
 | `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |
-| `activatePro` | `key, transfer?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates a key online. An empty string clears the local activation. Pass true to move an eligible device-bound activation. The transfer date, when present, is in epoch milliseconds. | desktop-only |
-| `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. | desktop-only |
+| `activatePro` | `key, transfer?, useGoogle?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates for this computer by default. Pass true for useGoogle to link the signed-in account, or true for transfer to move an eligible activation. An empty key clears the local activation. Requires agreement acceptance. The transfer date is in epoch milliseconds. | desktop-only |
+| `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. Requires agreement acceptance. | desktop-only |
 | `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after activation, removal or a revocation list changes the local state. | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |

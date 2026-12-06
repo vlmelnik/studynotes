@@ -45,9 +45,20 @@ function verifyActivation(token, publicKey = ACTIVATION_PUBLIC_KEY) {
 }
 
 function validRevocations(list) {
-  return Array.isArray(list?.revoked) && list.revoked.every(isHash) &&
+  return Number.isSafeInteger(list?.version) && list.version >= 0 &&
+    Array.isArray(list.revoked) && list.revoked.every(isHash) &&
     Array.isArray(list.superseded) && list.superseded.every(p => isHash(p?.keyId) &&
       Number.isSafeInteger(p.gen) && p.gen > 0);
+}
+
+function acceptsRevocations(next, previous) {
+  return validRevocations(next) && next.version >= (previous?.version ?? 0);
+}
+
+function proofMessage(route, body) {
+  const { key, device, timestamp, nonce, idToken, transfer } = body;
+  return Buffer.from(JSON.stringify(['StudyNotes licence proof v1', route, keyId(key) || '', device, timestamp, nonce,
+    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true]));
 }
 
 function state({ version, key, issuingKey, token, activationKey, device, revocations, accountBound }) {
@@ -55,9 +66,10 @@ function state({ version, key, issuingKey, token, activationKey, device, revocat
   if (eligibility.reason !== 'key') return eligibility;
   const id = keyId(key);
   const activation = verifyActivation(token, activationKey);
-  if (!activation || activation.keyId !== id || activation.device !== device) {
+  if (!activation || activation.keyId !== id) {
     return { pro: false, reason: 'activation_required' };
   }
+  if (activation.device !== device) return { pro: false, reason: 'device_changed' };
   if (revocations?.revoked?.includes(id)) return { pro: false, reason: 'revoked' };
   if (revocations?.superseded?.some(p => p.keyId === id && p.gen > activation.gen)) {
     return { pro: false, reason: 'superseded' };
@@ -65,4 +77,5 @@ function state({ version, key, issuingKey, token, activationKey, device, revocat
   return { ...eligibility, reason: 'activated', accountBound: accountBound === true };
 }
 
-module.exports = { verify, verifyActivation, state, keyId, hash, isHash, validRevocations, PUBLIC_KEY };
+module.exports = { verify, verifyActivation, state, keyId, hash, isHash, acceptsRevocations, proofMessage,
+  PUBLIC_KEY, ACTIVATION_PUBLIC_KEY };

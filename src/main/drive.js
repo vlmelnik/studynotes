@@ -240,7 +240,7 @@ class GoogleAuth {
     return this._refreshing;
   }
 
-  async licenceCredentials() {
+  async getIdToken() {
     let accessToken = await this.getAccessToken();
     let idToken = this.tokens?.id_token;
     // A Drive-only grant from an older app may need to be renewed with OpenID.
@@ -251,7 +251,7 @@ class GoogleAuth {
     if (!idToken || this.tokens?.access_token !== accessToken) {
       throw authError('Sign in to Google Drive again to activate Pro', 'GOOGLE_SIGN_IN');
     }
-    return { accessToken, idToken };
+    return idToken;
   }
 
   async signOut() {
@@ -500,26 +500,6 @@ class DriveRemote {
 
   upload(relPath, src) { return this._send(null, relPath, src); }
   update(id, relPath, src) { return this._send(id, relPath, src); }
-
-  async findLicenceKey(hash) {
-    const query = `trashed = false and appProperties has { key='snProKey' and value=${q(hash)} }`;
-    const { files } = await this._json(`${API}/files?${new URLSearchParams({ q: query, fields: 'files(id)', pageSize: '1' })}`);
-    return files?.[0]?.id;
-  }
-
-  async saveLicenceKey(hash, key) {
-    const id = await this.findLicenceKey(hash);
-    const base = `${UPLOAD_API}/files`;
-    await this._multipart(id ? `${base}/${encodeURIComponent(id)}` : base, id ? 'PATCH' : 'POST',
-      { name: 'StudyNotes Pro activation key.txt', mimeType: 'text/plain', appProperties: { snProKey: hash } },
-      Buffer.from(key));
-  }
-
-  async loadLicenceKey(hash) {
-    const id = await this.findLicenceKey(hash);
-    if (!id) return null;
-    return (await this.download(id)).toString('utf8');
-  }
 
   // src: Buffer or absolute file path. Create (id=null) or replace content.
   async _send(id, relPath, src, role = 'sync', props = {}) {

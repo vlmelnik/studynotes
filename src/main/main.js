@@ -213,8 +213,8 @@ function handle(name, fn) {
 
 // ---------- StudyNotes Pro (src/main/licence.js; test builds and development: everything open) ----------
 const licence = require('./licence');
-const { licenceState, readKey } = require('../shared/licence');
-const { deviceId } = require('./licence-device');
+const { licenceState } = require('../shared/licence');
+const { loadDevice } = require('./licence-device');
 const { licenceRequest } = require('./licence-client');
 const licenceTest = !app.isPackaged && TEST_MODE;
 const issuingKey = licenceTest ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
@@ -222,10 +222,10 @@ const activationKey = licenceTest ? process.env.STUDYNOTES_ACTIVATION_TEST_PUBLI
 const licenceServer = licenceTest ? process.env.STUDYNOTES_LICENCE_SERVER_URL : undefined;
 const proVersion = () => (licenceTest && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion();
 const licenceFetch = (route, body) => licenceRequest(net.fetch, route, body, licenceServer);
-let device;
+let deviceIdentity;
 async function licenceDevice() {
-  device ??= await deviceId(app.getPath('userData'));
-  return device;
+  deviceIdentity ??= await loadDevice(app.getPath('userData'), safeStorage);
+  return deviceIdentity;
 }
 const { desktopCapabilities, allOffCapabilities } = require('../shared/capabilities');
 function capabilities() {
@@ -239,7 +239,7 @@ function capabilities() {
 function proState() {
   if (!app.isPackaged && !(licenceTest && process.env.STUDYNOTES_PRO_LOCKED)) return { pro: true, reason: 'development' };
   const { proKey: key, proActivation: token, proAccountBound: accountBound } = config.settings || {};
-  return licence.state({ version: proVersion(), key, issuingKey, token, activationKey, device,
+  return licence.state({ version: proVersion(), key, issuingKey, token, activationKey, device: deviceIdentity?.device,
     revocations: config.licenceRevocations, accountBound });
 }
 
@@ -256,7 +256,9 @@ function changeLicence(run) {
   return result;
 }
 
-async function activatePro(rawKey, transfer, restore = false) {
+const agreementAccepted = () => (config.settings?.agreement || 0) >= 1;
+async function activatePro(rawKey, transfer, useGoogle = false, restore = false) {
+  if (!agreementAccepted()) return { state: proState(), code: 'agreement' };
   let key = typeof rawKey === 'string' ? rawKey.replace(/\s+/g, '') : '';
   if (!restore && !key) {
     await updateSettings({ proKey: '', proActivation: '', proAccountBound: false });
@@ -267,21 +269,17 @@ async function activatePro(rawKey, transfer, restore = false) {
     if (!eligibility.pro) return { state: proState(), code: 'invalid_key', reason: eligibility.reason };
   }
   try {
-    const account = await cloud.licenceAccount();
-    if (restore && !account) return { state: proState(), code: 'google_sign_in' };
-    const device = await licenceDevice();
-    if (account && !restore) await account.drive.saveLicenceKey(licence.hash(readKey(key).data), key);
-    const result = await licenceFetch(restore ? 'restore' : 'activate', {
-      device, ...(account && { idToken: account.idToken }), ...(!restore && { key, transfer: transfer === true }),
+    const idToken = useGoogle ? await cloud.licenceIdToken() : null;
+    if (useGoogle && !idToken) return { state: proState(), code: 'google_sign_in' };
+    const identity = await licenceDevice();
+    const route = restore ? 'restore' : 'activate';
+    const body = identity.request(route, {
+      ...(idToken && { idToken }), ...(!restore && { key, transfer: transfer === true }),
     });
+    const result = await licenceFetch(route, body);
     if (result?.code) return { state: proState(), code: result.code, transferAt: result.transferAt, canTransfer: result.canTransfer };
-    if (restore) {
-      if (!licence.isHash(result?.keyHash)) return { state: proState(), code: 'invalid_response' };
-      key = await account.drive.loadLicenceKey(result.keyHash);
-      const signed = readKey(key);
-      if (!signed || licence.hash(signed.data) !== result.keyHash) return { state: proState(), code: 'missing_backup' };
-    }
-    const checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device,
+    if (restore) key = result?.key;
+    const checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device: identity.device,
       revocations: config.licenceRevocations });
     if (!checked.pro) return { state: proState(), code: checked.reason === 'activation_required' ? 'invalid_response' : checked.reason };
     await updateSettings({ proKey: key, proActivation: result.token, proAccountBound: result.accountBound === true });
@@ -295,8 +293,8 @@ async function activatePro(rawKey, transfer, restore = false) {
 function publicSettings({ proActivation, proAccountBound, ...settings }) { return settings; }
 function editableSettings({ proKey, ...settings }) { return publicSettings(settings); }
 handle('licence:set', (key) => changeLicence(async () => (await activatePro(key)).state));
-handle('licence:activate', (key, transfer) => changeLicence(() => activatePro(key, transfer)));
-handle('licence:restore', () => changeLicence(() => activatePro(null, false, true)));
+handle('licence:activate', (key, transfer, useGoogle) => changeLicence(() => activatePro(key, transfer, useGoogle === true)));
+handle('licence:restore', () => changeLicence(() => activatePro(null, false, true, true)));
 handle('app:info', () => ({
   libraryRoot: library.root,
   settings: publicSettings(config.settings),
@@ -1028,12 +1026,8 @@ async function checkRevocations() {
   checkingRevocations = true;
   try {
     const list = await licenceFetch('revoked');
-    if (!licence.validRevocations(list)) return;
+    if (!licence.acceptsRevocations(list, config.licenceRevocations)) return;
     const previous = proState();
-    // A cached response from another data centre cannot undo a transfer seen earlier.
-    const generations = new Map((config.licenceRevocations?.superseded || []).map(({ keyId, gen }) => [keyId, gen]));
-    for (const { keyId, gen } of list.superseded) generations.set(keyId, Math.max(gen, generations.get(keyId) || 0));
-    list.superseded = [...generations].map(([keyId, gen]) => ({ keyId, gen }));
     config.licenceRevocations = list;
     config.lastLicenceCheck = Date.now();
     if (previous.reason !== proState().reason) broadcastPro();
@@ -1042,8 +1036,8 @@ async function checkRevocations() {
 }
 async function checkForUpdate() {
   // The revocation request is identical for every installation.
-  const agreed = (config.settings?.agreement || 0) >= 1;
-  if (agreed && (!TEST_MODE || licenceServer)) checkRevocations().catch(() => {});
+  const agreed = agreementAccepted();
+  if (agreed && (app.isPackaged || !TEST_MODE || licenceServer)) checkRevocations().catch(() => {});
   // tests: STUDYNOTES_UPDATE_FAKE=<version> pretends a newer release exists
   if (TEST_MODE) { if (process.env.STUDYNOTES_UPDATE_FAKE) update = { version: process.env.STUDYNOTES_UPDATE_FAKE, name: 'fake.exe', url: '', size: 0 }; }
   else {
