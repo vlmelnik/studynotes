@@ -955,7 +955,7 @@ export async function createLocalApi({
 
   const dispose = () => {
     speller.dispose();
-    ocrPool.stop();
+    ocrPool.close();
     setOpenLibNotebooksHandler(null);
     blobs.dispose();
     setLibUrlResolver(null);

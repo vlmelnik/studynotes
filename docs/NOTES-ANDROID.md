@@ -40,20 +40,27 @@ case-only path on both platforms before replacing the existing library logic.
 order, readers by device, language switching, the 180 s job and 30 s startup
 timeouts, the two-minute idle stop, the size and SHA-256 model check, and the
 failure rules. The first startup failure rejects every queued job with the
-same error and invalidates the model check. The pool takes a worker factory, a
-model reader, a digest function and a clock.
+same error and invalidates the model check. A check whose reads did not finish
+is not kept: the next call checks again, and a job that needs such a language
+gets the retry message. `close()` ends the pool for good (the web API calls it
+on teardown); the idle stop can still restart. The pool takes a worker
+factory, a model reader, a digest function and a clock.
 
 The desktop (`src/main/ocr.js`) keeps Node worker threads, reads the models
 from `assets/ocr` and captures the thread through `worker_threads`
 diagnostics. The web build (`src/renderer/web-ocr.js`) uses tesseract.js
 browser workers. `npm run build:web` copies the same model files to
-`dist-web/ocr/`, and the worker script and the three LSTM WebAssembly cores to
-`dist-web/tesseract/`. The page checks the models with WebCrypto, then each
-worker loads them from that URL with `cacheMethod: 'none'`, as the desktop
-worker loads them from the checked folder. The worker is a plain same-origin
-script, so the page's CSP does not block its WebAssembly. tesseract.js 7
-cannot take in-memory model bytes: `initialize` joins `data` instead of
-`code` for language objects.
+`dist-web/ocr/`, and tesseract.js' worker script and the three LSTM
+WebAssembly cores to `dist-web/tesseract/`. It also builds
+`src/renderer/ocr-worker.js` there. The page checks the models with
+WebCrypto, with a 20 s deadline per file. Each worker starts as
+`ocr-worker.js`, which replaces the worker's `fetch` and then loads
+tesseract.js' worker script. A model file reaches Tesseract only if the bytes
+the worker fetched have the shipped size and SHA-256; otherwise the language
+fails with the data error. The worker is a plain same-origin script, so the
+page's CSP does not block its WebAssembly. tesseract.js 7 cannot take
+in-memory model bytes: `initialize` joins `data` instead of `code` for
+language objects.
 
 `npm run test:web` reads the desktop reference image
 (`test/golden/ocr/v17-h-body.png`) and German, English and Russian lines
