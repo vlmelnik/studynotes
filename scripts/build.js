@@ -17,6 +17,19 @@ function rewriteWebIndexHtml(html) {
   return out;
 }
 
+// Text recognition in the page (src/renderer/web-ocr.js): the bundled models
+// (the desktop's assets/ocr), tesseract.js' browser worker script and its
+// LSTM-only WebAssembly cores (the worker picks relaxed SIMD, SIMD or plain).
+const OCR_CORES = ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'];
+function copyWebOcr(dist) {
+  const { OCR_MODELS } = require(path.join(root, 'src', 'shared', 'ocr-pool.js'));
+  fs.mkdirSync(path.join(dist, 'ocr'), { recursive: true });
+  for (const { file } of OCR_MODELS) fs.copyFileSync(path.join(root, 'assets', 'ocr', file), path.join(dist, 'ocr', file));
+  fs.mkdirSync(path.join(dist, 'tesseract'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js', 'dist', 'worker.min.js'), path.join(dist, 'tesseract', 'worker.min.js'));
+  for (const file of OCR_CORES) fs.copyFileSync(path.join(root, 'node_modules', 'tesseract.js-core', file), path.join(dist, 'tesseract', file));
+}
+
 async function build({ web = false, minify = false, proOpen = false } = {}) {
   const outName = web ? 'dist-web' : 'dist';
   const dist = path.join(root, outName);
@@ -72,6 +85,7 @@ async function build({ web = false, minify = false, proOpen = false } = {}) {
   if (web) {
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
     fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
+    copyWebOcr(dist);
   }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));
