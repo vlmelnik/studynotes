@@ -1176,7 +1176,7 @@ body.sub-sniplive.drawing .snip-veil { opacity: 0; }
 /* Below 600 px the tools no longer fit even with the side buttons in "More":
    the top bar scrolls sideways instead of running out of the window. */
 @media (max-width: 600px) {
-  .topbar { grid-template-columns: auto auto auto; justify-content: space-between; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
+  .topbar { grid-template-columns: auto auto auto; justify-content: space-between; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
   .topbar::-webkit-scrollbar { display: none; }
   .topbar .nb-title { max-width: 120px; }
   .tool-btn { width: 36px; }

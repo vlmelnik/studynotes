@@ -729,6 +729,7 @@ export class Viewer {
     }
     const L = this.layout[index];
     const p = this.pages[index];
+    if (!L || !p) return null;
     return { index, page: p, x: (cx - L.x) / this.zoom + (p.ox || 0), y: (cy - L.y) / this.zoom + (p.oy || 0) };
   }
 
@@ -849,6 +850,7 @@ export class Viewer {
 
   // The content point under a screen point ({ index, x, y } in page units).
   anchorAt(clientX, clientY) {
+    if (!this.layout.length) return null;
     const r = this.scroller.getBoundingClientRect();
     return this.hit(clientX, clientY, this.indexAtY(clientY - r.top + this.scroller.scrollTop));
   }
@@ -856,9 +858,10 @@ export class Viewer {
   // Scroll so that the content point `anchor` lies under (clientX, clientY).
   putAnchor(anchor, clientX, clientY) {
     if (!anchor) return;
-    const r = this.scroller.getBoundingClientRect();
     const L = this.layout[anchor.index];
     const p = this.pages[anchor.index];
+    if (!L || !p) return;
+    const r = this.scroller.getBoundingClientRect();
     this.scroller.scrollLeft = L.x + (anchor.x - (p.ox || 0)) * this.zoom - (clientX - r.left);
     this.scroller.scrollTop = L.y + (anchor.y - (p.oy || 0)) * this.zoom - (clientY - r.top);
   }

@@ -135,7 +135,11 @@ export class Tools {
     s.addEventListener('pointercancel', (e) => this.onUp(e, true));
     s.addEventListener('pointerleave', () => { if (!this.cur) this.eraserCursor.remove(); if (!this.laser.active) { this.laser.dot = null; this.laser.kick(); } });
     s.addEventListener('contextmenu', (e) => e.preventDefault());
-    s.addEventListener('lostpointercapture', (e) => { if (this.cur && this.cur.pointerId === e.pointerId) this.onUp(e, true); });
+    s.addEventListener('lostpointercapture', (e) => {
+      if ((this.cur && this.cur.pointerId === e.pointerId) ||
+          (this.laser.active && this.laser.pointerId === e.pointerId) ||
+          this.touches.has(e.pointerId)) this.onUp(e, true);
+    });
     s.addEventListener('dblclick', (e) => this.onDoubleClick(e));
   }
 
@@ -148,7 +152,7 @@ export class Tools {
     };
     this._altDown = (e) => { if (e.key === 'Alt') set(true); };
     this._altUp = (e) => { if (e.key === 'Alt' || !e.altKey) set(false); };
-    this._altBlur = () => set(false);
+    this._altBlur = () => { set(false); this.resetInput(); };
     window.addEventListener('keydown', this._altDown);
     window.addEventListener('keyup', this._altUp);
     window.addEventListener('blur', this._altBlur);
@@ -160,6 +164,14 @@ export class Tools {
     window.removeEventListener('blur', this._altBlur);
   }
 
+  resetInput() {
+    this.endPinch();
+    for (const id of this.touches.keys()) this.release(id);
+    this.touches.clear();
+    if (this.cur) this.cancelGesture(this.cur);
+    if (this.laser.active) this.laser.up(null, true);
+  }
+
   get tool() { return this.state.tool; }
   get selecting() { return this.tool === 'select' || this.tool === 'lasso'; }
 
@@ -167,7 +179,13 @@ export class Tools {
   onDown(e) {
     this.notePen(e);
     if (e.pointerType === 'touch' && this.touchDown(e)) return;
-    if (this.pinch && e.pointerType !== 'touch') this.pinch = null; // the pen wins over a pinch
+    if (e.pointerType !== 'touch') {
+      if (this.pinch) this.endPinch(); // the pen/mouse wins over a pinch
+      if (this.cur && this.cur.pointerType === 'touch') this.cancelGesture(this.cur);
+      if (this.laser.active && this.laser.pointerType === 'touch') this.laser.up(null, true);
+      for (const id of this.touches.keys()) this.release(id);
+      this.touches.clear();
+    }
     if (this.cur) {
       // some drivers report the eraser as a new pointer while the pen's line
       // is still open: finish the line, then erase
@@ -186,7 +204,7 @@ export class Tools {
     }
     const target = e.target;
     // Interactive elements inside pages handle themselves.
-    if (target.closest('.sel-toolbar, .tb-handle, .table-tools')) return;
+    if (target.closest('.sel-toolbar, .tb-handle, .table-tools, .page-bm, .page-end-btn, a[href]')) return;
     if (target.isContentEditable) return; // editing text / a table cell
     if (this.tool === 'text' && target.closest('.textbox')) return;
 
@@ -206,7 +224,7 @@ export class Tools {
       if (hit) { e.preventDefault(); return placeAt(this.editor, hit); }
     }
     const wantsPan = e.button === 1 || this.spaceHeld || this.tool === 'hand' ||
-      (e.pointerType === 'touch' && !this.editor.settings.fingerDraws) ||
+      (e.pointerType === 'touch' && !this.editor.settings.fingerDraws && drawTool) ||
       (e.pointerType === 'mouse' && e.button === 0 && !this.editor.settings.mouseDraws && drawTool);
     if (wantsPan) return this.startPan(e);
     // Some tablet drivers turn the pen's side button into a right mouse click:
@@ -285,11 +303,13 @@ export class Tools {
 
   onMove(e) {
     this.notePen(e);
-    if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
-      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType === 'touch') {
+      if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.pinch) { if (this.pinch.ids.includes(e.pointerId)) this.pinchMove(); return; }
     }
-    if (this.tool === 'laser') this.laser.move(e);
+    if (this.tool === 'laser' && (e.pointerType === 'touch'
+      ? (this.laser.active && this.laser.pointerId === e.pointerId)
+      : (!this.laser.active || this.laser.pointerId === e.pointerId))) this.laser.move(e);
     const hit = this.viewer.hit(e.clientX, e.clientY);
     if (hit) this.lastPointer = { index: hit.index, x: hit.x, y: hit.y };
     if (hit && !this.cur && (this.tool === 'select' || this.tool === 'hl')) peekLayout(this.editor, hit.page); // ready before the click
@@ -299,7 +319,10 @@ export class Tools {
       if (hit && this.tool === 'select') { const lay = peekLayout(this.editor, hit.page); over = !!(lay && charAt(lay, hit.x, hit.y)); }
       this.viewer.scroller.classList.toggle('over-text', over);
     }
-    if (this.tool === 'eraser' || (this.cur && this.cur.kind === 'erase') || (e.pointerType === 'pen' && penButton(e))) this.moveEraserCursor(e);
+    const showEraser = e.pointerType === 'touch'
+      ? (this.cur && this.cur.kind === 'erase' && this.cur.pointerId === e.pointerId)
+      : ((!this.cur || this.cur.pointerId === e.pointerId) && (this.tool === 'eraser' || (this.cur && this.cur.kind === 'erase') || (e.pointerType === 'pen' && penButton(e))));
+    if (showEraser) this.moveEraserCursor(e);
     else if (e.pointerType === 'pen' && this.eraserCursor.isConnected && this.tool !== 'eraser') this.eraserCursor.remove();
     if (e.pointerType === 'pen' && this.penButtonSwitch(e)) return;
     const c = this.cur;
@@ -327,23 +350,23 @@ export class Tools {
   }
 
   onUp(e, cancelled = false) {
+    if (this.laser.active && this.laser.pointerId === e.pointerId) this.laser.up(e, cancelled);
     if (e.pointerType === 'touch' && this.touches.delete(e.pointerId) && this.pinch) {
       // One finger of the pinch lifted: the pinch ends; the other finger
-      // does nothing until it lifts too (or a new second finger pinches).
-      if (this.pinch.ids.includes(e.pointerId)) this.pinch = null;
+      // does nothing until it lifts too.
+      if (this.pinch.ids.includes(e.pointerId)) this.endPinch();
       return;
     }
-    if (this.laser.active) this.laser.up(e);
     const c = this.cur;
     if (!c || c.pointerId !== e.pointerId) return;
     this.cur = null;
-    try { this.viewer.scroller.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    if (!c.keepCapture) this.release(e.pointerId);
     switch (c.kind) {
       case 'pan': this.viewer.scroller.classList.remove('panning'); this.viewer.resetOverscroll(); break;
       case 'stroke': this.endStroke(c, cancelled); break;
-      case 'erase': this.endErase(c); break;
-      case 'lasso': this.endLasso(c); break;
-      case 'band': this.endBand(c); break;
+      case 'erase': this.endErase(c, cancelled); break;
+      case 'lasso': this.endLasso(c, cancelled); break;
+      case 'band': this.endBand(c, cancelled); break;
       case 'ptext':
         if (c.hl && !cancelled && Math.hypot(e.clientX - c.from[0], e.clientY - c.from[1]) < 4) {
           // a click on a highlight: select it (to move, recolour or delete it)
@@ -394,6 +417,10 @@ export class Tools {
     try { this.viewer.scroller.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   }
 
+  release(pointerId) {
+    try { this.viewer.scroller.releasePointerCapture(pointerId); } catch { /* ignore */ }
+  }
+
   pagePoint(c, ev) {
     const r = c.rect;
     return [(ev.clientX - r.left) / this.viewer.zoom, (ev.clientY - r.top) / this.viewer.zoom];
@@ -404,20 +431,34 @@ export class Tools {
   // pinch); one finger goes on to the usual handling (pan, or draw with
   // Settings → "Draw with finger").
   touchDown(e) {
-    if (e.isPrimary) { this.touches.clear(); this.pinch = null; } // first finger of a new touch: forget stale ones
-    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.touches.size < 2 && !this.pinch) return false;
-    e.preventDefault();
     const c = this.cur;
-    // A pen or mouse in progress is never disturbed; a third finger is ignored.
-    if ((c && !this.touches.has(c.pointerId)) || this.pinch || this.touches.size > 2) return true;
-    // A second finger while one finger draws: that line was not meant – drop it.
-    if (c) this.cancelGesture(c);
+    // A pen or mouse in progress (including a pen/mouse laser) is never disturbed by palms.
+    if ((c && c.pointerType !== 'touch') || (this.laser.active && this.laser.pointerType !== 'touch')) {
+      e.preventDefault();
+      return true;
+    }
+    if (e.isPrimary) { this.touches.clear(); this.endPinch(); } // first finger of a new touch: forget stale ones
+    // A third finger during a pinch is ignored.
+    if (this.pinch || this.touches.size >= 2) { e.preventDefault(); return true; }
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size < 2) return false;
+    e.preventDefault();
+    // A second finger while one finger draws (or uses the laser): drop it and pinch.
+    if (c) this.cancelGesture(c, true);
+    if (this.laser.active) this.laser.up(null, true, true);
     const ids = [...this.touches.keys()];
     const [a, b] = ids.map((id) => this.touches.get(id));
     const state = pinchStart(a, b, this.viewer.zoom);
     this.pinch = { ids, state, anchor: this.viewer.anchorAt(state.mid.x, state.mid.y) };
+    for (const id of ids) this.capture({ pointerId: id });
     return true;
+  }
+
+  endPinch() {
+    if (!this.pinch) return;
+    const { ids } = this.pinch;
+    this.pinch = null;
+    for (const id of ids) this.release(id);
   }
 
   pinchMove() {
@@ -429,8 +470,9 @@ export class Tools {
   }
 
   // End the gesture as cancelled; a line being drawn is dropped, however long.
-  cancelGesture(c) {
+  cancelGesture(c, keepCapture = false) {
     c.discard = true;
+    c.keepCapture = keepCapture;
     const t = this.touches.get(c.pointerId) || { x: 0, y: 0 };
     this.onUp({ pointerId: c.pointerId, clientX: t.x, clientY: t.y }, true);
   }
@@ -439,7 +481,7 @@ export class Tools {
   startPan(e) {
     e.preventDefault();
     const s = this.viewer.scroller;
-    this.cur = { kind: 'pan', pointerId: e.pointerId, x: e.clientX, y: e.clientY, sl: s.scrollLeft, st: s.scrollTop };
+    this.cur = { kind: 'pan', pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY, sl: s.scrollLeft, st: s.scrollTop };
     s.classList.add('panning');
     this.capture(e);
   }
@@ -490,7 +532,7 @@ export class Tools {
     }
     // On printed PDF text: select the text (copy / highlight / underline).
     if (this.textSel.start(e, hit, view)) {
-      this.cur = { kind: 'ptext', pointerId: e.pointerId, rect: this.viewer.pageClientRect(hit.index), hl, hit, from: [e.clientX, e.clientY] };
+      this.cur = { kind: 'ptext', pointerId: e.pointerId, pointerType: e.pointerType, rect: this.viewer.pageClientRect(hit.index), hl, hit, from: [e.clientX, e.clientY] };
       this.capture(e);
       return;
     }
@@ -502,7 +544,7 @@ export class Tools {
     // Empty spot: rubber-band selection.
     const band = h('div', { class: 'band-rect' });
     view.overlay.append(band);
-    this.cur = { kind: 'band', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id, rect: this.viewer.pageClientRect(hit.index), start: [hit.x, hit.y], end: [hit.x, hit.y], band };
+    this.cur = { kind: 'band', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id, rect: this.viewer.pageClientRect(hit.index), start: [hit.x, hit.y], end: [hit.x, hit.y], band };
     this.capture(e);
   }
 
@@ -517,8 +559,9 @@ export class Tools {
     });
   }
 
-  endBand(c) {
+  endBand(c, cancelled) {
     c.band.remove();
+    if (cancelled || c.discard) return;
     const [x0, y0] = c.start, [x1, y1] = c.end;
     const r = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
     if (r[2] - r[0] < 2 && r[3] - r[1] < 2) return;
@@ -567,7 +610,7 @@ export class Tools {
     const live = view.makeRegionCanvas('live-canvas');
     if (tool === 'hl') live.canvas.style.mixBlendMode = view.highlighterBlend() || 'multiply';
     this.cur = {
-      kind: 'stroke', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id, st, live,
+      kind: 'stroke', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id, st, live,
       rect: this.viewer.pageClientRect(hit.index), isPen: e.pointerType === 'pen',
       straight: tool === 'hl' && (this.state.hl.straight || e.shiftKey), holdAnchor: [e.clientX, e.clientY], snapped: false,
       speed: new SpeedPressure(),
@@ -739,7 +782,7 @@ export class Tools {
   // ---------- shapes tool (drag) ----------
   startShape(e, hit, view) {
     this.cur = {
-      kind: 'shape', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id, strokes: [],
+      kind: 'shape', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id, strokes: [],
       live: view.makeRegionCanvas('live-canvas'), rect: this.viewer.pageClientRect(hit.index), start: [hit.x, hit.y],
     };
     this.capture(e);
@@ -796,7 +839,7 @@ export class Tools {
   startErase(e, hit, view) {
     const data = this.editor.pageData(hit.page.id);
     this.cur = {
-      kind: 'erase', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id,
+      kind: 'erase', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id,
       rect: this.viewer.pageClientRect(hit.index), last: [hit.x, hit.y], before: data, changed: false,
     };
     this.capture(e);
@@ -845,8 +888,14 @@ export class Tools {
     }
   }
 
-  endErase(c) {
-    if (c.changed) this.editor.pushUndo(c.pageId, c.before, this.editor.pageData(c.pageId));
+  endErase(c, cancelled) {
+    if (c.pointerType === 'touch') this.eraserCursor.remove();
+    if (!c.changed) return;
+    if (c.discard || cancelled) {
+      this.editor.setPageData(c.pageId, c.before);
+      return;
+    }
+    this.editor.pushUndo(c.pageId, c.before, this.editor.pageData(c.pageId));
   }
 
   // ---------- lasso ----------
@@ -859,7 +908,7 @@ export class Tools {
     svg.append(poly);
     view.overlay.append(svg);
     this.cur = {
-      kind: 'lasso', pointerId: e.pointerId, view, index: hit.index, pageId: hit.page.id,
+      kind: 'lasso', pointerId: e.pointerId, pointerType: e.pointerType, view, index: hit.index, pageId: hit.page.id,
       rect: this.viewer.pageClientRect(hit.index), pts: [[hit.x, hit.y]], svg, poly,
       // lasso option "Text area": a rectangle around printed text to make it editable
       // (Text area is text recognition: without Pro – e.g. a mode saved by a test build – the lasso selects as usual)
@@ -884,8 +933,9 @@ export class Tools {
     c.poly.setAttribute('points', c.pts.map((q) => q.join(',')).join(' '));
   }
 
-  endLasso(c) {
+  endLasso(c, cancelled) {
     c.svg.remove();
+    if (cancelled || c.discard) return;
     if (c.textArea) {
       if (!c.end) return;
       const [x0, y0] = c.pts[0], [x1, y1] = c.end;
@@ -1145,7 +1195,7 @@ export class Tools {
       el._x = o ? o.x : 0; el._y = o ? o.y : 0;
     }
     const sc = this.viewer.scroller;
-    this.cur = { kind: 'seltransform', pointerId: e.pointerId, mode, anchor, start: [e.clientX, e.clientY], scroll0: [sc.scrollLeft, sc.scrollTop], tx: 0, ty: 0, s: 1 };
+    this.cur = { kind: 'seltransform', pointerId: e.pointerId, pointerType: e.pointerType, mode, anchor, start: [e.clientX, e.clientY], scroll0: [sc.scrollLeft, sc.scrollTop], tx: 0, ty: 0, s: 1 };
     if (mode === 'rotate') {
       const [bx0, by0, bx1, by1] = sel.bbox;
       const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;

@@ -56,6 +56,8 @@ test('zoom is clamped to the limits and reacts at once when pinching back', () =
   near(step.zoom, 3);
   step = pinchStep(step.state, { x: 0, y: 0 }, { x: 10, y: 0 }, limits); // wants 0.1
   assert.equal(step.zoom, 0.5);
+  step = pinchStep(step.state, { x: 0, y: 0 }, { x: 20, y: 0 }, limits); // spread back out from min zoom
+  near(step.zoom, 1);
 });
 
 test('two fingers moving together pan without zooming', () => {
