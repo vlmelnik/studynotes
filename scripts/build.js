@@ -43,7 +43,7 @@ function rewriteWebIndexHtml(html, { googleClientId = '' } = {}) {
   if (googleClientId) {
     for (const [directive, sources] of Object.entries(GOOGLE_CSP)) out = addCspSources(out, directive, sources);
   }
-  return out;
+  return out.replace(/(\r?\n)(<\/head>)/, '$1  <meta name="robots" content="noindex, nofollow">$1$2');
 }
 
 // A Web OAuth client id is public, but it ends up in code: accept only its shape.
@@ -126,8 +126,12 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   if (!fs.existsSync(path.join(dist, 'app.css'))) fs.writeFileSync(path.join(dist, 'app.css'), '');
   const indexSrc = path.join(root, 'src', 'renderer', 'index.html');
   const indexDst = path.join(dist, 'index.html');
-  if (web) fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8'), { googleClientId }));
-  else fs.copyFileSync(indexSrc, indexDst);
+  if (web) {
+    fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8'), { googleClientId }));
+    fs.writeFileSync(path.join(dist, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
+  } else {
+    fs.copyFileSync(indexSrc, indexDst);
+  }
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });

@@ -37,6 +37,7 @@ async function readDownloadedPdf(download) {
 }
 
 const DIST_WEB = path.resolve(__dirname, '..', '..', 'dist-web');
+const WEB_PATH = '/studynotes/';
 // File names the static server answers with changed bytes (OCR model check).
 const changedFiles = new Set();
 
@@ -60,7 +61,7 @@ const MIME = {
   '.map': 'application/json',
 };
 
-// Tiny static file server for dist-web/.
+// Serve the build under the same path as the Pages site.
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -71,7 +72,12 @@ function startStaticServer(rootDir) {
         res.end(html);
         return;
       }
-      const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      if (!urlPath.startsWith(WEB_PATH)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const rel = urlPath.slice(WEB_PATH.length) || 'index.html';
       const abs = path.resolve(rootDir, rel);
       if (abs !== rootDir && !abs.startsWith(rootDir + path.sep)) {
         res.writeHead(403);
@@ -244,7 +250,7 @@ async function driveSyncSection(browser, tmp) {
       return route.fulfill({ status: res.status, headers: out, body: Buffer.from(await res.arrayBuffer()) });
     });
 
-    await page.goto(url + '/index.html', { waitUntil: 'load' });
+    await page.goto(url + WEB_PATH, { waitUntil: 'load' });
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
     const agree = page.locator('.modal-actions .btn-primary', { hasText: 'Accept and continue' });
     if (await agree.isVisible().catch(() => false)) {
@@ -353,7 +359,7 @@ if (process.argv[2] === '--chromium-driver') {
     const pageData = () => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id); });
 
     // ---------- 1. Boot in plain Chromium ----------
-    await page.goto(url + '/index.html', { waitUntil: 'load' });
+    await page.goto(url + WEB_PATH, { waitUntil: 'load' });
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
 
     // Accept the Welcome agreement modal on first load.
@@ -384,6 +390,10 @@ if (process.argv[2] === '--chromium-driver') {
     }));
     check('drive: without a client id the sync UI is hidden and Google is not allowed or loaded',
       !noSyncUi.cloudBtn && !noSyncUi.gis && !/google/.test(noSyncUi.csp), JSON.stringify(noSyncUi));
+    await ed(() => window.__app.showSettings('about'));
+    check('about: the browser test version explains where notebooks are saved',
+      await page.getByText('Test version of StudyNotes for the browser. Notebooks are saved in this browser.', { exact: true }).isVisible());
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
 
     // ---------- 2. Create and open a notebook ----------
     const rel = await ed(async () => {
@@ -623,7 +633,7 @@ if (process.argv[2] === '--chromium-driver') {
     // ---------- 7. Multi-tab lock: second tab shows notice and never writes ----------
     const page2 = await context.newPage();
     page2.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
-    await page2.goto(url + '/index.html', { waitUntil: 'load' });
+    await page2.goto(url + WEB_PATH, { waitUntil: 'load' });
     await page2.waitForSelector('.web-lock-notice', { timeout: 10000 });
     const lockInfo = await page2.evaluate(() => ({
       text: document.body.textContent || '',
@@ -694,7 +704,7 @@ if (process.argv[2] === '--chromium-driver') {
     await roPage.addInitScript(() => {
       Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
     });
-    await roPage.goto(url + '/index.html', { waitUntil: 'load' });
+    await roPage.goto(url + WEB_PATH, { waitUntil: 'load' });
     await roPage.waitForSelector('.web-readonly-banner', { timeout: 10000 });
     await roPage.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 15000 });
     const roInfo = await roPage.evaluate(async (r) => {
