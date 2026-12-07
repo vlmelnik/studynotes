@@ -18,7 +18,7 @@ plugins for Obsidian (Claudian):
    (or enter its path). Choose a model if you like.
 3. In a notebook press **Ctrl+J** (the default AI assistant shortcut). The chat opens on the right.
 
-In the chat you can attach pictures, PDFs and text files (paper clip, drag and
+In the chat you can attach pictures, PDFs and text files (the + button, drag and
 drop, Ctrl+V); pictures and PDFs go to Claude as attachments, text files as
 part of the message, and Claude can place an attached picture in the notes
 (`write_notes` image block). All chats are kept in `chats.json` in the app's

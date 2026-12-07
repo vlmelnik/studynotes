@@ -150,7 +150,7 @@ back into the PDF file itself.
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
 | `screenPixel` | `x`, `y` | colour as `#rrggbb`, or `null` | Captures the window and returns the colour of one pixel (eyedropper). | desktop-only |
-| `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
+| `clipboardFiles` | `opts?` (`{ bytes?: boolean }`) | list of `{ kind, path, name, bytes? }` | Returns image (with bytes) and PDF files copied in the file manager. With `{ bytes: true }` (chat attachments) it also lists text files (`.txt`, `.md`, `.csv`, `.json`, `.tex`) and recordings, all with bytes, capped at 40 MB per picture, 30 MB per PDF, 2 MB per text file and 500 MB per recording, and at most 20 files; files without bytes come back flagged `tooLarge`, `unreadable` or `skipped` (over 20), other types as `kind: 'other'`. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
 | `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |

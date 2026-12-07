@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
-const { chooseDropdown } = require('./harness/page');
+const { at, chooseDropdown } = require('./harness/page');
 const { worksheetPdf } = require('../fixtures/worksheet');
 
 (async () => {
@@ -122,6 +122,126 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   check('the attached picture is placed in the notebook', after === itemsBefore + 1 && /Wrote 2 block/.test(pic), JSON.stringify({ itemsBefore, after, pic }));
   if (process.env.SHOT) { fs.mkdirSync(process.env.SHOT, { recursive: true }); await win.screenshot({ path: path.join(process.env.SHOT, 'chat-files.png') }); }
   check('the user message lists its files', (await win.locator('.chat-msg.user .chat-file').count()) === 3);
+
+  // ---- copy selected assistant text with Ctrl+C, right-click menu, and hover copy buttons ----
+  const readClip = () => app.evaluate(async ({ clipboard }) => clipboard.readText());
+  const writeClip = (s) => app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), s);
+  // the real clipboard is used only on CI: locally it would overwrite the user's clipboard
+  const clipWorks = !!process.env.CI && await app.evaluate(async ({ clipboard }) => {
+    try { await clipboard.writeText('sn-clip-probe'); return (await clipboard.readText()) === 'sn-clip-probe'; } catch { return false; }
+  });
+  if (clipWorks) await writeClip('');
+  await win.evaluate((v) => { window.__realClip = v; }, clipWorks);
+  const selectedText = await win.evaluate(() => {
+    window.__testApi.clear();
+    window.__copyEvents = [];
+    window.__onCopy = (e) => { window.__copyEvents.push({ sel: window.getSelection().toString(), prevented: e.defaultPrevented }); if (!window.__realClip) e.preventDefault(); };
+    document.addEventListener('copy', window.__onCopy);
+    const el = document.querySelector('.chat-msg.assistant .chat-text.md b');
+    document.activeElement?.blur?.();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    return sel.toString();
+  });
+  await win.keyboard.press('Control+c');
+  await win.waitForTimeout(150);
+  const ctrlCCopied = clipWorks ? await readClip() : '';
+  const copyMeta = await win.evaluate(() => {
+    document.removeEventListener('copy', window.__onCopy);
+    return { events: window.__copyEvents, editorCopy: window.__testApi.calls().includes('clip:write') };
+  });
+  check('Ctrl+C copies selected assistant text instead of notebook objects',
+    selectedText.length > 5 && !copyMeta.editorCopy
+      && copyMeta.events.some((ev) => ev.sel === selectedText && !ev.prevented)
+      && (!clipWorks || ctrlCCopied === selectedText),
+    JSON.stringify({ selectedText, ctrlCCopied, clipWorks, copyMeta }));
+
+  if (!clipWorks) {
+    await win.evaluate(() => { window.__copiedText = ''; window.__testApi.stub('clip:text', (t) => { window.__copiedText = String(t || ''); }); });
+  }
+  const lastCopied = async () => (clipWorks ? readClip() : win.evaluate(() => window.__copiedText));
+  const resetCopied = async () => (clipWorks ? writeClip('') : win.evaluate(() => { window.__copiedText = ''; }));
+
+  await resetCopied();
+  await win.locator('.chat-msg.assistant .chat-text.md b').first().click({ button: 'right' });
+  const copyMenuItem = win.locator('.menu .menu-item', { hasText: 'Copy' });
+  await copyMenuItem.waitFor({ timeout: 3000 });
+  await copyMenuItem.click();
+  await win.waitForTimeout(150);
+  const ctxCopied = await lastCopied();
+  check('right-click on chat selection offers Copy and copies selected text', ctxCopied === selectedText, JSON.stringify({ selectedText, ctxCopied }));
+
+  await resetCopied();
+  await win.evaluate(() => window.getSelection()?.removeAllRanges());
+  await win.mouse.move(10, 10);
+  await win.waitForTimeout(200);
+  const assistantRow = win.locator('.chat-row.assistant').last();
+  const assistantCopy = assistantRow.locator('.chat-copy');
+  const hiddenOp = await assistantCopy.evaluate((el) => getComputedStyle(el).opacity);
+  await assistantRow.hover();
+  await win.waitForTimeout(200);
+  const hoverCheck = await assistantRow.evaluate((row) => {
+    const msg = row.querySelector('.chat-msg').getBoundingClientRect();
+    const btn = row.querySelector('.chat-copy').getBoundingClientRect();
+    const op = getComputedStyle(row.querySelector('.chat-copy')).opacity;
+    return { op, rightOfBubble: btn.left >= msg.right - 1 };
+  });
+  await assistantCopy.click();
+  await win.waitForTimeout(150);
+  const mdCopied = await lastCopied();
+  const hasCopiedState = await assistantCopy.evaluate((el) => el.classList.contains('copied'));
+  check('hover copy button appears right of assistant bubble and copies original markdown',
+    hiddenOp === '0' && hoverCheck.op === '1' && hoverCheck.rightOfBubble && hasCopiedState
+      && /^\*\*seen: images=1 documents=1 text-file=true\*\*/.test(mdCopied),
+    JSON.stringify({ hiddenOp, hoverCheck, hasCopiedState, mdCopied }));
+
+  await resetCopied();
+  const userRow = win.locator('.chat-row.user').last();
+  await userRow.hover();
+  await win.waitForTimeout(200);
+  const userHover = await userRow.evaluate((row) => {
+    const msg = row.querySelector('.chat-msg').getBoundingClientRect();
+    const btn = row.querySelector('.chat-copy').getBoundingClientRect();
+    const op = getComputedStyle(row.querySelector('.chat-copy')).opacity;
+    return { op, leftOfBubble: btn.right <= msg.left + 1 };
+  });
+  await userRow.locator('.chat-copy').click();
+  await win.waitForTimeout(150);
+  const userCopied = await lastCopied();
+  check('hover copy button appears left of user bubble and copies user message',
+    userHover.op === '1' && userHover.leftOfBubble && userCopied === 'picture test',
+    JSON.stringify({ userHover, userCopied }));
+  // a chat selection left behind must not take Ctrl+A / Ctrl+C away from the page
+  await win.evaluate(() => {
+    window.__testApi.stub('clip:write', () => true);
+    const r = document.createRange();
+    r.selectNodeContents(document.querySelector('.chat-msg.assistant .chat-text'));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r);
+  });
+  // page 2 is in view and has the placed picture for Ctrl+A to select
+  await ed(() => { const e = window.__app.active; e.tools.clearSelection(); e.viewer.view(1).el.scrollIntoView({ block: 'start' }); e.setTool('select'); });
+  await win.waitForTimeout(300);
+  const [px, py] = await at(ed, 40, 40, 1);
+  const onPage = await ed(([x, y]) => window.__app.active.viewer.hit(x, y)?.index === 1 && !!document.elementFromPoint(x, y)?.closest('.viewer'), [px, py]);
+  await win.mouse.click(px, py);
+  await win.evaluate(() => window.__testApi.clear());
+  await win.keyboard.press('Control+a');
+  const pageSel = await ed(() => !!window.__app.active.tools.sel);
+  await win.keyboard.press('Control+c');
+  await win.waitForTimeout(150);
+  const pageCopy = await win.evaluate(() => ({
+    chatSel: window.getSelection().toString().length,
+    wrote: window.__testApi.calls().includes('clip:write'),
+  }));
+  check('after clicking the page, Ctrl+A / Ctrl+C work on the page again, not on the old chat selection',
+    onPage && pageCopy.chatSel === 0 && pageSel && pageCopy.wrote, JSON.stringify({ ...pageCopy, pageSel, onPage }));
+  await win.evaluate(() => window.__testApi.unstub('clip:write'));
+  await ed(() => window.__app.active.tools.clearSelection());
+  if (!clipWorks) await win.evaluate(() => window.__testApi.unstub('clip:text'));
 
   // ---- history ----
   await win.getByRole('button', { name: 'Chat history' }).click();
@@ -302,6 +422,76 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     loopOnly.strokes === figureInk.length && JSON.stringify(loopOnly.texts) === JSON.stringify(['B_r', 'H_c', 'H', 'B']), JSON.stringify(loopOnly));
   const none = await ed(() => { const e = window.__app.active; e.tools.clearSelection(true); e.undo(); const d = e.pageData(e.pages[0].id); return d.strokes.length + d.texts.length; });
   check('the next Ctrl+Z removes the loop with its labels', none === 0, String(none));
+
+  // ---- composer: auto-grow, cap, focus-on-click, disabled send, paste file fallback, stop button ----
+  const input = win.locator('.chat-input');
+  const sendBtn = win.locator('.chat-send');
+  const hEmpty = await input.evaluate((el) => el.getBoundingClientRect().height);
+  check('composer starts compact with send button disabled when empty',
+    hEmpty >= 40 && hEmpty <= 70 && await sendBtn.isDisabled(), JSON.stringify({ hEmpty }));
+
+  await win.evaluate(() => document.activeElement?.blur?.());
+  await win.locator('.chat-composer-row').click({ position: { x: 140, y: 15 } });
+  check('clicking the empty part of the composer focuses the textarea',
+    await win.evaluate(() => document.activeElement?.classList.contains('chat-input')));
+
+  await input.fill('line\n'.repeat(6) + 'end');
+  const hMid = await input.evaluate((el) => el.getBoundingClientRect().height);
+  check('composer grows with multi-line text and enables send button',
+    hMid > hEmpty + 40 && !(await sendBtn.isDisabled()), JSON.stringify({ hEmpty, hMid }));
+
+  await input.fill('line\n'.repeat(30) + 'end');
+  const hCap = await input.evaluate((el) => ({ h: el.getBoundingClientRect().height, sh: el.scrollHeight, ch: el.clientHeight }));
+  check('composer height is capped and scrolls on very long text',
+    hCap.h <= 246 && hCap.sh > hCap.ch + 20, JSON.stringify(hCap));
+
+  await input.fill('');
+  const hReset = await input.evaluate((el) => el.getBoundingClientRect().height);
+  check('composer shrinks back and disables send when cleared',
+    Math.abs(hReset - hEmpty) <= 2 && await sendBtn.isDisabled(), JSON.stringify({ hEmpty, hReset }));
+
+  // Explorer file-list paste fallback (stubbed clip:files)
+  await win.evaluate((pngArr) => {
+    window.__clipOpts = null;
+    window.__testApi.stub('clip:files', (opts) => {
+      window.__clipOpts = opts;
+      return [
+        { kind: 'pdf', name: 'pasted.pdf', bytes: new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]) },
+        { kind: 'text', name: 'pasted.md', bytes: new TextEncoder().encode('# Hello') },
+        { kind: 'image', name: 'pasted.png', bytes: new Uint8Array(pngArr) },
+      ];
+    });
+    const dt = new DataTransfer();
+    document.querySelector('.chat-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [...png]);
+  await win.waitForFunction(() => document.querySelectorAll('.chat-composer .chat-files .chat-file').length === 3, null, { timeout: 5000 });
+  const pastedCheck = await win.evaluate(() => {
+    const names = [...document.querySelectorAll('.chat-composer .chat-files .chat-file-name')].map((el) => el.textContent);
+    const opts = window.__clipOpts;
+    window.__testApi.unstub('clip:files');
+    return { names, opts };
+  });
+  check('pasting Explorer files falls back to clipboardFiles({ bytes: true }) and attaches PDF, text and image',
+    pastedCheck.opts?.bytes === true
+      && pastedCheck.names.includes('pasted.pdf')
+      && pastedCheck.names.includes('pasted.md')
+      && pastedCheck.names.includes('pasted.png')
+      && !(await sendBtn.isDisabled()),
+    JSON.stringify(pastedCheck));
+  // Clear attached chips before stop test
+  while (await win.locator('.chat-composer .chat-file .icon-btn').count() > 0) {
+    await win.locator('.chat-composer .chat-file .icon-btn').first().click();
+  }
+
+  // Send button becomes Stop while running and stops the reply
+  await input.fill('slow stop test');
+  await sendBtn.click();
+  await win.waitForFunction(() => document.querySelector('.chat-send')?.getAttribute('title') === 'Stop', null, { timeout: 10000 });
+  const whileRunning = await sendBtn.evaluate((el) => ({ title: el.getAttribute('title'), disabled: el.disabled, stopClass: el.classList.contains('stop') }));
+  await sendBtn.click();
+  await win.waitForFunction(() => !document.querySelector('.chat-msg.assistant .ai-wait') && document.querySelector('.chat-send')?.getAttribute('title') === 'Send', null, { timeout: 10000 });
+  check('send button becomes Stop while running and stops the reply',
+    whileRunning.title === 'Stop' && !whileRunning.disabled && whileRunning.stopClass, JSON.stringify(whileRunning));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });
