@@ -10,7 +10,7 @@
 import { toast } from './ui.js';
 import { uid } from './tools.js';
 import { layoutNotes, notesStyle } from '../shared/notes-layout.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { fontCss } from '../shared/fonts.js';
 import { notText } from '../shared/ink-junk.js';
 
 const PAUSE = 800; // ms without writing before a group is read (mouse, or the pen away)
@@ -21,8 +21,7 @@ const MAX = 4000; // never wait longer than this after the last stroke
 let canvas;
 function measure(text, r) {
   canvas ||= document.createElement('canvas').getContext('2d');
-  const f = FONTS[r.ff] || FONTS[DEFAULT_FONT];
-  canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px "${f.css}", "Segoe UI", sans-serif`;
+  canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px ${fontCss(r.ff)}`;
   return canvas.measureText(text).width;
 }
 

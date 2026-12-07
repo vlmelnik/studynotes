@@ -161,9 +161,9 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   // Fonts: the same TTF files the PDF export embeds, so screen and export match.
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
   if (web) {
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
-    fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
     fs.copyFileSync(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), path.join(dist, 'THIRD-PARTY-NOTICES.txt'));
     await buildWebOcr(dist, { minify, target: webTarget });
     // Background removal (src/renderer/bg-worker.js): the desktop's model and

@@ -62,6 +62,34 @@ const { launch, root } = require('./harness/app');
     let fonts = '';
     try { fonts = require('child_process').execFileSync('pdffonts', [pdf], { encoding: 'utf8' }); } catch (e) { fonts = 'pdffonts: ' + e.message; }
     check('the PDF export embeds the own font (Caveat inside "Lecture Hand")', /Caveat/i.test(fonts), fonts.split(/\r?\n/).filter((l) => /Caveat|pdffonts/i.test(l)).join(' | '));
+
+    // Cyrillic text box: font picker lists Cyrillic fonts first, then cyr:false fonts (incl. georgia) after a separator, still selectable
+    const ruId = await ed(async () => {
+      const e = window.__app.active;
+      await e.pasteData({ text: 'Привет, кириллица для списка шрифтов', html: '', files: [] });
+      return e.pageData(e.pages[0].id).texts.at(-1).id;
+    });
+    await win.locator('.text-bar').waitFor();
+    await win.locator('.text-bar .tb-font').click();
+    await menu.waitFor();
+    const ruOrder = await ed(() => {
+      const m = document.querySelector('.menu.font-menu');
+      const kids = [...m.children];
+      const items = kids.filter((el) => el.classList.contains('menu-item') && el.dataset.value);
+      const firstId = items[0]?.dataset.value || '';
+      const sepIdx = kids.findIndex((el) => el.classList.contains('menu-sep'));
+      const georgiaIdx = kids.findIndex((el) => el.dataset?.value === 'georgia');
+      const ptserifIdx = kids.findIndex((el) => el.dataset?.value === 'ptserif');
+      const headers = [...m.querySelectorAll('.menu-header')].map((el) => el.textContent.trim());
+      return { firstId, sepIdx, georgiaIdx, ptserifIdx, headers };
+    });
+    check('Russian text box shows a Cyrillic font first and georgia after the separator',
+      ruOrder.firstId === 'carlito' && ruOrder.sepIdx > 0 && ruOrder.ptserifIdx < ruOrder.sepIdx && ruOrder.georgiaIdx > ruOrder.sepIdx,
+      JSON.stringify(ruOrder));
+    await menu.locator('.menu-item[data-value="georgia"]').click();
+    await win.waitForTimeout(200);
+    const ruFf = await ed((tid) => window.__app.active.pageData(window.__app.active.pages[0].id).texts.find((x) => x.id === tid)?.ff, ruId);
+    check('georgia after the separator is still selectable for Russian text', ruFf === 'georgia', String(ruFf));
   } finally {
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
