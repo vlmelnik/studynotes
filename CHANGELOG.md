@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dictation: quiet speech is no longer thrown away, a phrase ends at a pause of about 1.2 s (so sentences stay whole), and the language is found automatically among Russian, German and English (or pick one in the microphone settings) instead of defaulting to English.
+
 - Web build: Google Drive sync with the same Drive folders as the desktop, when the build has a Google web client id (see docs/web-sync.md). Sign-in uses Google Identity Services; tokens stay in memory.
 
 - Beta and release candidate builds can update to newer test or stable releases. Stable builds only receive stable updates.

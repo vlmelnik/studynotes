@@ -24,6 +24,37 @@ test('speech: checks the audio, the length and the language before anything runs
   delete process.env.STUDYNOTES_SPEECH_FAKE;
 });
 
+test('speech: detects the language among the allowed ones and only ever transcribes', async () => {
+  delete process.env.STUDYNOTES_SPEECH_FAKE;
+  const { Speech } = require('../../../src/main/speech');
+  const s = new Speech(path.join(os.tmpdir(), 'sn-speech-test'));
+  const ids = { '<|en|>': 1, '<|de|>': 2, '<|ru|>': 3, '<|fr|>': 4 };
+  let logits, detections = 0;
+  const asked = [];
+  const asr = async (samples, options) => { asked.push(options); return { text: ' hello ' }; };
+  asr.processor = async () => ({ input_features: 'features' });
+  asr.model = {
+    generation_config: { decoder_start_token_id: 0, lang_to_id: ids },
+    generate: async ({ decoder_input_ids, max_new_tokens, logits_processor }) => {
+      assert.deepStrictEqual([decoder_input_ids, max_new_tokens], [[0], 1]);
+      detections++;
+      logits_processor[0]([], [{ data: Float32Array.from(logits) }]);
+    },
+  };
+  s.pipes.set('base', Promise.resolve(asr));
+  const samples = new Float32Array(16000 * 5);
+  const languages = ['russian', 'german', 'english'];
+  logits = [0, 5, 9, 6, 30]; // French is likeliest, but not allowed
+  assert.deepStrictEqual(await s.transcribe(samples, { languages, detail: true }), { text: 'hello', language: 'german' });
+  logits = [0, 5, 9, 9.5, 0];
+  assert.deepStrictEqual(await s.transcribe(samples, { languages, previous: 'german', detail: true }), { text: 'hello', language: 'german' });
+  assert.strictEqual(await s.transcribe(samples, { languages }), 'hello');
+  assert.strictEqual(detections, 3);
+  await s.transcribe(samples, { languages: ['english'] });
+  assert.strictEqual(detections, 3, 'one language needs no detection');
+  assert.deepStrictEqual(asked.map((o) => [o.language, o.task]), [['german', 'transcribe'], ['german', 'transcribe'], ['russian', 'transcribe'], ['english', 'transcribe']]);
+});
+
 test('speech: status checks both ONNX files and remove deletes model files from disk', async () => {
   delete process.env.STUDYNOTES_SPEECH_FAKE;
   const { Speech } = require('../../../src/main/speech');

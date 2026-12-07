@@ -292,8 +292,8 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   await win.keyboard.press('Escape'); // (the open list can cover the next dropdown)
   await win.getByRole('button', { name: 'Language of the recordings', exact: true }).click();
   const selectedLanguage = await win.getByRole('menuitemradio', { checked: true }).getAttribute('data-value');
-  check('its page: model, language (from the app language), the model on this computer',
-    modelCount === 5 && selectedLanguage === 'english' && /offline/.test(await win.locator('.addon-state').first().textContent()));
+  check('its page: model, language (automatic), the model on this computer',
+    modelCount === 5 && selectedLanguage === 'auto' && /offline/.test(await win.locator('.addon-state').first().textContent()));
   await chooseDropdown(win, win.getByRole('button', { name: 'Language of the recordings', exact: true }), 'german');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));

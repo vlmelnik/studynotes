@@ -13,7 +13,7 @@ import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, withProgress } from './speech.js';
-import { formatModelSize, formatApproxSize } from '../shared/speech-models.js';
+import { formatModelSize, formatApproxSize, LANGUAGE_NAMES, languageChoice } from '../shared/speech-models.js';
 import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
@@ -1052,7 +1052,7 @@ class App {
     const spLine = h('small', { class: 'hint wrap' }, '');
     const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
     const spModel = dropdown('Speech model', [], '', (v) => { sp.model = v; this.saveSettings(); spRefresh(); });
-    const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.language = v; this.saveSettings(); });
+    const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.fixedLanguage = v; if (v !== 'auto') sp.language = v; this.saveSettings(); });
     const spBtn = h('button', { class: 'btn small', hidden: true }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
     const spOthers = h('div', { class: 'sp-others', hidden: true });
@@ -1115,8 +1115,7 @@ class App {
       spInfo = info;
       if (!info.models[sp.model]) sp.model = 'base';
       spModel.setOptions(Object.entries(info.models), sp.model);
-      const names = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
-      spLang.setOptions(info.languages.map((l) => [l, names[l] || l]), sp.language);
+      spLang.setOptions([['auto', 'Automatic'], ...info.languages.map((l) => [l, LANGUAGE_NAMES[l] || l])], languageChoice(s));
       spRefresh();
     }, () => {});
 

@@ -7,12 +7,8 @@ import { dropdown, h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { speechSettings, withProgress } from './speech.js';
-import { formatApproxSize } from '../shared/speech-models.js';
+import { formatApproxSize, isNoise, languageChoice, dictationLanguages, LANGUAGE_NAMES } from '../shared/speech-models.js';
 import { phrases } from '../shared/vad.js';
-
-const NAMES = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
-// what Whisper "hears" in silence or noise – never typed
-const NOISE = /^[\s.,!?…-]*$|^\(.*\)$|^\[.*\]$|untertitel|subtitles by|thank(s| you) for watching|продолжение следует|субтитры/i;
 
 class Dictation {
   constructor() {
@@ -28,9 +24,9 @@ class Dictation {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
-    const session = this.session = { cfg, onText, onState, queue: Promise.resolve() };
+    const session = this.session = { cfg, languages: dictationLanguages(settings), onText, onState, queue: Promise.resolve() };
     try {
-      session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (session.discard) {
         for (const track of session.stream.getTracks()) track.stop();
         this.session = null;
@@ -66,8 +62,12 @@ class Dictation {
       if (session.discard) return;
       onState({ busy: true });
       try {
-        const text = (await window.api.speechTranscribe(samples, { model: cfg.model, language: cfg.language })).trim();
-        if (!session.discard && text && !NOISE.test(text)) onText(text);
+        const r = await window.api.speechTranscribe(samples, { model: cfg.model, languages: session.languages, previous: session.language, detail: true });
+        const text = r.text.trim();
+        if (!session.discard && !isNoise(text)) {
+          session.language = r.language;
+          onText(text);
+        }
       } catch (err) {
         if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
       } finally {
@@ -144,7 +144,7 @@ async function setup(app, anchor, force = false) {
   return new Promise((resolve) => {
     const r = anchor.getBoundingClientRect();
     const line = h('small', { class: 'hint wrap' }, '');
-    let selectedModel = sp.model, selectedLang = sp.language;
+    let selectedModel = sp.model, selectedLang = languageChoice(s);
     let seq = 0;
     const model = dropdown('Speech model', Object.entries(info.models), selectedModel, async (v) => {
       selectedModel = v;
@@ -152,7 +152,8 @@ async function setup(app, anchor, force = false) {
       const cur = await window.api.speechStatus(v).catch(() => ({ downloaded: false }));
       if (n === seq) applyState(cur);
     });
-    const lang = dropdown('Language of the recordings', info.languages.map((l) => [l, NAMES[l] || l]), selectedLang, (v) => { selectedLang = v; });
+    const options = [['auto', 'Automatic'], ...info.languages.map((l) => [l, LANGUAGE_NAMES[l] || l])];
+    const lang = dropdown('Language of the recordings', options, selectedLang, (v) => { selectedLang = v; });
     const go = h('button', { class: 'btn btn-primary small' }, st.downloaded ? 'Start' : 'Download and start');
     const applyState = (cur) => {
       const meta = info.details && info.details[selectedModel];
@@ -171,7 +172,10 @@ async function setup(app, anchor, force = false) {
     const close = (v) => { pop.remove(); document.removeEventListener('mousedown', outside, true); resolve(v); };
     const outside = (e) => { if (!pop.contains(e.target)) close(false); };
     go.onclick = async () => {
-      sp.model = selectedModel; sp.language = selectedLang; sp.enabled = true; app.saveSettings();
+      sp.model = selectedModel; sp.enabled = true;
+      sp.fixedLanguage = selectedLang;
+      if (selectedLang !== 'auto') sp.language = selectedLang; // also read by older versions
+      app.saveSettings();
       const now = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
       if (!now.downloaded) {
         go.disabled = true;
