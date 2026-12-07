@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
-const { chooseDropdown } = require('./harness/page');
+const { at, chooseDropdown } = require('./harness/page');
 const { worksheetPdf } = require('../fixtures/worksheet');
 
 (async () => {
@@ -126,10 +126,11 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   // ---- copy selected assistant text with Ctrl+C, right-click menu, and hover copy buttons ----
   const readClip = () => app.evaluate(async ({ clipboard }) => clipboard.readText());
   const writeClip = (s) => app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), s);
-  const clipWorks = await app.evaluate(async ({ clipboard }) => {
+  // the real clipboard is used only on CI: locally it would overwrite the user's clipboard
+  const clipWorks = !!process.env.CI && await app.evaluate(async ({ clipboard }) => {
     try { await clipboard.writeText('sn-clip-probe'); return (await clipboard.readText()) === 'sn-clip-probe'; } catch { return false; }
   });
-  await writeClip('');
+  if (clipWorks) await writeClip('');
   const selectedText = await win.evaluate(() => {
     window.__testApi.clear();
     window.__copyEvents = [];
@@ -212,6 +213,30 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   check('hover copy button appears left of user bubble and copies user message',
     userHover.op === '1' && userHover.leftOfBubble && userCopied === 'picture test',
     JSON.stringify({ userHover, userCopied }));
+  // a chat selection left behind must not take Ctrl+A / Ctrl+C away from the page
+  await win.evaluate(() => {
+    window.__testApi.stub('clip:write', () => true);
+    const r = document.createRange();
+    r.selectNodeContents(document.querySelector('.chat-msg.assistant .chat-text'));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r);
+  });
+  await ed(() => window.__app.active.setTool('select'));
+  const [px, py] = await at(ed, 40, 40);
+  await win.mouse.click(px, py);
+  await win.evaluate(() => window.__testApi.clear());
+  await win.keyboard.press('Control+a');
+  const pageSel = await ed(() => !!window.__app.active.tools.sel);
+  await win.keyboard.press('Control+c');
+  await win.waitForTimeout(150);
+  const pageCopy = await win.evaluate(() => ({
+    chatSel: window.getSelection().toString().length,
+    wrote: window.__testApi.calls().includes('clip:write'),
+  }));
+  check('after clicking the page, Ctrl+A / Ctrl+C work on the page again, not on the old chat selection',
+    pageCopy.chatSel === 0 && pageSel && pageCopy.wrote, JSON.stringify({ ...pageCopy, pageSel }));
+  await win.evaluate(() => window.__testApi.unstub('clip:write'));
+  await ed(() => window.__app.active.tools.clearSelection());
   if (!clipWorks) await win.evaluate(() => window.__testApi.unstub('clip:text'));
 
   // ---- history ----

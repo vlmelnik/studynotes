@@ -214,6 +214,7 @@ async function withClaude(ed, session, topic, prompt, pic) {
   const added = panel.files.slice(before);
   const ids = new Map(pics.map((it, i) => [it.id, added[i] && added[i].id]));
   panel.input.value = studyPrompt(session, { topic: topic || ed.doc.nb.title, prompt, ids });
+  panel.syncComposer?.();
   await panel.sendChat();
 }
 

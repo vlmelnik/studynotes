@@ -230,6 +230,13 @@ class App {
     await this.library.load('');
 
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // a chat text selection must not keep Ctrl+C / Ctrl+A once the user works on the page again
+    window.addEventListener('pointerdown', (e) => {
+      const s = window.getSelection && window.getSelection();
+      if (!s || s.isCollapsed || e.target?.closest?.('.ai-panel, .menu')) return;
+      const n = s.anchorNode;
+      if ((n && (n.nodeType === 1 ? n : n.parentElement))?.closest?.('.ai-panel')) s.removeAllRanges();
+    }, true);
     window.addEventListener('keyup', (e) => {
       if (e.key === ' ' && this.active) { this.active.tools.spaceHeld = false; this.active.el.classList.remove('space-pan'); }
     });

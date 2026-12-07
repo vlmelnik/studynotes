@@ -270,6 +270,12 @@ export class AiPanel {
       if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
     });
     body.append(this.msgs, composer);
+    let lastW = 0;
+    this.composerResize?.disconnect();
+    this.composerResize = new ResizeObserver(() => {
+      if (composer.clientWidth !== lastW) { lastW = composer.clientWidth; this.syncComposer(); }
+    });
+    this.composerResize.observe(composer);
     this.drawFiles();
     this.syncComposer();
     this.msgs.scrollTop = this.msgs.scrollHeight;
@@ -308,10 +314,15 @@ export class AiPanel {
   async pasteClipboardFiles() {
     if (!window.api || !window.api.clipboardFiles) return;
     const copied = await window.api.clipboardFiles({ bytes: true }).catch(() => []);
+    for (const f of copied || []) {
+      if (f && f.tooLarge) toast(`"${f.name}" ${tr('is too large')}`, { error: true });
+      else if (f && f.kind === 'other') toast(`${tr('Cannot attach')} "${f.name}": ${tr('only pictures, PDFs, text files and recordings')}`, { error: true });
+    }
     const files = (copied || []).filter((f) => f && f.bytes).map((f) => {
       const ext = (f.name || '').split('.').pop().toLowerCase();
       const mime = f.kind === 'pdf' ? 'application/pdf'
         : f.kind === 'text' ? (ext === 'json' ? 'application/json' : 'text/plain')
+        : f.kind === 'audio' ? ''
         : ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }[ext] || 'image/png');
       return new File([f.bytes], f.name || `file.${ext || 'bin'}`, { type: mime });
     });
