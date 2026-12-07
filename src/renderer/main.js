@@ -742,7 +742,9 @@ class App {
       ['guide', GUIDE_LABEL, 'notebook', () => [guide.element]],
       ['about', 'About', 'more', () => [
         this.info.platform === 'web' ? h('small', { class: 'hint' },
-          'Test version of StudyNotes for the browser. Notebooks are saved in this browser.') : null,
+          'Test version of StudyNotes for the browser. Notebooks are saved in this browser.')
+          : this.info.platform === 'android' ? h('small', { class: 'hint' },
+            'StudyNotes for Android. Notebooks are saved in on-device app storage.') : null,
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),

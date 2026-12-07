@@ -1,10 +1,18 @@
-// Entry point for the web / WebView build (npm run build:web -> dist-web/).
-// Installs the in-page window.api (IndexedDB-backed memory adapter + blob-URL
-// library resolver) before loading the standard renderer app shell.
+// Entry point for the web / Android WebView build (npm run build:web -> dist-web/).
+// Chooses the storage adapter at startup:
+//   - Native Capacitor app (Android) -> @capacitor/filesystem (Directory.Data/library/)
+//     plus @capacitor/share and @capacitor/app hardware back button
+//   - Plain browser -> IndexedDB-backed memory adapter (as before)
 // Desktop Electron builds use src/renderer/main.js directly and never load this file.
 
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { App as CapApp } from '@capacitor/app';
+import capacitorMod from '../platform/capacitor.js';
 import { installWebApi } from './api-local.js';
 import { NO_LOCKS_MESSAGE } from './idb-platform.js';
+import { createCapacitorShareHandler, installAndroidBackButton } from './android-bridge.js';
 import capabilitiesMod from '../shared/capabilities.js';
 
 const version = typeof __STUDYNOTES_VERSION__ === 'string' ? __STUDYNOTES_VERSION__ : '0.0.0';
@@ -43,8 +51,29 @@ function showReadOnlyBanner() {
   host.prepend(bar);
 }
 
-installWebApi({ version, proOpen, googleClientId, capabilities: capabilitiesMod.webCapabilities() })
-  .then((res) => {
+const isNative = Capacitor.isNativePlatform();
+
+const apiOptions = isNative
+  ? {
+    version,
+    proOpen,
+    googleClientId: '', // GIS browser pop-ups do not work in Android WebView yet
+    platform: capacitorMod.createCapacitorPlatform({ Filesystem, directory: Directory.Data, rootDir: 'library' }),
+    statePlatform: capacitorMod.createCapacitorPlatform({ Filesystem, directory: Directory.Data, rootDir: 'state' }),
+    platformName: Capacitor.getPlatform(),
+    libraryLabel: 'On-device storage',
+    capabilities: capabilitiesMod.androidCapabilities(),
+    sharePdf: createCapacitorShareHandler({ Filesystem, Share, Directory }),
+  }
+  : {
+    version,
+    proOpen,
+    googleClientId,
+    capabilities: capabilitiesMod.webCapabilities(),
+  };
+
+installWebApi(apiOptions)
+  .then(async (res) => {
     if (res && res.readOnly && !res.api) {
       showAnotherTabNotice();
       return;
@@ -52,7 +81,15 @@ installWebApi({ version, proOpen, googleClientId, capabilities: capabilitiesMod.
     if (res && res.readOnly && res.readOnlyReason === 'no-locks') {
       showReadOnlyBanner();
     }
-    return import('./main.js');
+    await import('./main.js');
+    if (isNative) {
+      const { isMenuOpen, closeMenu } = await import('./ui.js');
+      await installAndroidBackButton({
+        App: CapApp,
+        checkMenuOpen: isMenuOpen,
+        dismissMenu: closeMenu,
+      });
+    }
   })
   .catch((err) => {
     console.error(err);

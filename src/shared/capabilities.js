@@ -32,9 +32,14 @@ function desktopCapabilities(platform) {
   };
 }
 
-/** Web / Android build (src/renderer/web-entry.js): what runs in the page so far. */
+/** Web / browser build (src/renderer/web-entry.js): what runs in the page so far. */
 function webCapabilities() {
   return { ...allOffCapabilities(), bgRemove: true };
+}
+
+/** Android Capacitor app (src/renderer/web-entry.js): web capabilities plus native share sheet. */
+function androidCapabilities() {
+  return { ...webCapabilities(), send: true };
 }
 
 /** Every capability disabled (used by tests to verify a minimal host). */
@@ -50,4 +55,4 @@ function hasCap(info, name) {
   return c ? !!c[name] : true;
 }
 
-module.exports = { CAPABILITY_KEYS, desktopCapabilities, webCapabilities, allOffCapabilities, hasCap };
+module.exports = { CAPABILITY_KEYS, desktopCapabilities, webCapabilities, androidCapabilities, allOffCapabilities, hasCap };

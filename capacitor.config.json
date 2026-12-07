@@ -1,0 +1,13 @@
+{
+  "appId": "io.github.vlmelnik.studynotes",
+  "appName": "StudyNotes",
+  "webDir": "dist-web",
+  "android": {
+    "webContentsDebuggingEnabled": true
+  },
+  "plugins": {
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

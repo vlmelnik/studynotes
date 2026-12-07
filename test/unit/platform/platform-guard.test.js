@@ -8,10 +8,10 @@ const fs = require('fs');
 const path = require('path');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'src');
-const FILES = ['shared/paths.js', 'platform/memory.js'];
+const FILES = ['shared/paths.js', 'platform/memory.js', 'platform/capacitor.js'];
 const BANNED = ['fs', 'path', 'os', 'crypto', 'electron'];
 
-test('paths.js and memory.js need no Node or Electron modules and no Buffer', () => {
+test('paths.js, memory.js and capacitor.js need no Node or Electron modules and no Buffer', () => {
   const bad = [];
   for (const f of FILES) {
     const src = fs.readFileSync(path.join(SRC, f), 'utf8')

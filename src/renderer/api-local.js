@@ -373,6 +373,7 @@ export async function createLocalApi({
   googleClientId = '',
   googleTokens = null,
   driveFetch = null,
+  sharePdf = null,
 } = {}) {
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
@@ -488,6 +489,49 @@ export async function createLocalApi({
     await Promise.all([...srcs].map((src) => blobs.ensure(resolveLibPath(rel, src), { kind: 'asset' })));
   }
 
+  async function renderExportPdf(rel, pageIds, inline, editorPages) {
+    const { default: { exportNotebook } } = await import('../core/export.js');
+    const notebook = await library.readNotebook(rel);
+    // Read-only editors can recover PDF pages that are absent from notebook.json.
+    if (editorPages) notebook.pages = editorPages;
+    const ids = await library.listPageFiles(rel);
+    const pages = await library.readPages(rel, ids);
+    const sourcePath = (src) => {
+      const source = notebook.sources && notebook.sources[src];
+      const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
+      const relativeFile = file && paths.normalize(file);
+      return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
+    };
+    const bytes = await exportNotebook({
+      notebook, pages, pageIds, inline,
+      checkSources: async (sources) => {
+        let total = 0;
+        for (const src of sources) {
+          const file = sourcePath(src);
+          if (!file) continue;
+          total += (await platform.fs.stat(file)).size;
+          if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
+            throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
+          }
+        }
+      },
+      readSource: async (src) => {
+        const file = sourcePath(src);
+        return file ? platform.fs.readFile(file) : null;
+      },
+      readAsset: (name) => library.readAsset(rel, name),
+      readFont: (file) => {
+        if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
+          return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
+        }
+        if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
+        return readAsset(`fonts/${file}`);
+      },
+    });
+    const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+    return { bytes, name, notebook };
+  }
+
   const api = {
     // ---------- App & settings ----------
     info: async () => ({
@@ -544,7 +588,7 @@ export async function createLocalApi({
     createFolder: (parentRel, name) => library.createFolder(parentRel, name),
     createNotebook: (parentRel, opts) => library.createNotebook(parentRel, opts),
     importDialog: async (parentRel) => {
-      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: true });
+      const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: true });
       const out = [];
       for (const f of picked || []) {
         if (!f || !f.bytes) continue;
@@ -697,7 +741,7 @@ export async function createLocalApi({
       blobs.put(fullPath, u8, 'image/png', { mtimeMs: st ? st.mtimeMs : 0, kind: 'cover' });
     },
     addSourceDialog: async (rel) => {
-      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: false });
+      const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: false });
       const first = picked && picked[0];
       if (!first || !first.bytes) return null;
       const bytes = toUint8Array(first.bytes);
@@ -726,45 +770,11 @@ export async function createLocalApi({
 
     // ---------- Export ----------
     exportPdf: async (rel, pageIds, inline, editorPages) => {
-      const { default: { exportNotebook } } = await import('../core/export.js');
-      const notebook = await library.readNotebook(rel);
-      // Read-only editors can recover PDF pages that are absent from notebook.json.
-      if (editorPages) notebook.pages = editorPages;
-      const ids = await library.listPageFiles(rel);
-      const pages = await library.readPages(rel, ids);
-      const sourcePath = (src) => {
-        const source = notebook.sources && notebook.sources[src];
-        const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
-        const relativeFile = file && paths.normalize(file);
-        return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
-      };
-      const bytes = await exportNotebook({
-        notebook, pages, pageIds, inline,
-        checkSources: async (sources) => {
-          let total = 0;
-          for (const src of sources) {
-            const file = sourcePath(src);
-            if (!file) continue;
-            total += (await platform.fs.stat(file)).size;
-            if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
-              throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
-            }
-          }
-        },
-        readSource: async (src) => {
-          const file = sourcePath(src);
-          return file ? platform.fs.readFile(file) : null;
-        },
-        readAsset: (name) => library.readAsset(rel, name),
-        readFont: (file) => {
-          if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
-            return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
-          }
-          if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
-          return readAsset(`fonts/${file}`);
-        },
-      });
-      const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+      const { bytes, name, notebook } = await renderExportPdf(rel, pageIds, inline, editorPages);
+      if (sharePdf) {
+        const res = await sharePdf({ bytes, filename: name, title: notebook.title || 'Notebook' });
+        return res && res.canceled ? null : name;
+      }
       const url = blobUrlApi.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
@@ -779,7 +789,16 @@ export async function createLocalApi({
       return name;
     },
     exportTo: () => notSupported('exportTo'),
-    send: () => notSupported('send'),
+    send: async (rel, pageIds, via, label, inline, editorPages) => {
+      if (!sharePdf || !caps.send) return notSupported('send');
+      const { bytes, name, notebook } = await renderExportPdf(rel, pageIds, inline, editorPages);
+      const cleanTitle = notebook.title || 'Notebook';
+      const title = cleanTitle + (label ? ' – ' + label : '');
+      const filename = label
+        ? `${cleanTitle.replace(/[<>:"/\\|?*]/g, ' ')} – ${String(label).replace(/[<>:"/\\|?*]/g, ' ')}.pdf`
+        : name;
+      return sharePdf({ bytes, filename, title });
+    },
 
     // ---------- Sync & cloud ----------
     cloudInfo: async () => (cloud ? cloud.info() : {
@@ -1016,40 +1035,43 @@ export async function createLocalApi({
 }
 
 /**
- * Bootstrap window.api in the browser using IndexedDB-backed memory platforms
- * for the library and app state.
+ * Bootstrap window.api in the browser (IndexedDB-backed memory platforms) or
+ * in Capacitor (pre-built native filesystem platforms passed via opts).
  */
 export async function installWebApi(opts = {}) {
-  const [platform, statePlatform] = await Promise.all([
-    openIndexedDbPlatform({
-      dbName: opts.libraryDbName || 'studynotes-library',
-      indexedDB: opts.indexedDB,
-      locks: opts.locks,
-    }),
-    openIndexedDbPlatform({
-      dbName: opts.stateDbName || 'studynotes-state',
-      indexedDB: opts.indexedDB,
-      locks: opts.locks,
-    }),
-  ]);
-  const lockedByOtherTab = platform.readOnlyReason === 'locked' || statePlatform.readOnlyReason === 'locked';
+  const ownsPlatforms = !opts.platform;
+  const [platform, statePlatform] = ownsPlatforms
+    ? await Promise.all([
+      openIndexedDbPlatform({
+        dbName: opts.libraryDbName || 'studynotes-library',
+        indexedDB: opts.indexedDB,
+        locks: opts.locks,
+      }),
+      openIndexedDbPlatform({
+        dbName: opts.stateDbName || 'studynotes-state',
+        indexedDB: opts.indexedDB,
+        locks: opts.locks,
+      }),
+    ])
+    : [opts.platform, opts.statePlatform || null];
+  const lockedByOtherTab = platform.readOnlyReason === 'locked' || (statePlatform && statePlatform.readOnlyReason === 'locked');
   if (lockedByOtherTab) {
-    platform.close();
-    statePlatform.close();
+    if (typeof platform.close === 'function') platform.close();
+    if (statePlatform && typeof statePlatform.close === 'function') statePlatform.close();
     return { readOnly: true, readOnlyReason: 'locked', api: null, platform: null, statePlatform: null, dispose: () => {} };
   }
-  const readOnly = !!(platform.readOnly || statePlatform.readOnly);
-  const readOnlyReason = platform.readOnlyReason || statePlatform.readOnlyReason || null;
+  const readOnly = !!(platform.readOnly || (statePlatform && statePlatform.readOnly));
+  const readOnlyReason = platform.readOnlyReason || (statePlatform && statePlatform.readOnlyReason) || null;
   const local = await createLocalApi({
     ...opts,
     platform,
-    stateFs: statePlatform.fs,
+    stateFs: opts.stateFs || (statePlatform && statePlatform.fs) || null,
   });
   globalThis.window.api = local.api;
   const cleanup = () => {
     local.dispose();
-    platform.close();
-    statePlatform.close();
+    if (typeof platform.close === 'function') platform.close();
+    if (statePlatform && typeof statePlatform.close === 'function') statePlatform.close();
   };
   const onPageShow = (event) => {
     if (event && event.persisted && globalThis.location && typeof globalThis.location.reload === 'function') {

@@ -120,3 +120,71 @@ checks the 45 MB model, so it took about 30 s in total. This is usable but
 slow, and a phone will be slower. Next steps: enable threads under
 cross-origin isolation in the Android WebView, or use the native
 onnxruntime-android if that is still too slow.
+
+## 2026-12-07 — Capacitor 8 app shell and on-device storage (5c)
+
+The web build (`dist-web/`) is wrapped in a Capacitor 8 Android project
+(`android/`, `capacitor.config.json`, application ID
+`io.github.vlmelnik.studynotes`, `minSdk 29`, `compileSdk`/`targetSdk 36`).
+
+### Storage and startup
+
+`src/platform/capacitor.js` implements the `Platform` contract on top of
+`@capacitor/filesystem` using `Directory.Data` with a `library/` root (same
+notebook folder layout as desktop: `notebook.json`, `pages/*.json`, `source.pdf`,
+assets) and a separate `state/` folder for settings and chat history. Binary
+files cross the Capacitor bridge as base64; `writeAtomic` writes to a sibling
+`.sn-<hex>.tmp` file and renames it in place.
+
+At startup, `src/renderer/web-entry.js` checks `Capacitor.isNativePlatform()`:
+native Android uses the Capacitor filesystem adapter, `@capacitor/share`, and
+`@capacitor/app`; a plain browser keeps the existing IndexedDB adapter. The
+desktop Electron build (`src/renderer/main.js`) does not load any Capacitor code.
+
+### Building and installing the debug APK
+
+- **From CI:** `.github/workflows/android.yml` builds `app-debug.apk` on pull
+  requests and pushes touching `android/`, `capacitor.config.json`, `src/`,
+  `scripts/build.js`, or `package*.json`, and uploads it as the
+  `studynotes-android-debug-apk` artifact. Download the zip, unpack
+  `app-debug.apk`, and install it on a tablet/phone (allow installing from
+  unknown sources) or via `adb install -r app-debug.apk`.
+- **Locally** (requires Node 22, JDK 21, and Android SDK platform 36):
+  ```bash
+  npm ci
+  npm run build:android
+  cd android && ./gradlew assembleDebug
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+- No release signing keys are committed; only debug APKs are produced at this stage.
+
+### What works on Android
+
+- On-device library stored as real files in app-private storage (`files/library/`),
+  persisting across restarts in the desktop folder format.
+- Notebooks, folders, trash, pen/highlighter/eraser/shapes/text/images, pinch
+  zoom, "draw with finger", and safe-area / edge-to-edge layout (`SystemBars` +
+  `viewport-fit=cover`).
+- Importing PDFs and images through the standard file picker (`<input type="file">`,
+  handled by Capacitor's `BridgeWebChromeClient`).
+- Exporting and sharing PDFs: writes the PDF to `Directory.Cache` and opens the
+  Android share sheet via `@capacitor/share` (both from **Export** and **Share**).
+- Hardware back button via `@capacitor/app`: closes an open menu, dialog, or
+  panel first, then closes the open notebook, navigates up a library folder, and
+  exits the app from the library root.
+- Offline background removal (Pro, WebAssembly in a browser worker).
+
+### What is hidden on Android
+
+Features gated off via `androidCapabilities()` (or web-only checks) are hidden
+in the UI until native/mobile equivalents are built:
+
+- Desktop-only workflows: Fill & Sign, opening/saving external PDFs in place,
+  Windows Ink driver settings, reference reader dock, study capture, dictation,
+  AI CLI chat / Claude MCP, and choosing a custom library folder.
+- `.studynotes` zip backup export/import and automatic local backups.
+- Google Drive sync (browser GIS pop-ups do not work in the Android WebView;
+  needs a native Google sign-in plugin).
+- Handwriting-to-text (`inkToText`), Google Cloud OCR, and automatic background
+  OCR in the editor (awaiting on-device ARM profiling).
+
