@@ -11,7 +11,7 @@ async function worksheetPage(draw, { width = 500, height = 530, rotate = 0, side
   return doc.save();
 }
 
-async function worksheetPdf({ drawInFigure = false, ...options } = {}) {
+async function worksheetPdf({ drawInFigure = false, fourQuadrant = false, ...options } = {}) {
   return worksheetPage((page) => {
     const black = rgb(0, 0, 0);
     const text = (value, x, y, size = 12) => page.drawText(value, { x, y, size });
@@ -27,10 +27,17 @@ async function worksheetPdf({ drawInFigure = false, ...options } = {}) {
     text('Case one:', 48, 312);
     text('Case two:', 270, 312);
     text('(c) Sketch the graph.', 40, 220);
-    line(65, 75, 265, 75);
-    line(265, 75, 257, 79); line(265, 75, 257, 71);
-    line(65, 75, 65, 195);
-    line(65, 195, 61, 187); line(65, 195, 69, 187);
+    if (fourQuadrant) { // axes crossing in the middle, e.g. for a B-H loop
+      line(65, 135, 265, 135);
+      line(265, 135, 257, 139); line(265, 135, 257, 131);
+      line(165, 75, 165, 195);
+      line(165, 195, 161, 187); line(165, 195, 169, 187);
+    } else {
+      line(65, 75, 265, 75);
+      line(265, 75, 257, 79); line(265, 75, 257, 71);
+      line(65, 75, 65, 195);
+      line(65, 195, 61, 187); line(65, 195, 69, 187);
+    }
     if (drawInFigure) line(80, 90, 240, 178);
     rect(300, 75, 120, 55, rgb(0.8, 0.8, 0.8)); // filled decoration
     text('Footer', 40, 42);

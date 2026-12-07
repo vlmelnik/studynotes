@@ -89,7 +89,7 @@ function bridge(cfg, env) {
   b.notify('notifications/initialized');
   check('initialize: StudyNotes answers with its version', init.result && init.result.serverInfo.name === 'StudyNotes' && init.result.protocolVersion === '2025-06-18', JSON.stringify(init));
   const list = await b.send('tools/list', {});
-  check('tools/list includes fill_answers', list.result.tools.length === 10 && list.result.tools.some((t) => t.name === 'fill_answers'), list.result.tools.map((t) => t.name).join(' '));
+  check('tools/list includes fill_answers and draw', list.result.tools.length === 11 && ['fill_answers', 'draw'].every((n) => list.result.tools.some((t) => t.name === n)), list.result.tools.map((t) => t.name).join(' '));
 
   const nbs = await b.call('list_notebooks', {});
   check('list_notebooks names the notebook and its pages', nbs.text.includes('Power electronics') && nbs.text.includes('3 pages'), nbs.text);

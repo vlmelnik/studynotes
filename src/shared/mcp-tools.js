@@ -7,6 +7,7 @@
 
 const { pageSummary, ANSWER_BLOCKS } = require('./notes-layout');
 const { areaId, areaFilled } = require('./pdf-worksheet');
+const { ITEM_TYPES, POSITIONS, SYMBOL_NAMES, areaDrawInfo } = require('./worksheet-draw');
 
 const notebookArg = { type: 'string', description: 'Notebook path or title, as listed by list_notebooks' };
 const pageArg = { type: 'integer', minimum: 1, description: 'Page number, starting at 1' };
@@ -19,7 +20,8 @@ const TOOLS = [
   },
   {
     name: 'read_notebook',
-    description: 'Reads notebook text and PDF worksheet areas page by page. Area entries include id, kind, label, question and filled status. Use those ids with fill_answers. Bookmarked pages are marked. Long notebooks: read a page range.',
+    description: 'Reads notebook text and PDF worksheet areas page by page. Area entries include id, kind (box or figure), label, question, filled status and size in points; '
+      + 'figures also give data_range, the data coordinates their axes show. Use those ids with fill_answers and draw. Bookmarked pages are marked. Long notebooks: read a page range.',
     inputSchema: {
       type: 'object', required: ['notebook'],
       properties: { notebook: notebookArg, from: { ...pageArg, description: 'First page (default 1)' }, to: { ...pageArg, description: 'Last page (default: up to the size limit)' } },
@@ -116,6 +118,39 @@ const TOOLS = [
     },
   },
   {
+    name: 'draw',
+    description: 'Draws a graph or a circuit schematic as ink (erasable, movable with the lasso) with text labels, as one undo step. '
+      + 'Coordinates: with a figure area, data coordinates on its axes (origin 0,0, y up; data_range from read_notebook; axis_max rescales); '
+      + 'with a box area, 0..1 across the box, 0,0 top left, y down; without an area, page points from the top left (also on paper pages). '
+      + 'A figure area already has axes: draw the curve, points and labels only. In a box, draw axes yourself if needed. '
+      + 'Items: axes {origin, x_to, y_to, x_from?, y_from?, x_label?, y_label?} (x_to/y_to: where the arrows end); line {from, to, dashed?} (dashed for helper lines); '
+      + 'polyline {points, closed?, dashed?}; curve {points, closed?, dashed?} (smooth through every point; a hysteresis loop is one closed curve); arrow {from, to, label?}; '
+      + 'point {at, label?, position?} (a dot); text {at, text, position?, size?}. '
+      + 'Schematics: symbol {symbol, id, at, rotation? 0|90|180|270 clockwise, scale?, label?, position?}; wire {from, to, via?} with from/to a pin "R1.2" or [x, y]; '
+      + 'wires run orthogonally and leave each pin along its lead. Symbols are 24 pt long at scale 1, horizontal, pin 1 (a, gate, base) on the left; sources and ground are vertical, + on top. '
+      + 'Pins: two-terminal 1, 2; diode, zener, led a, k; dc_source/ac_source +, -; nmosfet/pmosfet g, d (top), s (bottom); igbt g, c, e; npn/pnp b, c, e; ground 1; node 1; transformer 1, 2 (left top/bottom), 3, 4 (right). '
+      + 'Use node symbols for junction dots. Labels accept $LaTeX$ (e.g. "$B_r$", "R1 = 10 Ω"). Colour: the Answer colour setting (black) unless the user asks for another. '
+      + 'Items that do not fit the area are left out and reported.',
+    inputSchema: {
+      type: 'object', required: ['notebook', 'page', 'items'],
+      properties: {
+        notebook: notebookArg, page: pageArg,
+        area: { type: 'string', description: 'A box or figure id from read_notebook, e.g. p3:a4. Leave out to use page points.' },
+        coordinates: { type: 'string', enum: ['data', 'area'], description: 'For a figure area: data (default) or area (0..1 like a box)' },
+        axis_max: { type: 'object', properties: { x: { type: 'number', exclusiveMinimum: 0 }, y: { type: 'number', exclusiveMinimum: 0 } }, description: 'Figure area: the data value at 90% of each axis arrow (default 1), e.g. {"x": 400, "y": 1.5}' },
+        color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', description: 'Optional #RRGGBB ink colour' },
+        items: { type: 'array', minItems: 1, maxItems: 300, items: {
+          type: 'object', required: ['type'], properties: {
+            type: { type: 'string', enum: ITEM_TYPES },
+            symbol: { type: 'string', enum: SYMBOL_NAMES },
+            position: { type: 'string', enum: POSITIONS, description: 'Where the label goes from its point: n, ne, e, se, s, sw, w, nw or c' },
+            rotation: { type: 'integer', enum: [0, 90, 180, 270] },
+          },
+        } },
+      },
+    },
+  },
+  {
     name: 'clear_page',
     description: 'Removes everything the user put on a page – typed text, handwriting, highlights, shapes, pictures – when the user asked to replace or delete the old notes. '
       + 'StudyNotes asks the user to confirm first; Ctrl+Z brings it back. PDF content itself stays.',
@@ -131,7 +166,8 @@ const TOOLS = [
 const INSTRUCTIONS = 'StudyNotes is the user\'s note-taking app for lectures and PDFs. Read with list_notebooks, read_notebook and search_notes. '
   + 'For a PDF worksheet, use read_notebook to get the questions and area ids, then fill_answers for the empty boxes. '
   + 'If fits_chars is returned, shorten the answer and retry just that box. Use a colour override only if the user requests it. '
-  + 'Figure areas identify empty axes for drawing. Use write_notes for notes on a new page after a PDF. '
+  + 'For a sketch, graph or circuit, call draw: into a figure area in the data coordinates of its axes, into a box in 0..1 box coordinates. '
+  + 'Use write_notes for notes on a new page after a PDF. '
   + 'Write notes with write_notes: send headings, paragraphs, lists, formulas and boxes, not positions, sizes or colours – StudyNotes places them on the lines and styles them. '
   + 'Where: when the user just asks to add notes, use place "next_page" (the next empty page after the open one); when they name a page, use "free_space" on that page; '
   + 'only when they ask to replace or delete what is there, call clear_page for those pages first (the user confirms it) and then write on them. '
@@ -185,7 +221,7 @@ async function notebookText(notebook, pageData, textIndex, { from = 1, to = Infi
     const worksheet = p.kind === 'pdf' && loadWorksheet ? await loadWorksheet(p) : null;
     const areas = worksheet?.areas.map((a, i) => {
       const { kind, label, question } = a;
-      return '- ' + JSON.stringify({ id: areaId(n, i), kind, label, question, filled: areaFilled(a, pageData[p.id] || d) });
+      return '- ' + JSON.stringify({ id: areaId(n, i), kind, label, question, filled: areaFilled(a, pageData[p.id] || d), ...areaDrawInfo(a) });
     });
     if (areas?.length) parts.push('Worksheet areas:\n' + areas.join('\n'));
     const block = heading + (parts.join('\n\n') || '(no text)') + '\n';

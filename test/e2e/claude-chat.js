@@ -66,7 +66,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   await win.waitForFunction(() => !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 20000 });
   const reply = await win.locator('.chat-msg.assistant').last().textContent();
   check('the answer streams in with the worksheet tools', /list notebooks/.test(reply) && /fill answers/.test(reply) && /Practice worksheet \(path: Practice worksheet, 1 pages/.test(reply), reply.slice(0, 300));
-  check('Claude Code got only the StudyNotes tools', /flags: strict=true blocked=true allowed=10/.test(reply), reply);
+  check('Claude Code got only the StudyNotes tools', /flags: strict=true blocked=true allowed=11/.test(reply), reply);
   check('read_notebook describes the figure, questions and filled status', /"kind":"figure"/.test(reply) && /Compare the two cases/.test(reply) && /filled after: 2/.test(reply), reply);
   check('add_text refuses to write on the PDF', /Use fill_answers for PDF answer boxes/.test(reply), reply);
   check('oversized answer reports fits_chars', /"area":"p1:a3","ok":false,"fits_chars":[1-9]/.test(reply), reply);
@@ -254,6 +254,54 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     return e.pageData(e.pages[0].id).texts.map((t) => t.text);
   });
   check('clicking existing worksheet text edits the same box', JSON.stringify(edited) === JSON.stringify(['Manual answer edited']), JSON.stringify(edited));
+
+  // ---- draw: a B-H loop into a figure area, a buck converter into a box ----
+  const drawPdf = path.join(tmp, 'Drawing worksheet.pdf');
+  fs.writeFileSync(drawPdf, await worksheetPdf({ fourQuadrant: true }));
+  const drawRel = await ed(async (f) => {
+    const app = window.__app;
+    app.info.pro.pro = true;
+    app.settings.ai.engine = 'claude';
+    return (await window.api.importFiles('', [f]))[0];
+  }, drawPdf);
+  await ed((r) => window.__app.openNotebook(r), drawRel);
+  await win.waitForFunction((r) => window.__app.active?.rel === r && window.__app.active.viewer?.views.size > 0, drawRel);
+  await win.keyboard.press('Control+j');
+  await win.locator('.chat-input').waitFor();
+  await win.getByRole('button', { name: 'New chat', exact: true }).click();
+  await win.locator('.chat-input').fill('Draw the worksheet');
+  await win.locator('.chat-input').press('Enter');
+  await win.waitForFunction(() => /Drew|Error|error/.test([...document.querySelectorAll('.chat-msg.assistant')].pop()?.textContent || '')
+    && !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 30000 });
+  const drew = await win.locator('.chat-msg.assistant').last().textContent();
+  check('read_notebook gives the figure its data range and the box its size',
+    /"kind":"figure"[^\n]*"data_range":\{"x":\[-1\.11,1\.11\]/.test(drew) && /"id":"p1:a1","kind":"box"[^\n]*"size":\[412,45\]/.test(drew), drew.slice(0, 600));
+  check('draw reports both drawings without left-out items',
+    /Drew 6 item\(s\) on page 1 in p1:a4/.test(drew) && /Drew 21 item\(s\) on page 1 in p1:a1/.test(drew) && !/Left out/.test(drew), drew.slice(-600));
+  const pageInk = () => ed(() => {
+    const e = window.__app.active, d = e.pageData(e.pages[0].id);
+    return { strokes: d.strokes.map((s) => ({ t: s.t, c: s.c, s: s.s, sh: s.sh, p: s.p })), texts: d.texts.map(({ text, x, y, w, h, c, aw }) => ({ text, x, y, w, h, c, aw })) };
+  });
+  const ink = await pageInk();
+  const pts = (st) => Array.from({ length: st.p.length / 3 }, (_, i) => [st.p[i * 3], st.p[i * 3 + 1]]);
+  const inRect = (r) => (st) => pts(st).every(([x, y]) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+  const figureInk = ink.strokes.filter(inRect({ x0: 63, y0: 333, x1: 267, y1: 457 }));
+  const boxInk = ink.strokes.filter(inRect({ x0: 43, y0: 98, x1: 457, y1: 145 }));
+  // The Answer colour set above (#225588) is the default ink colour.
+  check('every stroke is pen ink in the answer colour inside the figure or the box',
+    ink.strokes.length > 30 && figureInk.length + boxInk.length === ink.strokes.length && figureInk.length >= 4 && boxInk.length > 20
+      && ink.strokes.every((s) => s.t === 'pen' && s.c === '#225588' && s.sh === 1 && s.s > 0.5 && s.s < 2),
+    JSON.stringify({ n: ink.strokes.length, figure: figureInk.length, box: boxInk.length, first: { ...ink.strokes[0], p: ink.strokes[0]?.p.slice(0, 6) } }));
+  const labels = ink.texts.map((t) => t.text);
+  check('labels are text boxes: B, H, B_r, H_c and the parts',
+    ['B', 'H', 'B_r', 'H_c', 'V_{in}', 'S', 'D', 'L', 'C', 'R = 10 Ω'].every((l) => labels.includes(l)) && ink.texts.every((t) => t.aw && t.c === '#225588'),
+    JSON.stringify(ink.texts));
+  if (process.env.SHOT) await win.screenshot({ path: path.join(process.env.SHOT, 'worksheet-draw.png') });
+  const loopOnly = await ed(() => { const e = window.__app.active; e.tools.clearSelection(true); e.undo(); const d = e.pageData(e.pages[0].id); return { strokes: d.strokes.length, texts: d.texts.map((t) => t.text) }; });
+  check('one Ctrl+Z removes the whole schematic and keeps the loop',
+    loopOnly.strokes === figureInk.length && JSON.stringify(loopOnly.texts) === JSON.stringify(['B_r', 'H_c', 'H', 'B']), JSON.stringify(loopOnly));
+  const none = await ed(() => { const e = window.__app.active; e.tools.clearSelection(true); e.undo(); const d = e.pageData(e.pages[0].id); return d.strokes.length + d.texts.length; });
+  check('the next Ctrl+Z removes the loop with its labels', none === 0, String(none));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });

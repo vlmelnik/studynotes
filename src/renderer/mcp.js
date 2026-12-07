@@ -8,6 +8,7 @@ import { answerColor, areaFilled, areaId } from '../shared/pdf-worksheet.js';
 import { fontCss, setBoxHtml } from './editor-objects.js';
 import { PdfDoc } from './pdfdoc.js';
 import { notebookText, freeSpot, findNotebook } from '../shared/mcp-tools.js';
+import { buildDrawing, drawFrame } from '../shared/worksheet-draw.js';
 import { plainToHtml } from '../shared/richtext.js';
 import { checkPlan, applyPlan, describePlan } from '../shared/ai-plan.js';
 import { uid } from './tools.js';
@@ -175,6 +176,47 @@ export class McpTools {
     return results;
   }
 
+  async draw(a) {
+    if (!Array.isArray(a.items) || !a.items.length || a.items.length > 300) throw new Error('Send between 1 and 300 items.');
+    if (a.color !== undefined && (typeof a.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(a.color))) throw new Error('Use a #RRGGBB colour.');
+    if (JSON.stringify(a.items).length > 200000) throw new Error('The drawing is too large.');
+    const nb = await this.notebookFor(a.notebook);
+    const ed = await this.editorFor(nb.path);
+    const index = this.pageIndex(ed, a.page);
+    const page = ed.pages[index];
+    if (page.kind === 'board') throw new Error('Drawing on boards is not supported yet.');
+    if (ed.readOnly) throw new Error('This notebook is read-only.');
+    let area = null;
+    if (a.area != null) {
+      if (page.kind !== 'pdf') throw new Error('Areas are on PDF worksheet pages only. Leave out "area" to draw in page points.');
+      const worksheet = await ed.worksheet(page);
+      if (!worksheet) throw new Error('Could not read the PDF worksheet.');
+      area = worksheet.areas.find((_, i) => areaId(index + 1, i) === a.area);
+      if (!area) throw new Error(`Page ${index + 1} has no area "${a.area}". Use an area id from read_notebook.`);
+    }
+    await document.fonts?.ready;
+    if (ed.destroyed || ed.pages[index] !== page) throw new Error('The page changed. Call read_notebook and try again.');
+    if (!this.app.hasPro() || !this.enabled) throw new Error('Claude access is unavailable in StudyNotes.');
+    const positive = (v) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? v : undefined);
+    const frame = drawFrame(page, area, {
+      axisMax: { x: positive(a.axis_max?.x), y: positive(a.axis_max?.y) }, relative: a.coordinates === 'area',
+    });
+    const r = buildDrawing(a.items, {
+      frame, color: answerColor(a.color ?? this.app.settings.answerColor), ff: ed.toolState.text.ff, measure: measureText, newId: uid,
+    });
+    const problems = r.problems.map((p) => '- ' + p).join('\n');
+    if (!r.drawn) throw new Error('Nothing was drawn.\n' + problems);
+    ed.finishEditing();
+    const before = ed.pageData(page.id);
+    let z = before.texts.reduce((max, t) => Math.max(max, t.z || 0), 0);
+    const after = { ...before, strokes: [...before.strokes, ...r.strokes], texts: [...before.texts, ...r.texts.map((t) => ({ ...t, z: ++z }))] };
+    if (!ed.commitPlan({ pages: ed.pages, changes: [{ pageId: page.id, before, after }] })) throw new Error('This notebook is read-only.');
+    ed.viewer.scrollToPage(index);
+    toast('Drawing added');
+    return `Drew ${r.drawn} item(s) on page ${index + 1}${area ? ` in ${a.area}` : ''} of "${nb.title}" (${r.strokes.length} strokes, ${r.texts.length} labels) as one undo step.`
+      + (problems ? `\nLeft out:\n${problems}` : '');
+  }
+
   // ---------- tools ----------
   async run(name, a) {
     if (!this.enabled) throw new Error('Claude access is switched off in StudyNotes (Settings → Add-ons).');
@@ -324,6 +366,7 @@ export class McpTools {
         return `Cleared page ${names} of "${nb.title}" (one undo step).`;
       }
       case 'fill_answers': return this.fillAnswers(a);
+      case 'draw': return this.draw(a);
       case 'bookmark_page': {
         const nb = await this.notebookFor(a.notebook);
         const ed = await this.editorFor(nb.path);
