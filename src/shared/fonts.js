@@ -80,6 +80,25 @@ function fontCss(id) {
   return [...fontChain(id).map((fid) => `"${FONTS[fid].css}"`), `"${FALLBACK_CSS}"`, 'sans-serif'].join(', ');
 }
 
+const CYRILLIC = /[\u0400-\u04FF]/;
+function hasCyrillic(text) {
+  return CYRILLIC.test(String(text || ''));
+}
+
+// Order font ids for the font picker: when `text` contains Cyrillic, keep fonts
+// with Cyrillic in their usual order first, then move `cyr: false` fonts to the
+// end (still selectable). Latin-only or empty text keeps the usual order.
+function orderFontsForText(text, ids = Object.keys(FONTS)) {
+  const list = [...ids];
+  if (!hasCyrillic(text)) return list;
+  const withCyr = [], withoutCyr = [];
+  for (const id of list) {
+    if (FONTS[id] && FONTS[id].cyr === false) withoutCyr.push(id);
+    else withCyr.push(id);
+  }
+  return [...withCyr, ...withoutCyr];
+}
+
 function fontFaceCss(baseUrl) {
   const out = [];
   for (const f of Object.values(FONTS)) {
@@ -114,4 +133,4 @@ function addUserFonts(files) {
   return added;
 }
 
-module.exports = { FONTS, DEFAULT_FONT, FALLBACK_CSS, FALLBACK_FILE, fontFile, fontChain, fontFiles, fontCss, fontFaceCss, addUserFonts, userFontId, USER_FILE };
+module.exports = { FONTS, DEFAULT_FONT, FALLBACK_CSS, FALLBACK_FILE, fontFile, fontChain, fontFiles, fontCss, hasCyrillic, orderFontsForText, fontFaceCss, addUserFonts, userFontId, USER_FILE };

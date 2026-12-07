@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { fontFile, fontFiles, fontChain, fontCss, fontFaceCss, FONTS, FALLBACK_CSS, FALLBACK_FILE } = require('../../../src/shared/fonts');
+const { fontFile, fontFiles, fontChain, fontCss, fontFaceCss, orderFontsForText, hasCyrillic, FONTS, FALLBACK_CSS, FALLBACK_FILE } = require('../../../src/shared/fonts');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 
@@ -45,4 +45,28 @@ test('fonts: every non-Cyrillic font has a Cyrillic fallback of the same kind an
 
   const css = fontFaceCss('fonts/');
   assert.ok(css.includes(`font-family:"${FALLBACK_CSS}"`) && css.includes(`url("fonts/${FALLBACK_FILE}")`), 'fontFaceCss includes SN DejaVu');
+});
+
+test('fonts: orderFontsForText keeps order for Latin/empty text and moves cyr:false fonts to the end for Cyrillic text', () => {
+  const all = Object.keys(FONTS);
+  assert.strictEqual(hasCyrillic('Hello world 123'), false);
+  assert.strictEqual(hasCyrillic(''), false);
+  assert.strictEqual(hasCyrillic('Привет world'), true);
+  assert.strictEqual(hasCyrillic('Ёжик'), true);
+
+  // Latin-only and empty: exact usual order unchanged.
+  assert.deepStrictEqual(orderFontsForText('Hello world'), all);
+  assert.deepStrictEqual(orderFontsForText(''), all);
+  assert.deepStrictEqual(orderFontsForText(null), all);
+
+  // Cyrillic text: all Cyrillic-capable fonts first (usual order), then cyr:false fonts (usual order).
+  const ordered = orderFontsForText('Привет, мир!');
+  assert.strictEqual(ordered.length, all.length);
+  const cyrIds = all.filter((id) => FONTS[id].cyr !== false);
+  const nonCyrIds = all.filter((id) => FONTS[id].cyr === false);
+  assert.deepStrictEqual(ordered, [...cyrIds, ...nonCyrIds]);
+  assert.deepStrictEqual(ordered.slice(-nonCyrIds.length), ['cambria', 'georgia', 'lato']);
+
+  // Mixed Cyrillic + Latin also triggers Cyrillic-first ordering.
+  assert.deepStrictEqual(orderFontsForText('Formula №1: энергия'), [...cyrIds, ...nonCyrIds]);
 });

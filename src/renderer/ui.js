@@ -192,19 +192,22 @@ export function dropdown(label, options, value, onChange, { search, literal = (v
   button.setOptions = (items, selected) => {
     if (menu?.isConnected) closeMenu();
     options = items;
-    value = options.find(([v]) => v === selected)?.[0] ?? options[0]?.[0];
-    const name = options.find(([v]) => v === value)?.[1];
-    button.disabled = !options.length;
+    const choices = options.filter(Array.isArray);
+    value = choices.find(([v]) => v === selected)?.[0] ?? choices[0]?.[0];
+    const name = choices.find(([v]) => v === value)?.[1];
+    button.disabled = !choices.length;
     caption.classList.toggle('no-i18n', !!name && literal(value, name));
     caption.textContent = name || '';
   };
   button.setOptions(options, value);
 
   const open = (initialKey) => {
-    if (!options.length || menu?.isConnected) return;
-    menu = showMenu(options.map(([v, name]) => ({ value: v, label: name, literal: literal(v, name), checked: v === value,
-      onClick: () => { if (v !== value) { button.setOptions(options, v); onChange(v); } },
-    })), 0, 0, button, { dark: true, choices: true, keepAnchor: true, search: search || (options.length > 10 ? 'Search options' : '') });
+    const choices = options.filter(Array.isArray);
+    if (!choices.length || menu?.isConnected) return;
+    menu = showMenu(options.map((it) => (Array.isArray(it)
+      ? { value: it[0], label: it[1], literal: literal(it[0], it[1]), checked: it[0] === value,
+        onClick: () => { if (it[0] !== value) { button.setOptions(options, it[0]); onChange(it[0]); } } }
+      : it)), 0, 0, button, { dark: true, choices: true, keepAnchor: true, search: search || (choices.length > 10 ? 'Search options' : '') });
     menu.setAttribute('aria-label', button.getAttribute('aria-label'));
     button.setAttribute('aria-expanded', 'true');
     const origin = button.getBoundingClientRect();

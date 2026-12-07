@@ -560,7 +560,7 @@ export class AiPanel {
       h('div', { class: 'settings-h3' }, 'Notes style of this notebook'),
       h('small', { class: 'hint wrap' }, 'Changes here apply to this notebook only. The style for all notebooks is in Settings → AI assistant.'),
       notesStyleEditor(ed.doc.nb.notesStyle, (v) => { ed.doc.nb.notesStyle = Object.keys(v).length ? v : undefined; ed.nbDirty = true; ed.saveSoon(); },
-        { base: this.settings.notesStyle, resetLabel: 'Use the app style' })));
+        { base: this.settings.notesStyle, resetLabel: 'Use the app style', text: ed.notebookSampleText ? ed.notebookSampleText() : '' })));
   }
 
   context() {

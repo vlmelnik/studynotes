@@ -4,7 +4,7 @@
 // being edited, or all selected boxes.
 import { h, showMenu, closeMenu, closeMenuIn, isMenuOpen } from './ui.js';
 import { icon } from './icons.js';
-import { FONTS, DEFAULT_FONT, fontCss } from '../shared/fonts.js';
+import { FONTS, DEFAULT_FONT, fontCss, hasCyrillic, orderFontsForText } from '../shared/fonts.js';
 import { addFonts } from './user-fonts.js';
 import { boxStyle, BOX_PRESETS } from '../shared/textbox.js';
 import { extensions } from './extensions.js';
@@ -14,13 +14,26 @@ import { richToPlain } from '../shared/richtext.js';
 export const TEXT_SIZES = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96];
 
 // The font list: search, groups, every font in its own face, a tick on the current one.
+// When `text` contains Cyrillic, Cyrillic-capable fonts appear first in their usual
+// order and `cyr: false` fonts follow a separator (still selectable).
 const FONT_GROUPS = [['sans', 'Sans'], ['serif', 'Serif'], ['hand', 'Handwriting'], ['mono', 'Monospace'], ['other', 'Other'], ['user', 'My fonts']];
-export function fontMenu(anchor, current, pick) {
+export function fontMenu(anchor, current, pick, text = '') {
+  const ordered = orderFontsForText(text);
+  const cyrFirst = hasCyrillic(text);
+  const mainIds = cyrFirst ? ordered.filter((id) => FONTS[id].cyr !== false) : ordered;
+  const noCyrIds = cyrFirst ? ordered.filter((id) => FONTS[id].cyr === false) : [];
+  const itemOf = (id) => ({
+    label: FONTS[id].label, value: id, checked: id === current,
+    labelStyle: { fontFamily: fontCss(id) }, onClick: () => pick(id),
+  });
   const items = [];
   for (const [kind, title] of FONT_GROUPS) {
-    const list = Object.entries(FONTS).filter(([, f]) => (FONT_GROUPS.some(([k]) => k === f.kind) ? f.kind : 'other') === kind);
+    const list = mainIds.filter((id) => (FONT_GROUPS.some(([k]) => k === FONTS[id].kind) ? FONTS[id].kind : 'other') === kind);
     if (!list.length) continue;
-    items.push({ header: title }, ...list.map(([id, f]) => ({ label: f.label, checked: id === current, labelStyle: { fontFamily: fontCss(id) }, onClick: () => pick(id) })));
+    items.push({ header: title }, ...list.map(itemOf));
+  }
+  if (noCyrIds.length) {
+    items.push('sep', { header: 'No Cyrillic' }, ...noCyrIds.map(itemOf));
   }
   items.push('sep',
     { label: '+ Add a font…', accent: true, onClick: () => addFonts().then((id) => { if (id) pick(id); }).catch(() => {}) },
@@ -334,7 +347,41 @@ export class TextBar {
     show('presets');
   }
 
-  fontMenu(anchor, current, pick) { fontMenu(anchor, current, pick); }
+  // Text being styled: selected run while editing, else the active/selected box(es)
+  // or table(s), else the page/notebook text for a new empty box.
+  contextText() {
+    const ed = this.editor;
+    const t = this.currentTarget();
+    if (t && t.editing) {
+      const view = ed.viewer && ed.viewer.viewById(t.pageId);
+      const el = view && view.el.querySelector(`.textbox[data-id="${t.ids[0]}"]`);
+      const sel = window.getSelection();
+      if (el && sel && sel.rangeCount && !sel.isCollapsed && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        const s = sel.toString().trim();
+        if (s) return s;
+      }
+      if (el) {
+        const s = (el.textContent || '').trim();
+        if (s) return s;
+      }
+    }
+    if (t) {
+      const texts = ed.pageData(t.pageId).texts.filter((x) => t.ids.includes(x.id));
+      const s = texts.map((x) => x.text || richToPlain(x.html || '')).join(' ').trim();
+      if (s) return s;
+    }
+    if (ed.tools && ed.tools.sel) {
+      const { texts, tables } = ed.tools.selectedObjects();
+      const s = [
+        ...texts.map((x) => x.text || richToPlain(x.html || '')),
+        ...tables.flatMap((tb) => (tb.cells || []).flat().map((c) => (c && (c.t || richToPlain(c.h || ''))) || '')),
+      ].join(' ').trim();
+      if (s) return s;
+    }
+    return ed.notebookSampleText ? ed.notebookSampleText() : '';
+  }
+
+  fontMenu(anchor, current, pick, text) { fontMenu(anchor, current, pick, text !== undefined ? text : this.contextText()); }
 
   moreMenu(anchor) {
     const ed = this.editor;

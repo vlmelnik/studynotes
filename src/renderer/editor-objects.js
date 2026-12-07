@@ -527,6 +527,40 @@ export const objectsMixin = {
     return textMaxWidth(page, x);
   },
 
+  // Text sample from the current page (or notebook if the current page is empty),
+  // used by font pickers when styling a brand-new empty text box.
+  notebookSampleText() {
+    const pageText = (pg) => {
+      if (!pg) return '';
+      const d = this.pageData(pg.id);
+      const parts = [];
+      for (const t of d.texts || []) { const s = t.text || richToPlain(t.html || ''); if (s && s.trim()) parts.push(s); }
+      for (const it of d.items || []) {
+        if (it.type !== 'table') continue;
+        for (const row of it.cells || []) for (const c of row || []) {
+          const s = (c && (c.t || richToPlain(c.h || ''))) || '';
+          if (s.trim()) parts.push(s);
+        }
+      }
+      if (pg.kind === 'pdf') {
+        const idx = this.doc?.textIndexes?.[pg.src || 'main'];
+        const raw = idx?.pages?.[pg.pdfPage - 1];
+        if (typeof raw === 'string' && raw.trim()) parts.push(raw.slice(0, 2000));
+        else if (raw && typeof raw.text === 'string' && raw.text.trim()) parts.push(raw.text.slice(0, 2000));
+      }
+      return parts.join(' ').trim();
+    };
+    const cur = this.pages?.[this.viewer?.currentIndex || 0];
+    const fromCur = pageText(cur);
+    if (fromCur) return fromCur;
+    for (const pg of this.pages || []) {
+      if (pg === cur) continue;
+      const s = pageText(pg);
+      if (s) return s;
+    }
+    return this.doc?.nb?.title || '';
+  },
+
   setTextEditable(el) {
     if (this.readOnly) {
       el.removeAttribute('contenteditable');
