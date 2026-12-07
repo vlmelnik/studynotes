@@ -544,7 +544,7 @@ export const objectsMixin = {
       }
       if (pg.kind === 'pdf') {
         const idx = this.doc?.textIndexes?.[pg.src || 'main'];
-        const raw = idx?.pages?.[pg.pdfPage - 1];
+        const raw = idx?.pages?.[pg.pdfPage]; // keyed by 1-based page number
         if (typeof raw === 'string' && raw.trim()) parts.push(raw.slice(0, 2000));
         else if (raw && typeof raw.text === 'string' && raw.text.trim()) parts.push(raw.text.slice(0, 2000));
       }

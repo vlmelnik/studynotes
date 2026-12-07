@@ -172,3 +172,27 @@ test('export: mixed Cyrillic, Latin, and fallback symbols in tables and auto-wid
   assert.ok(tblLines.length >= 2, 'table rendered');
   for (const line of tblLines) assert.ok(line.x1 <= 50 + 520 + 2, `table line exceeds table width: ${line.x1}`);
 });
+
+test('export: a narrow box with characters beyond U+FFFF exports without crashing', async () => {
+  const notebook = { title: 'astral', pages: [{ id: 'p', kind: 'paper', paper: 'plain', w: 400, h: 400 }] };
+  for (const ff of ['inter', 'garamond', 'notosans']) {
+    const texts = [{ id: 't', x: 20, y: 20, w: 30, fs: 24, c: '#111111', ff, text: '\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1F1EC}\u{1F1E7}' }];
+    const pdf = await exportNotebook({ notebook, pages: { p: { strokes: [], texts, items: [] } }, readFont });
+    assert.ok(pdf.length > 0, ff);
+  }
+});
+
+test('export: a board sizes auto-width text by its laid-out width, not a stale saved width', async () => {
+  const notebook = { title: 'board', pages: [{ id: 'b', kind: 'board', paper: 'board', ox: 0, oy: 0, w: 2000, h: 2000 }] };
+  const text = 'A heading that is much wider than its saved width';
+  const texts = [{ id: 't', x: 0, y: 0, w: 120, lines: 1, aw: true, fs: 20, c: '#111111', ff: 'inter', text }];
+  const pdfBytes = await exportNotebook({ notebook, pages: { b: { strokes: [], texts, items: [] } }, readFont });
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdfBytes), useWorkerFetch: false, isEvalSupported: false }).promise;
+  const page = await doc.getPage(1);
+  const { width } = page.getViewport({ scale: 1 });
+  const content = await page.getTextContent();
+  const right = Math.max(...content.items.filter((it) => it.str.trim()).map((it) => it.transform[4] + it.width));
+  assert.ok(right <= width, `text ends at ${right}, page is ${width} wide`);
+  assert.ok(content.items.map((it) => it.str).join('').replace(/\s+/g, ' ').includes('much wider'), 'the whole heading is on the page');
+});

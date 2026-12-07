@@ -108,7 +108,10 @@ function fontFaceCss(baseUrl) {
       out.push(`@font-face{font-family:"${f.css}";src:url("${baseUrl}${file}") format("truetype");font-weight:${weight};font-style:${style};font-display:block;}`);
     }
   }
-  out.push(`@font-face{font-family:"${FALLBACK_CSS}";src:url("${baseUrl}${FALLBACK_FILE}") format("truetype");font-weight:400;font-style:normal;font-display:block;}`);
+  // Not for the blocks with colour emoji (Misc Technical, Misc Symbols, Dingbats,
+  // Misc Symbols and Arrows, U+1F000–1FAFF): there the system emoji font wins as before.
+  const range = 'U+0000-22FF,U+2400-25FF,U+27C0-2AFF,U+2C00-1EFFF,U+1FB00-10FFFF';
+  out.push(`@font-face{font-family:"${FALLBACK_CSS}";src:url("${baseUrl}${FALLBACK_FILE}") format("truetype");font-weight:400;font-style:normal;font-display:block;unicode-range:${range};}`);
   return out.join('\n');
 }
 

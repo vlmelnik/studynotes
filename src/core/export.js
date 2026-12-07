@@ -540,11 +540,15 @@ function drawPaper(page, pg, map, k) {
 }
 
 // Bounding box of everything on a page (for endless boards).
-function contentBBox(data) {
+// sizes: optional Map text → {w, h} as laid out (auto-width boxes; the saved w can be stale).
+function contentBBox(data, sizes) {
   let b = [Infinity, Infinity, -Infinity, -Infinity];
   const add = (x0, y0, x1, y1) => { b = [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)]; };
   for (const st of data.strokes || []) add(...strokeBBox(st));
-  for (const t of data.texts || []) add(t.x, t.y, t.x + (t.w || 200), t.y + (t.lines || 1) * (t.fs || 14) * (t.lh || LINE_H));
+  for (const t of data.texts || []) {
+    const s = sizes && sizes.get(t);
+    add(t.x, t.y, t.x + (s ? s.w : t.w || 200), t.y + (s ? s.h : (t.lines || 1) * (t.fs || 14) * (t.lh || LINE_H)));
+  }
   for (const it of data.items || []) {
     if (it.type === 'img') add(it.x, it.y, it.x + it.w, it.y + it.h);
     else if (it.type === 'table') add(it.x, it.y, it.x + (it.cw || []).reduce((a, c) => a + c, 0), it.y + (it.rh || []).reduce((a, c) => a + c, 0));
@@ -700,7 +704,17 @@ async function exportNotebook(args) {
       await drawContent(page, data, map, rotation, { ...ctx, pageInfo: { kind: 'pdf', w: pageW } });
       if (rotation === 0) await inkText(page, pg, map);
     } else if (pg.kind === 'board') {
-      const bb = contentBBox(data) || [0, 0, 595, 842];
+      const sizes = new Map();
+      for (const t of data.texts || []) {
+        if (!t.aw || !(t.html || (t.text && t.text.trim()))) continue;
+        const pad = boxStyle(t) ? 2 * BOX_PAD_X : 0, padY = boxStyle(t) ? 2 * BOX_PAD_Y : 0;
+        const m = await drawRich(null, ctx.fonts, {
+          html: t.html, text: t.text, ff: t.ff, b: t.b, i: t.i, u: t.u, fs: t.fs || 14, x: 0, y: 0,
+          w: textMaxWidth({ kind: 'board' }, t.x) - pad, lh: t.lh || LINE_H, inline: ctx.inline, aw: true, dry: true,
+        }, null, 0, 1);
+        sizes.set(t, { w: m.w + pad, h: m.h + padY });
+      }
+      const bb = contentBBox(data, sizes) || [0, 0, 595, 842];
       const m = 36;
       const W = bb[2] - bb[0] + 2 * m, H = bb[3] - bb[1] + 2 * m;
       const k = Math.min(1, MAX_PDF_SIDE / W, MAX_PDF_SIDE / H);

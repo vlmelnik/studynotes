@@ -70,3 +70,14 @@ test('fonts: orderFontsForText keeps order for Latin/empty text and moves cyr:fa
   // Mixed Cyrillic + Latin also triggers Cyrillic-first ordering.
   assert.deepStrictEqual(orderFontsForText('Formula №1: энергия'), [...cyrIds, ...nonCyrIds]);
 });
+
+test('fonts: the bundled last-resort font leaves colour emoji to the system', () => {
+  const css = fontFaceCss('fonts/');
+  const face = css.split('\n').find((l) => l.includes(`font-family:"${FALLBACK_CSS}"`));
+  const m = /unicode-range:([^;]+);/.exec(face);
+  assert.ok(m, 'SN DejaVu has a unicode-range');
+  const ranges = m[1].split(',').map((r) => r.trim().replace(/^U\+/i, '').split('-').map((h) => parseInt(h, 16)));
+  const covers = (cp) => ranges.some(([a, b = a]) => cp >= a && cp <= b);
+  for (const cp of [0x1F600, 0x1F602, 0x26A1, 0x2764, 0x2B50, 0x231A]) assert.ok(!covers(cp), `U+${cp.toString(16)} not covered`);
+  for (const cp of [0x41, 0x3B1, 0x416, 0x2192, 0x221A]) assert.ok(covers(cp), `U+${cp.toString(16)} covered`);
+});
