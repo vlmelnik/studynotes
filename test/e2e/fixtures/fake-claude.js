@@ -60,7 +60,7 @@ process.stdin.on('end', async () => {
     if (scripted) out({ type: 'assistant', message: { content: [{ type: 'text', text: r }] } });
     else out({ type: 'assistant', message: { content: [{ type: 'text', text: `study: images=${content.filter((b) => b.type === 'image').length} lines=${lines.length} wishes=${/The user's wishes: focus on formulas/.test(prompt)} textMarks=${textMarks} picMarks=${picMarks} explicit=${explicit} ${r}` }] } });
   } else if (/transcript test/.test(prompt)) {
-    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + ((/fake transcript: [^\n]+/.exec(prompt) || ['nothing'])[0]) }] } });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + [/Transcript of the recording [^\n]+/, /fake transcript: [^\n]+/].map((re) => (re.exec(prompt) || ['nothing'])[0]).join(' ') }] } });
   } else if (/picture test/.test(prompt)) {
     const seen = `seen: images=${content.filter((b) => b.type === 'image').length} documents=${content.filter((b) => b.type === 'document').length} text-file=${/--- notes\.txt ---\nhello from a file/.test(prompt)}`;
     const ref = (/(a\d+) = "[^"]+" \(picture\)/.exec(prompt) || [])[1];

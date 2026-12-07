@@ -81,3 +81,49 @@ test('speech: status checks both ONNX files and remove deletes model files from 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// a stand-in for the transformers.js pipeline that counts the language detections
+function fakeAsr(config) {
+  const asked = [];
+  const asr = async (samples, options) => { asked.push(options); return { text: 'hello' }; };
+  asr.asked = asked;
+  asr.detections = 0;
+  asr.processor = async () => ({ input_features: 'features' });
+  asr.model = {
+    generation_config: config,
+    generate: async ({ logits_processor }) => { asr.detections++; logits_processor?.[0]([], [{ data: new Float32Array(4) }]); },
+  };
+  return asr;
+}
+
+async function withAsr(model, asr) {
+  delete process.env.STUDYNOTES_SPEECH_FAKE;
+  const { Speech } = require('../../../src/main/speech');
+  const s = new Speech(path.join(os.tmpdir(), 'sn-speech-test'));
+  s.pipes.set(model, Promise.resolve(asr));
+  return s;
+}
+
+const IDS = { decoder_start_token_id: 0, lang_to_id: { '<|en|>': 1, '<|de|>': 2, '<|ru|>': 3 } };
+
+test('speech: a language listed twice is one language and needs no detection', async () => {
+  const asr = fakeAsr(IDS);
+  const s = await withAsr('base', asr);
+  assert.deepStrictEqual(await s.transcribe(new Float32Array(16000), { languages: ['german', 'german'], detail: true }), { text: 'hello', language: 'german' });
+  assert.strictEqual(asr.detections, 0);
+});
+
+test('speech: a model without language tokens still transcribes, in the first allowed language', async () => {
+  const asr = fakeAsr({ decoder_start_token_id: 0 });
+  const s = await withAsr('base', asr);
+  assert.deepStrictEqual(await s.transcribe(new Float32Array(16000), { languages: ['german', 'english'], detail: true }), { text: 'hello', language: 'german' });
+});
+
+test('speech: the English-only model skips detection and is given no language or task', async () => {
+  const asr = fakeAsr(IDS);
+  const s = await withAsr('distil-small-en', asr);
+  const got = await s.transcribe(new Float32Array(16000), { model: 'distil-small-en', languages: ['russian', 'german', 'english'], detail: true });
+  assert.deepStrictEqual(got, { text: 'hello', language: 'english' });
+  assert.strictEqual(asr.detections, 0);
+  assert.deepStrictEqual(Object.keys(asr.asked[0]).filter((k) => k === 'language' || k === 'task'), []);
+});

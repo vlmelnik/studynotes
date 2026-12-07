@@ -7,6 +7,7 @@ const { isNoise, languageChoice, dictationLanguages, pickLanguage } = require('.
 test('dictation: what Whisper writes into silence is dropped', () => {
   for (const text of [
     '', ' ... ', '?!', '(Musik)', '[BLANK_AUDIO]', '♪ ♪',
+    '(Musik) (Applaus)', '[Music] [Applause]', '(Musik), [Lachen].', '♪ (Musik) ♪ (Applaus) ♪',
     'Untertitel', 'Untertitel der Amara.org-Community', 'Untertitelung aufgrund der Amara.org-Community',
     'Untertitel im Auftrag des ZDF für funk, 2017', 'Untertitelung des ZDF, 2020', 'Untertitel von Alex Muster',
     'Subtitles by the Amara.org community', 'Thanks for watching!', 'Thank you for watching.', 'Thank you so much for watching. Thank you for watching.',
@@ -26,6 +27,8 @@ test('dictation: a sentence that only mentions such words is typed', () => {
     'Продолжение следует из второй теоремы.',
     'Bitte die Folie speichern. Thanks for watching!',
     'f(x) = 2x (see above)',
+    '(a) plus (b)',
+    '[1] and [2]',
     'Yes.',
   ]) assert.strictEqual(isNoise(text), false, JSON.stringify(text));
 });
@@ -69,4 +72,21 @@ test('language detection: the previous phrase counts a little, more for a short 
 test('language detection: without scores the previous or first language stays', () => {
   assert.strictEqual(pickLanguage({}, ['russian', 'german'], 'german'), 'german');
   assert.strictEqual(pickLanguage({}, ['russian', 'german'], 'french'), 'russian');
+});
+
+test('dictation languages: an older stored language stays unless it was the silent default of the app language', () => {
+  // the silent default followed the app language: German, Russian, otherwise English
+  for (const [lang, language] of [['de', 'german'], ['ru', 'russian'], ['en', 'english'], ['fr', 'english'], [undefined, 'english']]) {
+    assert.strictEqual(languageChoice({ lang, speech: { language } }), 'auto', `${lang}: ${language}`);
+  }
+  // anything else was picked by hand, also when it is one of the user's languages
+  for (const [lang, language] of [['de', 'english'], ['de', 'russian'], ['ru', 'german'], ['en', 'german'], [undefined, 'russian']]) {
+    assert.strictEqual(languageChoice({ lang, speech: { language } }), language, `${lang}: ${language}`);
+    assert.deepStrictEqual(dictationLanguages({ lang, speech: { language } }), [language]);
+  }
+});
+
+test('dictation languages: "Automatic" has a Russian translation', () => {
+  const { words } = require('../../../src/shared/i18n-ru');
+  assert.strictEqual(words.Automatic, 'Автоматически');
 });

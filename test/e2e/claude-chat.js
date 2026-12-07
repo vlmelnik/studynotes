@@ -304,6 +304,26 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   const tx = await win.locator('.chat-msg.assistant').last().textContent();
   check('the recording is decoded (16 kHz) and transcribed in German, Claude gets the transcript', /fake transcript: 2\.5 s, german, base/.test(tx), tx);
 
+  // "Automatic": the header names the language that was used. An older stored
+  // language that was only the silent default of a German app is automatic too.
+  const attach = async () => {
+    const answers = await win.locator('.chat-msg.assistant').count();
+    await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
+    await win.waitForFunction(() => { const c = document.querySelector('.chat-files .chat-file'); return c && /transcript/.test(c.textContent) && !c.querySelector('.chat-file-busy'); }, null, { timeout: 20000 });
+    await win.locator('.chat-input').fill('transcript test');
+    await win.locator('.chat-input').press('Enter');
+    await win.waitForFunction((n) => document.querySelectorAll('.chat-msg.assistant').length === n + 1 && !document.querySelector('.chat-msg.assistant .ai-wait'), answers, { timeout: 20000 });
+    return win.locator('.chat-msg.assistant').last().textContent();
+  };
+  const before = await ed(() => ({ lang: window.__app.settings.lang, speech: { ...window.__app.settings.speech } }));
+  await ed(() => { window.__app.settings.speech.fixedLanguage = 'auto'; });
+  const auto = await attach();
+  check('"Automatic": the transcript header names the detected language', /\(russian, made on this computer\)/.test(auto) && !/undefined/.test(auto), auto);
+  await ed(() => { const s = window.__app.settings; s.lang = 'de'; delete s.speech.fixedLanguage; s.speech.language = 'german'; });
+  const legacy = await attach();
+  check('the silent default of an older version counts as "Automatic" for recordings', /\(russian, made on this computer\).*fake transcript: 2\.5 s, russian, base/.test(legacy), legacy);
+  await ed((b) => { Object.assign(window.__app.settings, b); }, before);
+
   // ---- the same chat with ChatGPT (Codex) ----
   await ed(() => { window.__app.settings.ai.engine = 'codex'; });
   await win.locator('.chat-input').fill('codex test');

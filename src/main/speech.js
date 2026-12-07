@@ -85,7 +85,7 @@ class Speech {
     if (!(samples instanceof Float32Array) || !samples.length) throw new Error('No audio.');
     if (samples.length / 16000 > MAX_SECONDS) throw new Error('The recording is longer than 2 hours.');
     if (!MODELS[model]) throw new Error('Unknown model');
-    const allowed = MODELS[model].multilingual && Array.isArray(languages) ? languages.filter((l) => LANGUAGES.includes(l)) : [];
+    const allowed = MODELS[model].multilingual && Array.isArray(languages) ? [...new Set(languages.filter((l) => LANGUAGES.includes(l)))] : [];
     let lang = resolveLanguage(model, allowed[0] || language);
     const asr = this.fake ? null : await this.load(model, progress);
     if (allowed.length > 1) lang = pickLanguage(this.fake ? {} : await languageScores(asr, samples), allowed, previous, samples.length / 16000);
@@ -98,8 +98,10 @@ class Speech {
 
 // transformers.js has no language detection: run the decoder one step after
 // <|startoftranscript|> and read the logits of the language tokens
+// (this costs one encoder pass more than the transcription itself)
 async function languageScores(asr, samples) {
   const { decoder_start_token_id: start, lang_to_id: ids } = asr.model.generation_config;
+  if (!ids) return {};
   const { input_features } = await asr.processor(samples.subarray(0, 30 * 16000));
   let logits = null;
   await asr.model.generate({

@@ -66,13 +66,14 @@ function userLanguages(settings) {
 
 /**
  * 'auto' or the language picked by hand (speech.fixedLanguage). The older
- * speech.language counts only when it is outside the user's languages: inside
- * them it may only have been the silent default.
+ * speech.language counts unless it is what older versions stored on their own
+ * for this app language.
  */
 function languageChoice(settings) {
   const { fixedLanguage, language } = settings.speech || {};
   if (fixedLanguage === 'auto' || LANGUAGES.includes(fixedLanguage)) return fixedLanguage;
-  return LANGUAGES.includes(language) && !userLanguages(settings).includes(language) ? language : 'auto';
+  const silentDefault = { de: 'german', ru: 'russian' }[settings.lang] || 'english';
+  return LANGUAGES.includes(language) && language !== silentDefault ? language : 'auto';
 }
 
 /** The languages a recording may be in; more than one means detect. */
@@ -111,7 +112,8 @@ const HALLUCINATIONS = [
 function isNoise(text) {
   const trim = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   const whole = String(text || '').trim();
-  if (/^(\([^()]*\)|\[[^[\]]*\])$/.test(whole) || !trim(whole)) return true;
+  // nothing but tags like "(Musik) [Applause]", with at most punctuation between them
+  if (/^(?:[^\p{L}\p{N}([]*(?:\([^()]*\)|\[[^[\]]*\]))+[^\p{L}\p{N}([]*$/u.test(whole) || !trim(whole)) return true;
   const known = (s) => HALLUCINATIONS.some((re) => re.test(s));
   return known(trim(whole)) || whole.split(/(?<=[.!?…])\s+/).map(trim).filter(Boolean).every(known);
 }

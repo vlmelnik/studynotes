@@ -12,10 +12,13 @@ function signal(parts, { noise = 0.0002, seed = 1 } = {}) {
   const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647 - 0.5);
   const out = new Float32Array(parts.reduce((n, [sec]) => n + Math.round(sec * R), 0));
   let o = 0;
-  for (const [sec, level = 0] of parts) {
+  for (const [sec, level = 0, dip] of parts) {
     for (let i = 0, n = Math.round(sec * R); i < n; i++, o++) {
-      const syllable = 0.1 + 0.9 * Math.abs(Math.sin(Math.PI * 4 * i / R)); // 4 per second, dips like real speech
-      out[o] = level * 2 * syllable * Math.sin(2 * Math.PI * 220 * o / R) + rnd() * noise * Math.sqrt(12);
+      const wave = Math.abs(Math.sin(Math.PI * 4 * i / R)); // 4 syllables per second
+      // with `dip` (the quietest part of a syllable as a share of the loudest;
+      // 1 = steady voicing) `level` is the RMS at the loudest; without, deep dips
+      const amplitude = dip === undefined ? 2 * (0.1 + 0.9 * wave) : Math.SQRT2 * (dip + (1 - dip) * wave);
+      out[o] = level * amplitude * Math.sin(2 * Math.PI * 220 * o / R) + rnd() * noise * Math.sqrt(12);
     }
   }
   return out;
@@ -96,4 +99,73 @@ test('vad: a talk that is still going comes out on flush', () => {
   const p = v.flush();
   assert.ok(p && p.length === samples.length, String(p && p.length));
   assert.strictEqual(v.flush(), null);
+});
+
+const total = (out) => out.reduce((n, p) => n + seconds(p), 0);
+const lengths = (out) => out.map((p) => seconds(p).toFixed(2)).join(' + ') || 'nothing';
+
+test('vad: 15 to 20 s of continuous speech stays whole, also with shallow dips or steady voicing', () => {
+  for (const sec of [15, 20]) {
+    for (const level of [0.005, 0.012, 0.035]) {
+      for (const dip of [0.5, 0.7, 1]) {
+        const out = run(signal([[1], [sec, level, dip], [2]], { noise: 0.0004 }));
+        assert.ok(out.length === 1 && seconds(out[0]) >= sec, `${sec} s at ${level}, dip ${dip}: ${lengths(out)}`);
+      }
+    }
+  }
+});
+
+test('vad: continuous speech is cut only at a real pause', () => {
+  const out = run(signal([[1], [18, 0.02, 0.6], [1.5], [8, 0.02, 0.6], [2]]));
+  assert.strictEqual(out.length, 2, lengths(out));
+  assert.ok(seconds(out[0]) >= 18 && seconds(out[1]) >= 8, lengths(out));
+});
+
+test('vad: speech longer than the cap is cut there and goes on being kept', () => {
+  const out = run(signal([[1], [60, 0.02, 0.7], [2]]));
+  for (const p of out) assert.ok(seconds(p) <= MAX_PHRASE + 0.05, lengths(out));
+  assert.ok(total(out) >= 60, lengths(out));
+});
+
+test('vad: speech from the very first moment is kept, before any noise floor is known', () => {
+  for (const level of [0.004, 0.012, 0.05]) {
+    const out = run(signal([[10, level, 0.5], [2]], { noise: 0.0002 }));
+    assert.ok(out.length === 1 && seconds(out[0]) >= 10, `level ${level}: ${lengths(out)}`);
+  }
+});
+
+test('vad: speech after digital silence (noise gate, DTX) is kept', () => {
+  for (const silence of [1, 8]) {
+    for (const level of [0.004, 0.012, 0.05]) {
+      const samples = signal([[silence], [6, level, 0.5], [2]], { noise: 0 });
+      const out = run(samples);
+      assert.ok(out.length === 1 && total(out) >= 6, `${silence} s of zeros, level ${level}: ${lengths(out)}`);
+    }
+  }
+});
+
+test('vad: a steady noise that starts later is not taken for speech', () => {
+  const join = (...a) => Float32Array.from(a.flatMap((x) => Array.from(x)));
+  for (const noise of [0.004, 0.03]) {
+    const loud = signal([[60]], { noise });
+    assert.strictEqual(run(join(signal([[3]], { noise: 0 }), loud)).length, 0, `${noise} after zeros`);
+    assert.strictEqual(run(join(signal([[3]], { noise: 0.0002 }), loud)).length, 0, `${noise} after a quiet room`);
+  }
+});
+
+test('vad: an uneven noise from the start is learned after one capped phrase at most', () => {
+  for (const level of [0.0025, 0.008]) {
+    let s = 7;
+    const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
+    const room = signal([[90]], { noise: level });
+    // the loudness of every 32 ms changes by up to 40 percent
+    for (let i = 0; i < room.length; i += 512) {
+      const gain = 0.6 + 0.8 * rnd();
+      for (let k = i; k < i + 512 && k < room.length; k++) room[k] *= gain;
+    }
+    const samples = Float32Array.from([...room, ...signal([[3, 0.06, 0.5], [2]], { noise: level })]);
+    const out = run(samples);
+    assert.ok(out.length >= 1 && out.length <= 2, `${level}: ${lengths(out)}`);
+    assert.ok(seconds(out.at(-1)) >= 3 && seconds(out.at(-1)) < 6, `${level}: ${lengths(out)}`);
+  }
 });

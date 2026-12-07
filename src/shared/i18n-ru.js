@@ -475,7 +475,7 @@ const words = {
   'Download and start': 'Скачать и начать',
   'German': 'Немецкий', 'English': 'Английский', 'Russian': 'Русский', 'French': 'Французский', 'Spanish': 'Испанский', 'Italian': 'Итальянский', 'Ukrainian': 'Украинский', 'Polish': 'Польский', 'Turkish': 'Турецкий',
   'Switch on "Speech to text" in Settings → Add-ons to attach recordings.': 'Включите «Речь в текст» в Настройки → Дополнения, чтобы прикреплять записи.',
-  'Could not transcribe': 'Не удалось расшифровать', 'Transcribing…': 'Расшифровка…', 'Wait until the recording is transcribed.': 'Дождитесь окончания расшифровки.',
+  'Automatic': 'Автоматически', 'Could not transcribe': 'Не удалось расшифровать', 'Transcribing…': 'Расшифровка…', 'Wait until the recording is transcribed.': 'Дождитесь окончания расшифровки.',
   'only pictures, PDFs, text files and recordings': 'только картинки, PDF, текстовые файлы и записи',
   'Attach pictures, PDFs, text files or recordings with +, by dragging them here or with Ctrl+V.': 'Картинки, PDF, текстовые файлы или записи: кнопка +, перетаскивание сюда или Ctrl+V.',
   'Copy message': 'Копировать сообщение',
