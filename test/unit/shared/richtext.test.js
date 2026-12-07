@@ -39,3 +39,12 @@ test('an extension inline element is one atomic run with its fallback text', () 
   assert.ok(!parseRich('<span data-x="Bad Kind" data-v="1">t</span>')[0].some((r) => r.ix));
   assert.strictEqual(parseRich('<span data-x="k" data-v="1">$1$')[0][0].ix, 'k');
 });
+
+test('richtext: breaking a too-long word never splits a surrogate pair', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const lines = layoutRich(parseRich('\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1D400}x'), 3, (t) => t.length);
+  const parts = lines.flatMap((l) => l.runs.map((r) => r.t));
+  assert.ok(parts.length > 1, 'the word is broken');
+  for (const t of parts) assert.ok(!lone.test(t), `no lone surrogate in ${JSON.stringify(t)}`);
+  assert.strictEqual(parts.join(''), '\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1D400}x');
+});

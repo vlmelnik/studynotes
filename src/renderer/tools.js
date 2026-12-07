@@ -12,7 +12,8 @@ import {
   strokeHit, eraseFromStroke, strokeInLasso, pointInPolygon, transformStroke, recognizeShape, mapCuts, isScribble,
   shapeStrokes, snapAngle, strokeBBox, round2, distToStroke, rectsIntersect, LINE_SHAPES,
 } from '../shared/geometry.js';
-import { FONTS } from '../shared/fonts.js';
+import { FONTS, fontCss } from '../shared/fonts.js';
+import { richToPlain } from '../shared/richtext.js';
 import { restack, stacked, layerOf } from '../shared/stacking.js';
 import { Laser } from './laser.js';
 import { isClosedShape } from '../shared/ink.js';
@@ -1105,7 +1106,7 @@ export class Tools {
     if (texts.length || tables.length) {
       const all = [...texts, ...tables];
       const ff = all[0].ff || 'carlito';
-      const fontBtn = h('button', { class: 'chip sm font-chip', title: 'Font', style: { fontFamily: `"${(FONTS[ff] || FONTS.carlito).css}"` },
+      const fontBtn = h('button', { class: 'chip sm font-chip', title: 'Font', style: { fontFamily: fontCss(ff) },
         onclick: (e) => { e.stopPropagation(); this.fontMenu(e.currentTarget); } }, (FONTS[ff] || FONTS.carlito).label);
       const allB = texts.length && texts.every((t) => t.b), allI = texts.length && texts.every((t) => t.i), allU = texts.length && texts.every((t) => t.u);
       parts.push(h('span', { class: 'sep' }), fontBtn,
@@ -1178,8 +1179,13 @@ export class Tools {
   }
 
   fontMenu(anchor) {
-    const { texts } = this.selectedObjects();
-    fontMenu(anchor, texts[0] && texts[0].ff, (id) => this.restyle({ ff: id }));
+    const { texts, tables } = this.selectedObjects();
+    const all = [...texts, ...tables];
+    const sample = [
+      ...texts.map((t) => t.text || richToPlain(t.html || '')),
+      ...tables.flatMap((tb) => (tb.cells || []).flat().map((c) => (c && (c.t || richToPlain(c.h || ''))) || '')),
+    ].join(' ').trim();
+    fontMenu(anchor, all[0] && all[0].ff, (id) => this.restyle({ ff: id }), sample || (this.editor.notebookSampleText ? this.editor.notebookSampleText() : ''));
   }
 
   positionSelection(tx = 0, ty = 0, s = 1, ax = 0, ay = 0) {

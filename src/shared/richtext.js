@@ -169,17 +169,20 @@ function layoutRich(paras, maxWidth, measure) {
       }
       if (isSpace && !line.runs.length && lines.length && para.length) continue; // no leading spaces after a wrap
       let t = tok.t;
-      // Words longer than a whole line are broken by characters.
-      while (!isSpace && !tok.ix && w > maxWidth && t.length > 1) {
-        let k = t.length - 1;
-        while (k > 1 && measure(t.slice(0, k), tok) > maxWidth - line.width) k--;
-        if (line.runs.length && measure(t.slice(0, k), tok) > maxWidth - line.width) { push(); continue; }
-        const head = t.slice(0, k);
+      // Words longer than a whole line are broken by characters (code points:
+      // half a surrogate pair has no glyph in any font).
+      let cps = Array.from(t);
+      while (!isSpace && !tok.ix && w > maxWidth && cps.length > 1) {
+        let k = cps.length - 1;
+        while (k > 1 && measure(cps.slice(0, k).join(''), tok) > maxWidth - line.width) k--;
+        if (line.runs.length && measure(cps.slice(0, k).join(''), tok) > maxWidth - line.width) { push(); continue; }
+        const head = cps.slice(0, k).join('');
         const hw = measure(head, tok);
         line.runs.push({ ...tok, t: head, x: line.width, w: hw });
         line.width += hw;
         push();
-        t = t.slice(k);
+        cps = cps.slice(k);
+        t = cps.join('');
         w = measure(t, tok);
       }
       line.runs.push({ ...tok, t, x: line.width, w });
