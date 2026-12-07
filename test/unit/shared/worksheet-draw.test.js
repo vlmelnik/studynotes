@@ -193,3 +193,130 @@ test('dashes, compass positions and bad items', () => {
   assert.match(r.problems[1], /to must be \[x, y\]/);
   assert.match(r.problems[2], /"X\.1" is not a pin/);
 });
+
+// ---------- review: bounds, NaN, routing ----------
+
+const crosses = (pts, b, e = 0.5) => pts.slice(1).some((q, i) => {
+  const p = pts[i];
+  const x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]);
+  return x1 > b.x0 + e && x0 < b.x1 - e && y1 > b.y0 + e && y0 < b.y1 - e;
+});
+const allFinite = (r) => r.strokes.every((st) => st.p.every(Number.isFinite) && Number.isFinite(st.s))
+  && r.texts.every((t) => [t.x, t.y, t.w, t.h, t.fs].every(Number.isFinite));
+
+test('far-away and huge coordinates are rejected before any geometry is built', () => {
+  const start = performance.now();
+  const r = buildDrawing([
+    { type: 'line', from: [0, 0], to: [1e9, 0] },
+    { type: 'curve', points: [[10, 10], [1e12, 5], [20, 20]] },
+    { type: 'line', from: [10, 10], to: [1e308, 1e308], dashed: true },
+  ], { frame: drawFrame(page, null), newId: ids() });
+  assert.ok(performance.now() - start < 200, 'no expansion of off-page geometry');
+  assert.equal(r.drawn, 0);
+  assert.ok(r.problems.every((p) => /off the page/.test(p)), r.problems.join('\n'));
+  const f = buildDrawing([{ type: 'line', from: [0, 0], to: [1e300, 0] }], { frame: drawFrame(page, figure), newId: ids() });
+  assert.match(f.problems[0], /outside the area/);
+});
+
+test('a call has a hard cap on strokes and points', () => {
+  const zigzag = Array.from({ length: 2000 }, (_, i) => [i % 2 ? 490 : 10, 10 + (i % 500)]);
+  const start = performance.now();
+  const r = buildDrawing([
+    { type: 'polyline', points: zigzag, dashed: true },
+    { type: 'polyline', points: zigzag },
+    { type: 'line', from: [10, 10], to: [100, 10] },
+  ], { frame: drawFrame(page, null), newId: ids() });
+  assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)} ms`);
+  assert.equal(r.drawn, 1, 'only the small line fits');
+  assert.equal(r.strokes.length, 1);
+  assert.equal(r.problems.length, 2);
+  assert.ok(r.problems.every((p) => /too large/.test(p)), r.problems.join('\n'));
+});
+
+test('no NaN or Infinity reaches strokes or texts', () => {
+  for (const axisMax of [{ x: 1e-308 }, { x: 0 }, { y: -1 }, { x: NaN }, { y: Infinity }, { x: '2' }]) {
+    assert.throws(() => drawFrame(page, figure, { axisMax }), /axis_max/, JSON.stringify(axisMax));
+  }
+  const weird = [1e308, -1e308, 1e-320, 5e15, Number.MAX_VALUE];
+  const frames = [drawFrame(page, figure), drawFrame(page, box), drawFrame(page, null), drawFrame(page, figure, { axisMax: { x: 1e300, y: 1e-300 } })];
+  for (const frame of frames) {
+    const items = weird.flatMap((v) => [
+      { type: 'line', from: [v, 0], to: [0, v] },
+      { type: 'point', at: [v, v], label: 'P' },
+      { type: 'text', at: [v, 0], text: 'T' },
+      { type: 'arrow', from: [0, 0], to: [v, v], label: 'A' },
+      { type: 'symbol', symbol: 'resistor', at: [v, 0], scale: v },
+      { type: 'axes', origin: [0, 0], x_to: v, y_to: v, x_label: 'x' },
+    ]);
+    assert.ok(allFinite(buildDrawing(items, { frame, newId: ids() })), 'all output coordinates are finite');
+  }
+});
+
+test('text items outside the area are reported, not clamped into it', () => {
+  const r = buildDrawing([{ type: 'text', at: [3, 0.5], text: 'far' }, { type: 'text', at: [0.5, 0.5], text: 'in' }],
+    { frame: drawFrame(page, box), newId: ids() });
+  assert.deepEqual(r.texts.map((t) => t.text), ['in']);
+  assert.match(r.problems[0], /item 1 \(text\): .*outside the area/);
+});
+
+test('wires leave a pin along its lead and go around symbols', () => {
+  const frame = drawFrame(page, null);
+  const wireOf = (items) => {
+    const r = buildDrawing(items, { frame, newId: ids() });
+    assert.deepEqual(r.problems, []);
+    return pointsOf(r.strokes.at(-1));
+  };
+  const orthogonal = (w) => w.slice(1).every((q, i) => near(q[0], w[i][0], 0.02) || near(q[1], w[i][1], 0.02));
+  // 1. A target behind pin 1, on the resistor's own line.
+  const w1 = wireOf([{ type: 'symbol', symbol: 'resistor', id: 'R1', at: [100, 100] }, { type: 'wire', from: 'R1.1', to: [150, 100] }]);
+  assert.ok(!crosses(w1, placeSymbol('resistor', [100, 100]).box) && orthogonal(w1), JSON.stringify(w1));
+  assert.ok(w1[1][0] < 88, 'the wire first leaves to the left');
+  // 2. A target straight below a source's + pin.
+  const w2 = wireOf([{ type: 'symbol', symbol: 'dc_source', id: 'V1', at: [100, 100] }, { type: 'wire', from: 'V1.+', to: [100, 160] }]);
+  assert.ok(!crosses(w2, placeSymbol('dc_source', [100, 100]).box) && orthogonal(w2), JSON.stringify(w2));
+  assert.ok(w2[1][1] < 88, 'the wire first leaves upwards');
+  // 3. The first L would cut through another part; the route takes a free way.
+  const w3 = wireOf([
+    { type: 'symbol', symbol: 'resistor', id: 'R1', at: [100, 100] },
+    { type: 'symbol', symbol: 'resistor', id: 'R2', at: [160, 100] },
+    { type: 'symbol', symbol: 'capacitor', id: 'C1', at: [220, 200], rotation: 90 },
+    { type: 'wire', from: 'R1.2', to: 'C1.1' },
+  ]);
+  for (const b of [placeSymbol('resistor', [100, 100]).box, placeSymbol('resistor', [160, 100]).box, placeSymbol('capacitor', [220, 200], { rotation: 90 }).box]) {
+    assert.ok(!crosses(w3, b), JSON.stringify({ w3, b }));
+  }
+  assert.ok(orthogonal(w3));
+  // Junction dots are no obstacles: a wire runs straight through a node.
+  const w4 = wireOf([{ type: 'symbol', symbol: 'node', id: 'N', at: [150, 50] }, { type: 'wire', from: [100, 50], to: [200, 50] }]);
+  assert.ok(w4.every(([, y]) => y === 50));
+});
+
+test('transformer windings face the core', () => {
+  const [primary, secondary] = placeSymbol('transformer', [0, 0], { size: 10 }).paths;
+  const xs = (p) => p.map(([x]) => x);
+  assert.ok(Math.max(...xs(primary)) > -3 && Math.min(...xs(primary)) >= -4 - 1e-9, 'the primary bulges right, to the core');
+  assert.ok(Math.min(...xs(secondary)) < 3 && Math.max(...xs(secondary)) <= 4 + 1e-9, 'the secondary bulges left, to the core');
+});
+
+test('prototype names are no symbols, pins or positions; axes measure start to tip; mirrored symbols', () => {
+  assert.throws(() => placeSymbol('toString', [0, 0]), /Unknown symbol/);
+  assert.throws(() => placeSymbol('constructor', [0, 0]), /Unknown symbol/);
+  const r = buildDrawing([
+    { type: 'symbol', symbol: 'resistor', id: 'R1', at: [0.2, 0.5] },
+    { type: 'wire', from: 'R1.constructor', to: [0.5, 0.5] },
+    { type: 'wire', from: 'R1.toString', to: [0.5, 0.5] },
+    { type: 'point', at: [0.5, 0.5], label: 'x', position: 'constructor' },
+    // Four-quadrant axes whose arrow ends just right of the origin are long enough.
+    { type: 'axes', origin: [0.5, 0.5], x_from: 0.1, x_to: 0.505, y_from: 0.95, y_to: 0.05 },
+    // A tiny axis far from the origin is too short.
+    { type: 'axes', origin: [0.1, 0.5], x_from: 0.8, x_to: 0.805, y_to: 0.05 },
+  ], { frame: drawFrame(page, box), newId: ids() });
+  assert.deepEqual(r.problems.map((p) => p.split(':')[0]), ['item 2 (wire)', 'item 3 (wire)', 'item 4 (point)', 'item 6 (axes)']);
+  assert.match(r.problems[0], /has no pin "constructor"/);
+  assert.match(r.problems[2], /position/);
+  assert.match(r.problems[3], /too short/);
+  const m = placeSymbol('pmosfet', [0, 0], { mirror: true, size: 10 });
+  assert.ok(samePoint(m.pins.g.at, [10, 0]) && m.pins.g.dir[0] === 1, 'the gate is on the right');
+  assert.ok(samePoint(m.pins.d.at, [-4, -10]) && samePoint(m.pins.s.at, [-4, 10]));
+  assert.ok(samePoint(placeSymbol('pmosfet', [0, 0], { mirror: true, rotation: 90, size: 10 }).pins.g.at, [0, 10]), 'mirror first, then rotate');
+});

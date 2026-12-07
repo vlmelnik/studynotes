@@ -126,11 +126,11 @@ const TOOLS = [
       + 'Items: axes {origin, x_to, y_to, x_from?, y_from?, x_label?, y_label?} (x_to/y_to: where the arrows end); line {from, to, dashed?} (dashed for helper lines); '
       + 'polyline {points, closed?, dashed?}; curve {points, closed?, dashed?} (smooth through every point; a hysteresis loop is one closed curve); arrow {from, to, label?}; '
       + 'point {at, label?, position?} (a dot); text {at, text, position?, size?}. '
-      + 'Schematics: symbol {symbol, id, at, rotation? 0|90|180|270 clockwise, scale?, label?, position?}; wire {from, to, via?} with from/to a pin "R1.2" or [x, y]; '
-      + 'wires run orthogonally and leave each pin along its lead. Symbols are 24 pt long at scale 1, horizontal, pin 1 (a, gate, base) on the left; sources and ground are vertical, + on top. '
+      + 'Schematics: symbol {symbol, id, at, rotation? 0|90|180|270 clockwise, mirror? (flip left-right before rotating), scale?, label?, position?}; wire {from, to, via?} with from/to a pin "R1.2" or [x, y]; '
+      + 'wires run orthogonally, leave each pin along its lead and go around other parts.Symbols are 24 pt long at scale 1, horizontal, pin 1 (a, gate, base) on the left; sources and ground are vertical, + on top. '
       + 'Pins: two-terminal 1, 2; diode, zener, led a, k; dc_source/ac_source +, -; nmosfet/pmosfet g, d (top), s (bottom); igbt g, c, e; npn/pnp b, c, e; ground 1; node 1; transformer 1, 2 (left top/bottom), 3, 4 (right). '
       + 'Use node symbols for junction dots. Labels accept $LaTeX$ (e.g. "$B_r$", "R1 = 10 Ω"). Colour: the Answer colour setting (black) unless the user asks for another. '
-      + 'Items that do not fit the area are left out and reported.',
+      + 'Items that do not fit the area are left out and reported; one call draws at most 2000 strokes.',
     inputSchema: {
       type: 'object', required: ['notebook', 'page', 'items'],
       properties: {
@@ -145,6 +145,7 @@ const TOOLS = [
             symbol: { type: 'string', enum: SYMBOL_NAMES },
             position: { type: 'string', enum: POSITIONS, description: 'Where the label goes from its point: n, ne, e, se, s, sw, w, nw or c' },
             rotation: { type: 'integer', enum: [0, 90, 180, 270] },
+            mirror: { type: 'boolean' },
           },
         } },
       },

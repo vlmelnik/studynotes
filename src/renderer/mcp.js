@@ -197,10 +197,9 @@ export class McpTools {
     await document.fonts?.ready;
     if (ed.destroyed || ed.pages[index] !== page) throw new Error('The page changed. Call read_notebook and try again.');
     if (!this.app.hasPro() || !this.enabled) throw new Error('Claude access is unavailable in StudyNotes.');
-    const positive = (v) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? v : undefined);
-    const frame = drawFrame(page, area, {
-      axisMax: { x: positive(a.axis_max?.x), y: positive(a.axis_max?.y) }, relative: a.coordinates === 'area',
-    });
+    if (a.axis_max != null && (typeof a.axis_max !== 'object' || Array.isArray(a.axis_max))) throw new Error('axis_max is an object like {"x": 400, "y": 1.5}.');
+    // An invalid axis_max is an error (drawFrame says which), never a silent default.
+    const frame = drawFrame(page, area, { axisMax: { x: a.axis_max?.x, y: a.axis_max?.y }, relative: a.coordinates === 'area' });
     const r = buildDrawing(a.items, {
       frame, color: answerColor(a.color ?? this.app.settings.answerColor), ff: ed.toolState.text.ff, measure: measureText, newId: uid,
     });

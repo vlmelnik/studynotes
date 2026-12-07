@@ -80,8 +80,9 @@ const SYMBOLS = {
   transformer: {
     pins: { 1: [-0.4, -1], 2: [-0.4, 1], 3: [0.4, -1], 4: [0.4, 1] },
     paths: [
-      [[-0.4, -1], ...humps(-0.6, 0.6, 0.4, 1).map(([y, x]) => [-x, y]), [-0.4, 1]],
-      [[0.4, -1], ...humps(-0.6, 0.6, 0.4, 1).map(([y, x]) => [x, y]), [0.4, 1]],
+      // Both windings bulge towards the core between them.
+      [[-0.4, -1], ...humps(-0.6, 0.6, 0.4, -1).map(([y, x]) => [-x, y]), [-0.4, 1]],
+      [[0.4, -1], ...humps(-0.6, 0.6, 0.4, -1).map(([y, x]) => [x, y]), [0.4, 1]],
       [[-0.06, -0.62], [-0.06, 0.62]], [[0.06, -0.62], [0.06, 0.62]],
     ],
   },
@@ -104,17 +105,20 @@ function rotate([x, y], rotation) {
  * A symbol in page points: { paths, fills, pins: { name: { at, dir } }, box }.
  * `size` is the length of one symbol unit (half a resistor) in points; `dir`
  * is the direction a wire leaves the pin, or null for a pin in the middle.
+ * `mirror` flips the symbol left to right before it is rotated (e.g. a
+ * high-side p-MOSFET with its gate on the right).
  */
-function placeSymbol(name, [x, y], { rotation = 0, size = 12 } = {}) {
-  const sym = SYMBOLS[name];
+function placeSymbol(name, [x, y], { rotation = 0, size = 12, mirror = false } = {}) {
+  const sym = Object.hasOwn(SYMBOLS, name) ? SYMBOLS[name] : null;
   if (!sym) throw new Error(`Unknown symbol "${name}". Use one of: ${SYMBOL_NAMES.join(', ')}.`);
   if (!ROTATIONS.includes(rotation)) throw new Error('Rotation must be 0, 90, 180 or 270.');
-  const at = (p) => { const [u, v] = rotate(p, rotation); return [x + u * size, y + v * size]; };
+  const turn = ([u, v]) => rotate([mirror ? -u : u, v], rotation);
+  const at = (p) => { const [u, v] = turn(p); return [x + u * size, y + v * size]; };
   const paths = sym.paths.map((path) => path.map(at));
   const fills = (sym.fills || []).map((path) => path.map(at));
   const pins = {};
   for (const [pin, p] of Object.entries(sym.pins)) {
-    const [u, v] = rotate(p, rotation);
+    const [u, v] = turn(p);
     const dir = !u && !v ? null : Math.abs(u) >= Math.abs(v) ? [Math.sign(u), 0] : [0, Math.sign(v)];
     pins[pin] = { at: at(p), dir };
   }
