@@ -310,9 +310,25 @@ export class Editor {
     return null;
   }
 
+  async worksheet(page) {
+    if (page.kind !== 'pdf') return null;
+    const src = page.src || 'main';
+    let pdf = this.pdfFor(src);
+    if (!pdf) {
+      await this.pdfLoading.get(src);
+      pdf = this.doc.pdfs.get(src);
+    }
+    return pdf?.worksheet(page.pdfPage, page.rot || 0);
+  }
+
   // ---------- data ----------
   pageData(pageId) {
     return this.doc.pages[pageId] || EMPTY;
+  }
+
+  displayPageData(pageId) {
+    const data = this.pageData(pageId);
+    return this.tools ? this.tools.erasePreview(pageId, data) : data;
   }
 
   setPageData(pageId, data, { redraw = 'now', texts } = {}) {
@@ -321,6 +337,13 @@ export class Editor {
     if (!data.items) data = { ...data, items: [] };
     this.doc.pages[pageId] = data;
     this.markDirty(pageId);
+    this.redrawPageInk(pageId, redraw);
+    const v = this.viewer.viewById(pageId);
+    if (v && ((texts !== false && prev.texts !== data.texts) || prev.items !== data.items)) this.renderObjects(v);
+    this.sidebar.invalidate(pageId, prev.texts !== data.texts);
+  }
+
+  redrawPageInk(pageId, redraw) {
     if (redraw === 'frame') {
       this._redrawPages.add(pageId);
       if (!this._redrawRaf) {
@@ -333,9 +356,6 @@ export class Editor {
     } else if (redraw === 'now') {
       this.viewer.invalidateInk(pageId);
     }
-    const v = this.viewer.viewById(pageId);
-    if (v && ((texts !== false && prev.texts !== data.texts) || prev.items !== data.items)) this.renderObjects(v);
-    this.sidebar.invalidate(pageId, prev.texts !== data.texts);
   }
 
   pushUndo(pageId, before, after, fromTextEdit = false) {

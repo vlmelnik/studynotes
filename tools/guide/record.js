@@ -33,7 +33,9 @@ async function assertOffscreen(app) {
 
 async function capture(tmp, scene) {
   await waitForElectronExit();
-  const { app, win, ed } = await launch({ tmp, viewport, recordVideo: { dir: tmp, size: viewport, fps: 30 }, env });
+  // A scene may add environment variables, such as a fake AI, that it prepares in tmp.
+  const sceneEnv = scene.env ? await scene.env(tmp) : {};
+  const { app, win, ed } = await launch({ tmp, viewport, recordVideo: { dir: tmp, size: viewport, fps: 30 }, env: { ...env, ...sceneEnv } });
   try {
     await assertOffscreen(app);
     await scene.prepare({ win, ed, tmp });
@@ -91,14 +93,14 @@ async function capture(tmp, scene) {
     const stroke = (points, hold) => drag(points, { pen: true, hold });
     const caption = (text) => captions.push({ time: seconds(), text });
     const pauseUntil = (time) => delay(Math.max(0, (time - seconds()) * 1000));
-    const { camera, duration, loopFade, cut } = await scene.play({ win, ed, hover, click, drag, stroke, caption, pauseUntil, seconds });
+    const { camera, duration, loopFade, cut, flights = [] } = await scene.play({ win, ed, hover, click, drag, stroke, caption, pauseUntil, seconds });
     const length = duration - (cut ? cut.to - cut.from : 0);
     assert.ok(length >= 4.8 && length < 7.8, 'scene fell outside the clip duration budget');
     await pauseUntil(duration + 0.3);
     const saved = win.video().saveAs(path.join(tmp, 'raw.webm'));
     await app.close();
     await saved;
-    return { events, captions, camera, duration, loopFade, cut, length };
+    return { events, captions, camera, duration, loopFade, cut, flights, length };
   } finally {
     await app.close();
   }

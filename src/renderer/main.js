@@ -24,6 +24,7 @@ import { setOpenLibNotebooks } from './lib-url.js';
 import { showProWindow, onProTransition } from './pro-window.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
+import { answerColor } from '../shared/pdf-worksheet.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -65,7 +66,8 @@ class App {
     if (this.hasCap('driveSync')) {
       activate.disabled = true;
       window.api.cloudInfo().then((info) => {
-        signedIn = !!info.account && !info.ownClient;
+        // (licence: false = this host cannot link Pro to the Google account)
+        signedIn = !!info.account && !info.ownClient && info.licence !== false;
         if (signedIn) {
           activate.textContent = tr('Activate with Google');
           binding.textContent = tr('Activating with Google links Pro to your signed-in account.');
@@ -165,13 +167,14 @@ class App {
   async init() {
     this.info = await window.api.info();
     document.body.classList.toggle('read-only', Boolean(this.info.readOnly));
-    this.settings = { mouseDraws: true, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
+    this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, sidebarHidden: false, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     this.applyTheme();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
       window.api.onCloudStatus((st) => this.onCloudStatus(st));
-      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
+      // (the 15-minute timer: a background sync never opens a Google window)
+      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true, background: true }));
     }
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });
     this.toolState = { ...defaultToolState(), ...(this.settings.toolState || {}) };
@@ -341,14 +344,14 @@ class App {
   }
 
   // Save every open notebook, then sync with Google Drive (if signed in).
-  async syncAll({ quiet = false } = {}) {
+  async syncAll({ quiet = false, background = false } = {}) {
     if (!this.hasCap('driveSync')) return false;
     const info = await window.api.cloudInfo().catch(() => null);
     if (!info || !info.account) return false;
     if (!quiet) toast('Syncing with Google Drive…', { timeout: 1200 });
     await Promise.all(this.editors.map(({ editor }) => editor.flush().catch(() => {})));
     this.updateTabs();
-    await window.api.cloudSync();
+    await window.api.cloudSync(background ? { background: true } : undefined);
     return true;
   }
 
@@ -702,11 +705,15 @@ class App {
       ]],
       ['pen', 'Pen & input', 'pen', () => [
         check('Mouse can draw', 'mouseDraws', 'Turn off to scroll with the mouse and draw only with the pen'),
+        check('Draw with finger', 'fingerDraws', 'Off: a finger scrolls and taps, two fingers zoom, and only the pen and mouse draw. On: one finger draws, two fingers zoom and scroll'),
         check('Scribble to erase', 'scribbleErase', 'Scribble back and forth over handwriting with the pen to erase it (like GoodNotes)'),
         check('Scribbling also erases text', 'scribbleText', 'Scribbling over a text box deletes it too (off: scribbling erases only handwriting)'),
         check('Smooth my handwriting', 'smoothInk', 'Removes shaking and evens out curves of your letters while keeping your own handwriting'),
         check('Draw & hold to create shapes', 'shapeHold', 'Hold the pen still at the end of a stroke to snap it to a line, rectangle, triangle or ellipse'),
         check('Pasted text keeps formatting', 'pasteFormatting', 'Off: text is always pasted as plain text. On: bold, italic, underline and lists are kept'),
+        h('label', { class: 'field' }, h('span', {}, 'Answer colour'), h('input', {
+          type: 'color', value: answerColor(s.answerColor), onchange: (e) => { s.answerColor = e.target.value; this.saveSettings(); },
+        })),
         this.tabletSettings(),
         this.handwritingSettings(),
       ]],
@@ -734,6 +741,8 @@ class App {
       ['addons', 'Add-ons', 'star', () => [this.proNote(openPro), this.addonSettings()]],
       ['guide', GUIDE_LABEL, 'notebook', () => [guide.element]],
       ['about', 'About', 'more', () => [
+        this.info.platform === 'web' ? h('small', { class: 'hint' },
+          'Test version of StudyNotes for the browser. Notebooks are saved in this browser.') : null,
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),
@@ -1304,15 +1313,16 @@ class App {
         auto.addEventListener('change', saveCfg);
       } else {
         const signIn = async () => {
-          await saveCfg();
-          status.textContent = 'Your browser opens – sign in to Google and allow access, then come back here.';
+          // (web: nothing to save, and an await here could cost the click its pop-up permission)
+          if (info.ownClientSupported !== false) await saveCfg();
+          status.textContent = info.signInHint || 'Your browser opens – sign in to Google and allow access, then come back here.';
           try { await window.api.cloudSignIn(); toast('Signed in to Google Drive'); render(); } catch (err) { status.textContent = 'Sign-in failed: ' + err.message; }
         };
         rows.push(
           h('div', { class: 'row' }, h('button', { class: 'btn btn-primary', onclick: signIn }, 'Sign in with Google')),
           h('small', { class: 'hint' }, 'Your notes are synced with your own Google Drive. StudyNotes only sees the files it created itself, nothing else in your Drive.'),
-          // Own Google client (optional, for experts).
-          h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
+          // Own Google client (optional, for experts; not in the web build).
+          info.ownClientSupported !== false && h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
             h('summary', {}, 'Advanced: use your own Google client ID'),
             id, secret,
             h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.driveHelp() }, 'How to get a client ID')),

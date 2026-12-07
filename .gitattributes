@@ -4,3 +4,6 @@ assets/** -text
 *.traineddata.gz binary
 
 /tools/guest-contributions/*.sh text eol=lf
+
+# Backups written by an earlier version: compared byte for byte.
+test/unit/main/fixtures/backup-compat/** -text

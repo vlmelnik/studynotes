@@ -51,7 +51,7 @@ function scaleLookBy(t, s) {
   if (Array.isArray(t.cg)) t.cg = t.cg.map(([u, c]) => [r2(u * s), c]);
 }
 
-function fontCss(ff) { return `"${(FONTS[ff] || FONTS[DEFAULT_FONT]).css}", "Segoe UI", sans-serif`; }
+export function fontCss(ff) { return `"${(FONTS[ff] || FONTS[DEFAULT_FONT]).css}", "Segoe UI", sans-serif`; }
 
 // ---------- HTML sanitising (to <b> <i> <u> <br> <div> only) ----------
 const BLOCK = new Set(['div', 'p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'blockquote', 'pre', 'section', 'article', 'header', 'footer', 'ul', 'ol', 'table', 'dt', 'dd']);
@@ -288,7 +288,7 @@ function mimeFromName(name) {
 }
 
 // Text box markup with the extensions' inline elements shown (docs/EXTENSIONS.md).
-function setBoxHtml(el, t) {
+export function setBoxHtml(el, t) {
   if (t.html) { el.innerHTML = safeHtml(t.html); if (t.html.includes('data-x')) extensions.renderInline(el, { color: t.c, fontSize: t.fs }); }
   else el.textContent = t.text;
 }
@@ -378,10 +378,28 @@ export const objectsMixin = {
     if (el) { el.setAttribute('contenteditable', 'true'); el.focus(); }
   },
 
+  fitWorksheetText(page, original, inside, color) {
+    const t = this.pageData(page.id).texts.find((t) => t.id === original.id);
+    if (!t?.aw || t.x !== original.x || t.y !== original.y) return;
+    const el = this.viewer.viewById(page.id)?.el.querySelector(`.textbox[data-id="${t.id}"]`);
+    if (!el) return;
+    const wrap = el.closest('.textbox-wrap');
+    const layout = {
+      x: round2(inside.x0), y: round2(inside.y0), w: round2(inside.x1 - inside.x0), aw: false,
+      fs: Math.min(t.fs, Math.floor((inside.y1 - inside.y0) / LINE_H)), c: t.c === original.c ? color : t.c,
+    };
+    // Keep the contenteditable node and caret that the user is already typing into.
+    Object.assign(wrap.style, { left: layout.x + 'px', top: layout.y + 'px' });
+    Object.assign(el.style, { fontSize: layout.fs + 'px', color: layout.c });
+    this.applyBoxLook(el, wrap, { ...t, ...layout }, page);
+    this.syncTextFromDom(page.id, t.id, el, layout);
+    this.textBar.update();
+  },
+
   // Text boxes, pictures and tables in stacking order: back layer below the
   // ink, front layer above it (see shared/stacking.js).
   renderObjects(view) {
-    const data = this.pageData(view.page.id);
+    const data = this.displayPageData(view.page.id);
     view.itemsLayer.replaceChildren();
     view.textLayer.replaceChildren();
     const dark = darkPaper(view.page);
@@ -687,7 +705,7 @@ export const objectsMixin = {
     const texts = d.texts.map((t) => {
       if (t.id !== id) return t;
       const n = { ...t, ...bodyStyle, text, lines, h: hgt };
-      if (t.aw) n.w = round2(el.offsetWidth + 1); // layout px (the page layer is scaled by CSS)
+      if (n.aw) n.w = round2(el.offsetWidth + 1); // layout px (the page layer is scaled by CSS)
       if (rich) n.html = html; else delete n.html;
       return n;
     });

@@ -183,6 +183,8 @@ async function main() {
   // Text box
   await win.keyboard.press('t');
   await win.mouse.click(r.left + 80, r.top + 420);
+  check('a PDF text click focuses the editor immediately',
+    await win.evaluate(() => document.activeElement?.classList.contains('textbox')));
   await win.keyboard.type('Bandlücke Si: 1,12 eV — Привет');
   await win.keyboard.press('Escape');
   await win.keyboard.press('p');

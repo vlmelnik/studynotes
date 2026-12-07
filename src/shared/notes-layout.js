@@ -9,6 +9,7 @@
 const { paperGeometry } = require('./paper');
 const { parseRich, layoutRich, richToPlain } = require('./richtext');
 const { escHtml } = require('./util');
+const { round2 } = require('./geometry');
 
 const MATH = 'rich-paste:math';
 
@@ -154,15 +155,16 @@ function runsHtml(runs, base) {
 // ---------- blocks ----------
 
 const BLOCKS = ['heading', 'paragraph', 'definition', 'list', 'formula', 'box', 'image', 'pagebreak'];
+const ANSWER_BLOCKS = ['heading', 'paragraph', 'list', 'formula'];
 
 /** Checks the blocks the model sent: { blocks, problems }. */
-function checkBlocks(input) {
+function checkBlocks(input, allowed = BLOCKS) {
   const problems = [];
   const blocks = [];
   if (!Array.isArray(input) || !input.length) return { blocks, problems: ['"blocks" must be a non-empty list'] };
   input.forEach((b, i) => {
     const bad = (why) => problems.push(`block ${i + 1}: ${why}`);
-    if (!b || !BLOCKS.includes(b.type)) return bad(`unknown type "${b && b.type}" (use ${BLOCKS.join(', ')})`);
+    if (!b || !allowed.includes(b.type)) return bad(`unknown type "${b && b.type}" (use ${allowed.join(', ')})`);
     if (b.type === 'pagebreak') return blocks.push({ type: 'pagebreak' });
     if (b.type === 'list') {
       const items = (Array.isArray(b.items) ? b.items : []).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
@@ -370,6 +372,68 @@ function layoutNotes(blocks, start, ctx) {
   return { pages, changes, placed, added, problems };
 }
 
+/** Fit a complete editable answer or return how much of its text would fit. */
+function layoutAnswer(area, blocks, { fs = 15, ff, color = '#000000', measure, measureMath, newId, pageHeight, marks, obstacles = [] }) {
+  const { inside } = area;
+  const w = Math.floor((inside.x1 - inside.x0) * 100) / 100;
+  const below = area.y1 + 4 + (area.border || 0);
+  let end = pageHeight - 4;
+  const edges = new Set(area.edges);
+  for (const r of [...marks, ...obstacles]) {
+    if (!edges.has(r) && r.x0 < inside.x1 && r.x1 > inside.x0 && r.y1 > below - 2) end = Math.min(end, r.y0 - 4);
+  }
+  const body = blocks.flatMap((b) => {
+    if (b.type === 'heading') return [`<b>${inlineHtml(b.text.replace(/\s*\n\s*/g, ' '))}</b>`];
+    if (b.type === 'formula') return [mathHtml(b.latex, false)];
+    if (b.type === 'list') return b.items.map((s, i) => `${b.ordered ? (i + 1) + '.' : '•'} ${inlineHtml(s.replace(/\s*\n\s*/g, ' '))}`);
+    return b.text.split(/\n\s*\n/).map((s) => inlineHtml(s.replace(/\s*\n\s*/g, ' ')));
+  });
+  const paras = parseRich(body.join('<br>'));
+  const linesAt = (size) => {
+    const base = { ff, fs: size };
+    const width = w * 0.97;
+    const lineHeight = size * 1.3;
+    return layoutRich(paras, width, (s, r) => r.ix && measureMath
+      ? measureMath(mathHtml(r.iv, r.disp), base).width : measure(s, { ...r, ...base }))
+      .map((l) => {
+        const html = runsHtml(l.runs, base).trim() || '&nbsp;';
+        const math = measureMath && l.runs.some((r) => r.ix) ? measureMath(html, base) : null;
+        const height = math ? Math.max(lineHeight, math.height) : lineHeight;
+        return { html, height, joinBefore: l.joinBefore, fits: (math?.width ?? l.width) <= w, chars: l.runs.reduce((n, r) => n + [...r.t].length, 0) };
+      });
+  };
+  const fit = (lines, limit) => {
+    let height = 0, count = 0;
+    for (const line of lines) {
+      if (!line.fits || height + line.height > limit) break;
+      height += line.height;
+      count++;
+    }
+    return count;
+  };
+  const box = (lines, y, size) => {
+    const html = lines.map((l, i) => (i ? (l.joinBefore === '\n' ? '<br>' : l.joinBefore) : '') + l.html).join('');
+    return {
+      id: newId(), x: round2(inside.x0), y: round2(y), w, fs: size, ff, c: color, html, text: richToPlain(html), lay: 'f',
+      lines: lines.length, h: round2(lines.reduce((h, l) => h + l.height, 0)),
+    };
+  };
+  let size = Math.max(9, Math.floor(fs));
+  let lines, count;
+  const capacity = inside.y1 - inside.y0;
+  for (; size >= 9; size--) {
+    lines = linesAt(size);
+    count = fit(lines, capacity);
+    if (count === lines.length) return { size_used: size, texts: [box(lines, inside.y0, size)] };
+  }
+  const rest = lines.slice(count);
+  const tail = count ? fit(rest, end - below) : 0;
+  if (tail === rest.length) return { size_used: 9, texts: [box(lines.slice(0, count), inside.y0, 9), box(rest, below, 9)] };
+  const prefix = lines.slice(0, count + tail).reduce((n, l) => n + l.chars, 0);
+  const charsPerLine = Math.floor(w * 26 / Math.max(1, measure('abcdefghijklmnopqrstuvwxyz', { fs: 9, ff })));
+  return { texts: [], fits_chars: prefix || Math.floor(capacity / 11.7) * charsPerLine };
+}
+
 /** What is on a page, in words, for read_notebook: so the model knows about ink and pictures it cannot read. */
 function pageSummary(page, data) {
   const d = data || {};
@@ -388,4 +452,4 @@ function pageSummary(page, data) {
   return parts.join(', ');
 }
 
-module.exports = { DEFAULT_STYLE, PRESETS, notesStyle, headingSize, isDarkPage, pageRows, contentBottom, contentBoxes, inlineHtml, checkBlocks, layoutNotes, pageSummary, BLOCKS };
+module.exports = { DEFAULT_STYLE, PRESETS, notesStyle, headingSize, isDarkPage, pageRows, contentBottom, contentBoxes, inlineHtml, checkBlocks, layoutNotes, layoutAnswer, pageSummary, BLOCKS, ANSWER_BLOCKS };

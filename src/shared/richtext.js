@@ -140,13 +140,14 @@ function plainToHtml(text) {
 
 /**
  * Word-wrap paragraphs of styled runs.
- * measure(text, style) -> width. Returns lines: [{ runs: [{ t, b, i, u, x, w }], width }]
+ * measure(text, style) -> width. Each line also keeps its preceding separator
+ * (a paragraph break, whitespace dropped by wrapping, or no separator).
  */
 function layoutRich(paras, maxWidth, measure) {
   const lines = [];
   for (const para of paras) {
-    let line = { runs: [], width: 0 };
-    const push = () => { lines.push(line); line = { runs: [], width: 0 }; };
+    let line = { runs: [], width: 0, joinBefore: '\n' };
+    const push = (joinBefore = '') => { lines.push(line); line = { runs: [], width: 0, joinBefore }; };
     // Split into words keeping spaces attached to the following word boundary.
     const tokens = [];
     for (const run of para) {
@@ -158,8 +159,13 @@ function layoutRich(paras, maxWidth, measure) {
       let w = measure(tok.t, tok);
       if (!isSpace && line.width + w > maxWidth && line.runs.length) {
         // Drop trailing spaces from the full line.
-        while (line.runs.length && /^\s+$/.test(line.runs[line.runs.length - 1].t)) line.width -= line.runs.pop().w;
-        push();
+        let joinBefore = '';
+        while (line.runs.length && /^\s+$/.test(line.runs[line.runs.length - 1].t)) {
+          const dropped = line.runs.pop();
+          line.width -= dropped.w;
+          joinBefore = dropped.t + joinBefore;
+        }
+        push(joinBefore);
       }
       if (isSpace && !line.runs.length && lines.length && para.length) continue; // no leading spaces after a wrap
       let t = tok.t;

@@ -222,9 +222,11 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
     await ed(() => { const s = window.__app.active.viewer.scroller; s.scrollTop = s.scrollHeight; window.__app.active.setTool('hand'); });
     await win.waitForTimeout(250);
     const vb = await win.locator('.viewer').boundingBox();
-    await win.mouse.move(vb.x + vb.width / 2, vb.y + vb.height - 60);
+    // Start beside the Add Page control, which handles its own pointer input.
+    const dragX = vb.x + vb.width / 2 - 80;
+    await win.mouse.move(dragX, vb.y + vb.height - 60);
     await win.mouse.down();
-    for (let i = 0; i < 10; i++) { await win.mouse.move(vb.x + vb.width / 2, vb.y + vb.height - 80 - i * 25, { steps: 2 }); await win.waitForTimeout(70); }
+    for (let i = 0; i < 10; i++) { await win.mouse.move(dragX, vb.y + vb.height - 80 - i * 25, { steps: 2 }); await win.waitForTimeout(70); }
     await win.mouse.up();
     await win.waitForTimeout(300);
     const n1 = await ed(() => window.__app.active.pages.length);

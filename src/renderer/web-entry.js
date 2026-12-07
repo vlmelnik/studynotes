@@ -9,6 +9,9 @@ import capabilitiesMod from '../shared/capabilities.js';
 
 const version = typeof __STUDYNOTES_VERSION__ === 'string' ? __STUDYNOTES_VERSION__ : '0.0.0';
 const proOpen = typeof __STUDYNOTES_PRO_OPEN__ === 'boolean' ? __STUDYNOTES_PRO_OPEN__ : false;
+// Web OAuth client for Google Drive sync (STUDYNOTES_WEB_GOOGLE_CLIENT_ID at
+// build time). Without it the build has no Drive sync.
+const googleClientId = typeof __STUDYNOTES_WEB_GOOGLE_CLIENT_ID__ === 'string' ? __STUDYNOTES_WEB_GOOGLE_CLIENT_ID__ : '';
 
 function showAnotherTabNotice() {
   const host = document.getElementById('app') || document.body;
@@ -40,7 +43,7 @@ function showReadOnlyBanner() {
   host.prepend(bar);
 }
 
-installWebApi({ version, proOpen, capabilities: capabilitiesMod.webCapabilities() })
+installWebApi({ version, proOpen, googleClientId, capabilities: capabilitiesMod.webCapabilities() })
   .then((res) => {
     if (res && res.readOnly && !res.api) {
       showAnotherTabNotice();

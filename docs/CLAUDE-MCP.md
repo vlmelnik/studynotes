@@ -67,16 +67,23 @@ undoes it.
 | Tool | Does |
 |---|---|
 | `list_notebooks` | notebooks with folder, pages, last change |
-| `read_notebook` | text page by page (typed text, tables, PDF text, recognised scan text) and what else is on each page (paper, handwriting, pictures, how full), page range for long notebooks |
+| `read_notebook` | text and page content, plus PDF worksheet area IDs, questions, labels and filled status. Accepts a page range |
 | `search_notes` | search across all notebooks |
 | `write_notes` | notes as blocks (headings, paragraphs, lists, formulas, a framed box); StudyNotes places them on the ruled lines in the notes style, continues on new pages, never over a PDF page |
 | `clear_page` | removes the user's text, ink and pictures from pages, after the user confirms in StudyNotes |
-| `add_text` | a text box below what is on a page |
+| `fill_answers` | places editable answers in empty PDF worksheet boxes as one undo step |
+| `add_text` | a text box below existing notes on a paper page |
 | `add_page` | a new page after a given page, optional bookmarked title |
 | `bookmark_page` | set or remove a page bookmark |
 
-Planned next (ROADMAP-1.9): pictures of pages for handwriting, underlining terms,
-and applying a whole edit plan with a preview.
+For PDF worksheets, call `read_notebook` first and pass its box IDs to
+`fill_answers` with short paragraphs, lists, headings or LaTeX formulas.
+StudyNotes shrinks long answers to 9 pt, then uses clear space immediately
+below the box if available. If an answer still exceeds the space, the tool
+returns `fits_chars` so you can shorten that answer and retry. The default is
+black. Set **Answer colour** under **Pen & input** or pass a hex colour for
+an individual answer. With the Text tool, click an empty worksheet box to
+type in it yourself.
 
 ## Privacy
 - The connection is a local pipe on your computer. Nothing is reachable from
