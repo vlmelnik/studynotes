@@ -169,12 +169,18 @@ async function computeMask(rgba, width, height, opts = {}) {
   if (!(width > 0 && height > 0) || rgba.length < width * height * 4) throw new Error('bgremove: bad image size');
   const session = await loadSession();
   const input = toInputTensor(rgba, width, height, MODEL_SIZE);
-  const run = queue.then(() => session.run({
-    [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, MODEL_SIZE, MODEL_SIZE]),
-  }));
+  const outName = session.outputNames[0];
+  const run = queue.then(async () => {
+    const tensor = new ort.Tensor('float32', input, [1, 3, MODEL_SIZE, MODEL_SIZE]);
+    try {
+      return await session.run({ [session.inputNames[0]]: tensor }, [outName]);
+    } finally {
+      tensor.dispose?.();
+    }
+  });
   queue = run.catch(() => {});
   const result = await run;
-  const pred = result[session.outputNames[0]].data; // sigmoid output, 1x1x1024x1024
+  const pred = result[outName].data; // sigmoid output, 1x1x1024x1024
   return predictionToAlpha(pred, MODEL_SIZE, width, height, opts);
 }
 

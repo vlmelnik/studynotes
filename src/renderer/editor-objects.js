@@ -1046,7 +1046,11 @@ export const objectsMixin = {
     const it = this.pageData(pageId).items.find((q) => q.id === id);
     if (!it || this.bgBusy) return;
     this.bgBusy = true;
-    const note = toast('Removing the background… (a few seconds)', { timeout: 60000 });
+    const isWeb = this.app.info?.platform === 'web';
+    const note = toast(
+      isWeb ? 'Removing the background… (can take up to a minute in the browser)' : 'Removing the background… (a few seconds)',
+      { timeout: isWeb ? 0 : 60000 },
+    );
     try {
       this.loadedImage(it.src);
       const img = this.images.get(it.src);

@@ -8,6 +8,7 @@
 // transaction, and publishes to live memory only after the transaction commits.
 
 import memoryMod from '../platform/memory.js';
+import { toUint8Array } from './web-assets.js';
 
 const { createMemoryPlatform } = memoryMod;
 const FILES_STORE = 'files';
@@ -74,13 +75,6 @@ async function acquireWriterLock(dbName, locks) {
       }
     });
   });
-}
-
-function toUint8Array(data) {
-  if (data instanceof Uint8Array) return data;
-  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  return new Uint8Array(data || 0);
 }
 
 function openDatabase(indexedDB, dbName) {

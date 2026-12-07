@@ -15,4 +15,13 @@ test('built web entry point uses relative assets and asks crawlers not to index 
   assert.doesNotMatch(html, /\s(?:href|src|srcset)\s*=\s*["']?\s*\//i);
   assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
   assert.equal(await fs.readFile(path.join(outDir, 'robots.txt'), 'utf8'), 'User-agent: *\nDisallow: /\n');
+  const root = path.join(__dirname, '..', '..', '..');
+  assert.equal(
+    await fs.readFile(path.join(outDir, 'THIRD-PARTY-NOTICES.txt'), 'utf8'),
+    await fs.readFile(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), 'utf8'),
+  );
+  assert.equal(
+    await fs.readFile(path.join(outDir, 'models', 'NOTICE.txt'), 'utf8'),
+    await fs.readFile(path.join(root, 'assets', 'models', 'NOTICE.txt'), 'utf8'),
+  );
 });

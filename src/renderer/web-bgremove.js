@@ -2,58 +2,104 @@
 // worker (src/renderer/bg-worker.js) started on first use and ended after a
 // few idle minutes, so the model's memory is given back.
 
+import { toUint8Array } from './web-assets.js';
+
 const IDLE_MS = 3 * 60_000;
-const REQUEST_TIMEOUT_MS = 5 * 60_000; // a phone without SIMD needs a while
+const REQUEST_TIMEOUT_MS = 5 * 60_000; // single-threaded WebAssembly on a phone needs a while
 
 const defaultWorker = () => new Worker(new URL('./bg-worker.js', import.meta.url), { type: 'module' });
 
 export function createWebBgRemove({ createWorker = defaultWorker, idleMs = IDLE_MS, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
-  let worker = null, idle, nextId = 0;
-  const pending = new Map();
+  let worker = null, idle = null, nextId = 0;
+  let active = null;
+  const queue = [];
 
   function stop(message = 'Background removal ended') {
     clearTimeout(idle);
-    worker?.terminate();
+    idle = null;
+    const w = worker;
     worker = null;
-    for (const finish of pending.values()) finish(new Error(message));
+    if (w) {
+      w.onmessage = null;
+      w.onerror = null;
+      w.onmessageerror = null;
+      w.terminate();
+    }
+    const err = new Error(message);
+    const current = active;
+    active = null;
+    const waiting = queue.splice(0);
+    if (current) current.finish(err);
+    for (const item of waiting) item.reject(err);
   }
 
   function start() {
-    worker = createWorker();
-    worker.onmessage = ({ data: { id, result, error } }) => {
-      pending.get(id)?.(error ? new Error(error) : null, result);
+    const w = createWorker();
+    worker = w;
+    w.onmessage = (event) => {
+      if (worker !== w) return;
+      const { id, result, error } = (event && event.data) || {};
+      if (active && active.id === id) active.finish(error ? new Error(error) : null, result);
     };
-    worker.onerror = (event) => {
-      event.preventDefault?.();
-      stop(event.message || 'Background removal ended');
+    w.onerror = (event) => {
+      if (worker !== w) return;
+      event?.preventDefault?.();
+      stop((event && event.message) || 'Background removal ended');
+    };
+    w.onmessageerror = () => {
+      if (worker !== w) return;
+      stop('Background removal message could not be read');
     };
   }
 
-  function call(op, payload = {}, transfer = []) {
-    if (!worker) start();
+  function pump() {
+    if (active) return;
+    if (!queue.length) {
+      if (worker) idle = setTimeout(() => stop(), idleMs);
+      return;
+    }
     clearTimeout(idle);
+    idle = null;
+    const item = queue.shift();
+    try {
+      if (!worker) start();
+    } catch (error) {
+      item.reject(error);
+      pump();
+      return;
+    }
     const id = ++nextId;
+    let settled = false;
+    const timeout = setTimeout(() => stop('Background removal timed out'), timeoutMs);
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (active && active.id === id) active = null;
+      if (error) item.reject(error);
+      else item.resolve(result);
+      pump();
+    };
+    active = { id, finish };
+    try {
+      worker.postMessage({ id, op: item.op, ...item.payload }, item.transfer);
+    } catch (error) {
+      finish(error);
+    }
+  }
+
+  function call(op, payload = {}, transfer = []) {
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => stop('Background removal timed out'), timeoutMs);
-      const finish = (error, result) => {
-        clearTimeout(timeout);
-        pending.delete(id);
-        if (!pending.size && worker) idle = setTimeout(stop, idleMs);
-        if (error) reject(error);
-        else resolve(result);
-      };
-      pending.set(id, finish);
-      try {
-        worker.postMessage({ id, op, ...payload }, transfer);
-      } catch (error) {
-        finish(error);
-      }
+      queue.push({ op, payload, transfer, resolve, reject });
+      pump();
     });
   }
 
   /** PNG (RGBA) of the picture with its background transparent. */
   async function removeBackground(bytes, opts = {}) {
-    const copy = Uint8Array.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes);
+    const view = toUint8Array(bytes);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
     return new Uint8Array(await call('remove', { bytes: copy, opts: { refine: opts.refine, maxSide: opts.maxSide } }, [copy.buffer]));
   }
 

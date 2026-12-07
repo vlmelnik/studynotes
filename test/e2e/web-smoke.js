@@ -59,10 +59,11 @@ const MIME = {
   '.pfb': 'application/octet-stream',
   '.icc': 'application/octet-stream',
   '.map': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 // Serve the build under the same path as the Pages site.
-function startStaticServer(rootDir) {
+function startStaticServer(rootDir, { onRequest } = {}) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -78,6 +79,7 @@ function startStaticServer(rootDir) {
         return;
       }
       const rel = urlPath.slice(WEB_PATH.length) || 'index.html';
+      onRequest?.(rel);
       const abs = path.resolve(rootDir, rel);
       if (abs !== rootDir && !abs.startsWith(rootDir + path.sep)) {
         res.writeHead(403);
@@ -343,7 +345,12 @@ if (process.argv[2] === '--chromium-driver') {
   const samplePng = path.join(tmp, 'sample.png');
   fs.writeFileSync(samplePng, makePng(32, 24, [42, 120, 210, 255]));
 
-  const { server, url } = await startStaticServer(DIST_WEB);
+  const bgAssetRequests = [];
+  const { server, url } = await startStaticServer(DIST_WEB, {
+    onRequest: (rel) => {
+      if (rel === 'bg-worker.js' || rel.startsWith('models/') || rel.startsWith('ort/')) bgAssetRequests.push(rel);
+    },
+  });
   let session;
   try {
     check('cleanup: Chromium exits when the test runner is killed', await exitsWithRunner(__filename, tmp));
@@ -352,8 +359,10 @@ if (process.argv[2] === '--chromium-driver') {
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const page = await context.newPage();
     const consoleErrors = [];
+    let bgWorkerStarts = 0;
     page.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
     page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    page.on('worker', (w) => { if (/bg-worker\.js/.test(w.url())) bgWorkerStarts++; });
 
     const ed = (fn, arg) => page.evaluate(fn, arg);
     const pageData = () => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id); });
@@ -394,6 +403,10 @@ if (process.argv[2] === '--chromium-driver') {
     await ed(() => window.__app.showSettings('about'));
     check('about: the browser test version explains where notebooks are saved',
       await page.getByText('Test version of StudyNotes for the browser. Notebooks are saved in this browser.', { exact: true }).isVisible());
+    const noticesText = await ed(() => window.api.notices());
+    check('about: window.api.notices() returns the third-party notices text',
+      /ONNX Runtime/.test(noticesText) && /ISNet/.test(noticesText),
+      `length=${noticesText.length}`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
 
     // ---------- 2. Create and open a notebook ----------
@@ -527,7 +540,59 @@ if (process.argv[2] === '--chromium-driver') {
     check('ocr: after the failed start the models are checked again and recognition works',
       recovered.installed && JSON.stringify(recovered.texts) === JSON.stringify(ocrCases[2].want), JSON.stringify(recovered));
 
-    // ---------- 4c. Background removal in a browser worker = desktop (onnxruntime-node) ----------
+    // ---------- 5. Add a picture via the browser file picker & Pro gate for background removal ----------
+    const chooserPromise = page.waitForEvent('filechooser');
+    await page.locator('.topbar button[title*="Insert picture, table"]').click();
+    await page.locator('.menu .menu-item', { hasText: /Picture/i }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(samplePng);
+    await page.waitForFunction(() => {
+      const e = window.__app.active;
+      const d = e.pageData(e.pages[0].id);
+      return d.items.some((it) => it.type === 'img');
+    }, null, { timeout: 10000 });
+    await page.waitForTimeout(300);
+
+    const picBefore = await ed(async () => {
+      const e = window.__app.active;
+      const it = e.pageData(e.pages[0].id).items.find((x) => x.type === 'img');
+      if (!it) return null;
+      const url = e.assetUrl(it.src);
+      e.loadedImage(it.src);
+      const img = e.images.get(it.src);
+      if (img && !img.complete) {
+        await new Promise((r) => { img.addEventListener('load', r, { once: true }); img.addEventListener('error', r, { once: true }); });
+      }
+      return {
+        src: it.src,
+        url,
+        naturalWidth: img ? img.naturalWidth : 0,
+        naturalHeight: img ? img.naturalHeight : 0,
+      };
+    });
+    check(
+      'picture: inserted via file picker and rendered from a blob URL',
+      !!picBefore && /^blob:/.test(picBefore.url) && picBefore.naturalWidth === 32 && picBefore.naturalHeight === 24,
+      JSON.stringify(picBefore)
+    );
+
+    // Clicking Remove background without Pro shows the Pro prompt and does not start the worker.
+    await ed(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    const removeBgBtn = page.locator('.sel-toolbar button', { hasText: 'Remove background' });
+    await removeBgBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await removeBgBtn.click();
+    const proToast = page.locator('.toast', { hasText: /Remove background – part of StudyNotes Pro/ });
+    const proPromptShown = await proToast.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(200);
+    check(
+      'bgremove: clicking Remove background without Pro shows the Pro prompt and does not start the worker',
+      proPromptShown && bgWorkerStarts === 0 && bgAssetRequests.length === 0,
+      JSON.stringify({ proPromptShown, bgWorkerStarts, bgAssetRequests })
+    );
+    await page.keyboard.press('Escape');
+    await ed(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+
+    // ---------- 5b. Background removal in a browser worker = desktop (onnxruntime-node) ----------
     {
       const bg = require('../../src/main/bgremove');
       const { BG_MODEL } = require('../../src/shared/bg-mask');
@@ -555,6 +620,12 @@ if (process.argv[2] === '--chromium-driver') {
         }
       }, png);
       const picture = await makePicture();
+
+      // Unreadable input fails during decode without downloading the model.
+      const badInput = await removeInPage([1, 2, 3]);
+      check('bgremove: unreadable image bytes fail before fetching the model',
+        !!badInput.error && !bgAssetRequests.some((r) => r.startsWith('models/')),
+        JSON.stringify({ badInput, bgAssetRequests }));
 
       // A damaged model is refused before it reaches the runtime ...
       changedFiles.add(BG_MODEL.file);
@@ -599,42 +670,6 @@ if (process.argv[2] === '--chromium-driver') {
           meanDiff < 1 && over / n < 0.005, JSON.stringify({ meanDiff: +meanDiff.toFixed(3), max, over }));
       }
     }
-
-    // ---------- 5. Add a picture via the browser file picker ----------
-    const chooserPromise = page.waitForEvent('filechooser');
-    await page.locator('.topbar button[title*="Insert picture, table"]').click();
-    await page.locator('.menu .menu-item', { hasText: /Picture/i }).click();
-    const chooser = await chooserPromise;
-    await chooser.setFiles(samplePng);
-    await page.waitForFunction(() => {
-      const e = window.__app.active;
-      const d = e.pageData(e.pages[0].id);
-      return d.items.some((it) => it.type === 'img');
-    }, null, { timeout: 10000 });
-    await page.waitForTimeout(300);
-
-    const picBefore = await ed(async () => {
-      const e = window.__app.active;
-      const it = e.pageData(e.pages[0].id).items.find((x) => x.type === 'img');
-      if (!it) return null;
-      const url = e.assetUrl(it.src);
-      e.loadedImage(it.src);
-      const img = e.images.get(it.src);
-      if (img && !img.complete) {
-        await new Promise((r) => { img.addEventListener('load', r, { once: true }); img.addEventListener('error', r, { once: true }); });
-      }
-      return {
-        src: it.src,
-        url,
-        naturalWidth: img ? img.naturalWidth : 0,
-        naturalHeight: img ? img.naturalHeight : 0,
-      };
-    });
-    check(
-      'picture: inserted via file picker and rendered from a blob URL',
-      !!picBefore && /^blob:/.test(picBefore.url) && picBefore.naturalWidth === 32 && picBefore.naturalHeight === 24,
-      JSON.stringify(picBefore)
-    );
 
     // ---------- 6. Flush, reload, and verify persistence ----------
     await ed(() => window.__app.active.flush());

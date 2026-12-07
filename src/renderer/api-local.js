@@ -18,7 +18,7 @@ import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 import { createWebSpeller } from './web-spell.js';
 import { createWebBgRemove } from './web-bgremove.js';
 import { createWebOcr } from './web-ocr.js';
-import { readWebAsset } from './web-assets.js';
+import { readWebAsset, toUint8Array } from './web-assets.js';
 import { createGisTokenProvider } from './google-token.js';
 import { WebCloud } from './web-cloud.js';
 
@@ -60,13 +60,6 @@ const MIME_BY_EXT = {
 function mimeForPath(filePath) {
   const m = /\.([a-z0-9]+)$/i.exec(String(filePath || ''));
   return (m && MIME_BY_EXT[m[1].toLowerCase()]) || 'application/octet-stream';
-}
-
-function toUint8Array(data) {
-  if (data instanceof Uint8Array) return data;
-  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  return new Uint8Array(data || 0);
 }
 
 function normalizeRel(rel) {
@@ -374,6 +367,7 @@ export async function createLocalApi({
   maxBlobBytes = DEFAULT_MAX_BLOB_BYTES,
   pickFiles = defaultPickFiles,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
+  readAsset = readWebAsset,
   ocr = null,
   bgRemove = null,
   googleClientId = '',
@@ -522,7 +516,13 @@ export async function createLocalApi({
     showLibraryFolder: async () => 'Not supported in this build.',
     closeReady: async () => {},
     closeAck: async () => {},
-    notices: async () => '',
+    notices: async () => {
+      try {
+        return new TextDecoder().decode(await readAsset('THIRD-PARTY-NOTICES.txt'));
+      } catch {
+        return '';
+      }
+    },
     startupReport: async () => null,
     exportSettings: () => notSupported('exportSettings'),
     importSettings: () => notSupported('importSettings'),
@@ -761,7 +761,7 @@ export async function createLocalApi({
             return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
           }
           if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
-          return readWebAsset(`fonts/${file}`);
+          return readAsset(`fonts/${file}`);
         },
       });
       const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';

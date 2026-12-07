@@ -10,13 +10,17 @@ const fx = require('../shared/bg-mask-fixture');
 
 let nextPred = null;
 let lastInput = null;
+let lastFetches = null;
 const fakeOrt = {
-  Tensor: class { constructor(type, data, dims) { this.type = type; this.data = data; this.dims = dims; } },
+  Tensor: class {
+    constructor(type, data, dims) { this.type = type; this.data = data; this.dims = dims; this.disposed = false; }
+    dispose() { this.disposed = true; }
+  },
   InferenceSession: {
     create: async () => ({
       inputNames: ['in'],
-      outputNames: ['out'],
-      run: async (feeds) => { lastInput = feeds.in; return { out: { data: nextPred } }; },
+      outputNames: ['out', 'extra'],
+      run: async (feeds, fetches) => { lastInput = feeds.in; lastFetches = fetches; return { out: { data: nextPred } }; },
     }),
   },
 };
@@ -61,6 +65,8 @@ test('desktop pipeline output is unchanged (fixed prediction, fixture pictures)'
       const img = fx.scene(w, h, w);
       const alpha = await bg.computeMask(img, w, h, { refine });
       assert.deepStrictEqual(lastInput.dims, [1, 3, 1024, 1024]);
+      assert.deepStrictEqual(lastFetches, ['out']);
+      assert.strictEqual(lastInput.disposed, true);
       const rgba = applyAlpha(img, alpha);
       assert.deepStrictEqual({
         input: fx.sha(lastInput.data), alpha: fx.sha(alpha), rgba: fx.sha(rgba), png: fx.sha(bg.encodePNG(rgba, w, h)),

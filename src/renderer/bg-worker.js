@@ -10,9 +10,9 @@
 import * as ort from 'onnxruntime-web/wasm';
 import bgMaskMod from '../shared/bg-mask.js';
 import { fetchModelBytes } from './ocr-model-fetch.js';
-import { cutOut, verifyModelBytes } from './bg-web.js';
+import { cutOut, decodeBitmap, runSession, verifyModelBytes } from './bg-web.js';
 
-const { BG_MODEL, SESSION_OPTIONS, DEFAULT_MAX_SIDE, capTarget } = bgMaskMod;
+const { BG_MODEL, SESSION_OPTIONS, DEFAULT_MAX_SIDE } = bgMaskMod;
 
 // The runtime's WebAssembly binary sits next to this bundle (scripts/build.js).
 // One thread: ORT's thread pool needs cross-origin isolation and would start
@@ -35,37 +35,18 @@ function loadSession() {
   return sessionPromise;
 }
 
-/** PNG / JPEG / WebP ... to non-premultiplied RGBA, the longest side capped like the desktop. */
-async function decode(bytes, maxSide) {
-  const blob = new Blob([bytes]);
-  const opts = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
-  let bmp = await createImageBitmap(blob, opts);
-  const target = capTarget(bmp.width, bmp.height, maxSide);
-  if (target) {
-    bmp.close();
-    bmp = await createImageBitmap(blob, { ...opts, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: 'high' });
-  }
-  const { width, height } = bmp;
-  const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0);
-  bmp.close();
-  return { rgba: ctx.getImageData(0, 0, width, height).data, width, height };
-}
-
 async function deflate(raw) {
   const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 async function removeBackground(bytes, opts = {}) {
+  // Decode first so unreadable input fails without downloading the model.
+  const { rgba, width, height } = await decodeBitmap(bytes, opts.maxSide || DEFAULT_MAX_SIDE);
   const session = await loadSession();
-  const { rgba, width, height } = await decode(bytes, opts.maxSide || DEFAULT_MAX_SIDE);
   return cutOut({
     rgba, width, height, deflate, refine: opts.refine,
-    runModel: async (input, dims) => {
-      const result = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, dims) });
-      return result[session.outputNames[0]].data; // sigmoid output, 1x1x1024x1024
-    },
+    runModel: (input, dims) => runSession(session, ort.Tensor, input, dims),
   });
 }
 

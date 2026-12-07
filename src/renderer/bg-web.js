@@ -6,7 +6,7 @@
 import bgMaskMod from '../shared/bg-mask.js';
 import { webSha256 } from './ocr-model-fetch.js';
 
-const { BG_MODEL, MODEL_SIZE, toInputTensor, predictionToAlpha, applyAlpha, pngScanlines, pngFile } = bgMaskMod;
+const { BG_MODEL, MODEL_SIZE, DEFAULT_MAX_SIDE, capTarget, toInputTensor, predictionToAlpha, applyAlpha, pngScanlines, pngFile } = bgMaskMod;
 
 export { webSha256 };
 
@@ -21,6 +21,50 @@ export const BG_MODEL_ERROR = 'The background removal model is missing or damage
 export async function verifyModelBytes(bytes, { model = BG_MODEL, sha256 = webSha256 } = {}) {
   if (!bytes || bytes.length !== model.size || (await sha256(bytes)) !== model.sha256) throw new Error(BG_MODEL_ERROR);
   return bytes;
+}
+
+/**
+ * PNG / JPEG / WebP ... to non-premultiplied RGBA, the longest side capped
+ * like the desktop. Always closes every created ImageBitmap.
+ */
+export async function decodeBitmap(bytes, maxSide = DEFAULT_MAX_SIDE, {
+  createImageBitmap: createBmp = globalThis.createImageBitmap,
+  OffscreenCanvas: Canvas = globalThis.OffscreenCanvas,
+  Blob: BlobCtor = globalThis.Blob,
+} = {}) {
+  const blob = new BlobCtor([bytes]);
+  const opts = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+  let bmp = await createBmp(blob, opts);
+  try {
+    const target = capTarget(bmp.width, bmp.height, maxSide);
+    if (target) {
+      bmp.close();
+      bmp = null;
+      bmp = await createBmp(blob, { ...opts, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: 'high' });
+    }
+    const { width, height } = bmp;
+    const ctx = new Canvas(width, height).getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('bgremove: could not create 2D canvas context');
+    ctx.drawImage(bmp, 0, 0);
+    return { rgba: ctx.getImageData(0, 0, width, height).data, width, height };
+  } finally {
+    bmp?.close();
+  }
+}
+
+/**
+ * Run one inference fetching only the primary output (output_image) so unused
+ * side-outputs are not materialised, and dispose the input tensor afterwards.
+ */
+export async function runSession(session, Tensor, input, dims) {
+  const outName = session.outputNames[0];
+  const tensor = new Tensor('float32', input, dims);
+  try {
+    const result = await session.run({ [session.inputNames[0]]: tensor }, [outName]);
+    return result[outName].data; // sigmoid output, 1x1x1024x1024
+  } finally {
+    tensor.dispose?.();
+  }
 }
 
 /**
