@@ -16,8 +16,9 @@ const data = {
 const text = { main: { pages: { 1: 'Buck converter   \nduty cycle' } }, s1: { pages: { 2: 'Second source page' } } };
 
 test('the tool list is complete and every tool has a schema', () => {
-  assert.deepStrictEqual(TOOLS.map((t) => t.name), ['list_notebooks', 'read_notebook', 'search_notes', 'add_text', 'add_page', 'apply_edit_plan', 'write_notes', 'fill_answers', 'clear_page', 'bookmark_page']);
+  assert.deepStrictEqual(TOOLS.map((t) => t.name), ['list_notebooks', 'read_notebook', 'search_notes', 'add_text', 'add_page', 'apply_edit_plan', 'write_notes', 'fill_answers', 'draw', 'clear_page', 'bookmark_page']);
   for (const t of TOOLS) assert.strictEqual(t.inputSchema.type, 'object');
+  for (const t of TOOLS) assert.doesNotMatch(t.description, /[a-z]\.[A-Z]/, `${t.name}: a sentence runs into the next`);
 });
 
 test('page text: PDF text of the right source, boxes top to bottom, tables', () => {
@@ -50,6 +51,17 @@ test('a worksheet that uses the remaining character budget stops further detecti
   assert.match(result.text, /p1:a1/);
   assert.equal(result.to, 1);
   assert.equal(result.more, true);
+});
+
+test('worksheet areas tell their drawing size and a figure its data range', async () => {
+  const figure = {
+    kind: 'figure', label: '(c)', question: 'Sketch', x0: 65, y0: 335, x1: 265, y1: 455,
+    origin: [165, 395], axes: { x: [[65, 395], [265, 395]], y: [[165, 455], [165, 335]] },
+  };
+  const box = { kind: 'box', label: '', question: 'Draw', x0: 40, y0: 95, x1: 460, y1: 148, inside: { x0: 44, y0: 99, x1: 456, y1: 144 } };
+  const { text: out } = await notebookText(nb, data, text, { to: 1, loadWorksheet: async () => ({ areas: [box, figure] }) });
+  assert.match(out, /"id":"p1:a1","kind":"box".*"size":\[412,45\]/);
+  assert.match(out, /"id":"p1:a2","kind":"figure".*"size":\[200,120\],"data_range":\{"x":\[-1\.11,1\.11\],"y":\[-1\.11,1\.11\]\}/);
 });
 
 test('free spot: below the lowest object, null when the page is full', () => {

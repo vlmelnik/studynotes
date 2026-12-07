@@ -454,6 +454,7 @@ const words = {
   'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.': 'Работает через ваш Claude Code и вашу подписку Claude. Claude читает и меняет конспекты только через StudyNotes; Ctrl+Z отменяет каждое изменение.',
   'Answer colour': 'Цвет ответов',
   'Worksheet answers added': 'Ответы добавлены',
+  'Drawing added': 'Рисунок добавлен',
   'This tool only writes on paper pages. Use fill_answers for PDF answer boxes or write_notes for notes on a new page.': 'Этот инструмент пишет только на страницах без PDF. Для полей ответа используйте fill_answers, для заметок на новой странице — write_notes.',
   // Notes style (write_notes)
   'Loading…': 'Загрузка…', 'Notes style': 'Стиль конспектов', 'Chat history': 'История чатов', 'Chat settings': 'Настройки чата', 'All chats, saved on this computer.': 'Все чаты, сохранены на этом компьютере.',

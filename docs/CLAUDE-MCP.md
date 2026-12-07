@@ -67,11 +67,12 @@ undoes it.
 | Tool | Does |
 |---|---|
 | `list_notebooks` | notebooks with folder, pages, last change |
-| `read_notebook` | text and page content, plus PDF worksheet area IDs, questions, labels and filled status. Accepts a page range |
+| `read_notebook` | text and page content, plus PDF worksheet area IDs, questions, labels, filled status, sizes and figure data ranges. Accepts a page range |
 | `search_notes` | search across all notebooks |
 | `write_notes` | notes as blocks (headings, paragraphs, lists, formulas, a framed box); StudyNotes places them on the ruled lines in the notes style, continues on new pages, never over a PDF page |
 | `clear_page` | removes the user's text, ink and pictures from pages, after the user confirms in StudyNotes |
 | `fill_answers` | places editable answers in empty PDF worksheet boxes as one undo step |
+| `draw` | graphs and circuit schematics as ink with text labels, into a worksheet area or at page coordinates, as one undo step |
 | `add_text` | a text box below existing notes on a paper page |
 | `add_page` | a new page after a given page, optional bookmarked title |
 | `bookmark_page` | set or remove a page bookmark |
@@ -84,6 +85,17 @@ returns `fits_chars` so you can shorten that answer and retry. The default is
 black. Set **Answer colour** under **Pen & input** or pass a hex colour for
 an individual answer. With the Text tool, click an empty worksheet box to
 type in it yourself.
+
+For sketches, `draw` takes a list of items. In a figure area (empty axes on the
+PDF) the coordinates are data values on those axes; in a box they run from 0
+to 1 across it; without an area they are page points. Graph items are axes,
+lines (also dashed), polylines, smooth curves through points (a hysteresis
+loop is one closed curve), arrows, labelled points and text. Schematic items
+are symbols (resistor, capacitor, inductor, diode, Zener, LED, n/p-MOSFET,
+IGBT, npn/pnp, DC/AC source, switch, ground, node dot, transformer) with a
+position, rotation, scale and label, and wires between named pins such as
+`R1.2` to `D1.a`. The result is ordinary ink (erasable, movable with the
+lasso) and text boxes in the answer colour.
 
 ## Privacy
 - The connection is a local pipe on your computer. Nothing is reachable from

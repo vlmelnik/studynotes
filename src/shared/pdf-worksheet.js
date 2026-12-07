@@ -167,7 +167,7 @@ function rowsOf(text) {
     else rows.push({ base: t.base, size: t.size, parts: [t] });
   }
   return rows.map(({ parts, size }) => ({
-    y0: Math.min(...parts.map((p) => p.y0)), y1: Math.max(...parts.map((p) => p.y1)), size,
+    y0: Math.min(...parts.map((p) => p.y0)), y1: Math.max(...parts.map((p) => p.y1)), size, parts,
     text: parts.sort((a, b) => a.x0 - b.x0).map((p) => p.text).join(' '),
   }));
 }
@@ -271,9 +271,15 @@ function detectWorksheet(operators, text, OPS, viewport) {
     row.sort((a, b) => a.x0 - b.x0);
     const above = outside.filter((t) => t.y0 >= previousBottom - 2 && t.y1 <= Math.max(...row.map((a) => a.y0)) + 2);
     const inColumn = (t, a) => t.x0 >= a.x0 - 24 && t.x0 < a.x1 && t.x1 <= a.x1 + 24;
-    const headers = row.map((a) => !a.label && above.findLast((t) => inColumn(t, a) && t.y1 <= a.y0 + 2
-      && t.y1 >= a.y0 - 26 && t.text.endsWith(':') && !QUESTION.test(t.text)));
-    const stem = above.filter((t) => !headers.includes(t));
+    // "Case one:" over one of several boxes in a row is that box's label. Over a
+    // single box such a line is the question itself. Whole rows, so a header
+    // set in several styles stays one label.
+    const shared = row.filter((a) => a.kind === 'box').length > 1;
+    const headers = row.map((a) => shared && a.kind === 'box' && !a.label
+      && rowsOf(above.filter((t) => inColumn(t, a))).findLast((l) => l.y1 <= a.y0 + 2
+        && l.y1 >= a.y0 - 26 && l.text.endsWith(':') && !QUESTION.test(l.text)));
+    const used = new Set(headers.flatMap((l) => l?.parts || []));
+    const stem = above.filter((t) => !used.has(t));
     const local = row.map((a) => rowsOf(stem.filter((t) => inColumn(t, a) && t.y1 <= a.y0 + 2)));
     const independent = local.filter((ls) => ls.some((l) => LETTER_QUESTION.test(l.text))).length > 1;
     for (const [j, a] of row.entries()) {

@@ -80,6 +80,35 @@ process.stdin.on('end', async () => {
     const reread = await tool('read_notebook', { notebook, from: page, to: page });
     const count = (reread.match(/"filled":true/g) || []).length;
     out({ type: 'assistant', message: { content: [{ type: 'text', text: `${list}\n${read}\n${added}\n${filled}\nfilled after: ${count}\n${flags}` }] } });
+  } else if (/Draw the worksheet/.test(prompt)) {
+    const notebook = (/path: ([^)]+)\)/.exec(prompt) || [])[1];
+    const page = Number((/at page (\d+)/.exec(prompt) || [])[1]);
+    const read = await tool('read_notebook', { notebook, from: page, to: page });
+    const areas = read.split('\n').filter((s) => s.startsWith('- {"id":')).map((s) => JSON.parse(s.slice(2)));
+    const figure = areas.find((a) => a.kind === 'figure'), box = areas.find((a) => a.kind === 'box' && !a.filled);
+    // A B-H hysteresis loop as one closed curve, in the data coordinates of the figure's axes.
+    const loop = await tool('draw', { notebook, page, area: figure.id, items: [
+      { type: 'curve', closed: true, points: [[0.95, 0.85], [0.6, 0.78], [0, 0.6], [-0.35, 0.2], [-0.42, 0], [-0.5, -0.3], [-0.95, -0.85],
+        [-0.6, -0.78], [0, -0.6], [0.35, -0.2], [0.42, 0], [0.5, 0.3]] },
+      { type: 'point', at: [0, 0.6], label: '$B_r$', position: 'nw' },
+      { type: 'point', at: [-0.42, 0], label: '$H_c$', position: 'nw' },
+      { type: 'text', at: [1.08, 0.14], text: 'H' },
+      { type: 'text', at: [0.12, 1.08], text: 'B' },
+      { type: 'line', from: [0.95, 0.85], to: [0, 0.85], dashed: true },
+    ] });
+    // A buck converter in 0..1 box coordinates.
+    const buck = await tool('draw', { notebook, page, area: box.id, items: [
+      { type: 'symbol', symbol: 'dc_source', id: 'V1', at: [0.08, 0.5], label: '$V_{in}$' },
+      { type: 'symbol', symbol: 'switch', id: 'S1', at: [0.25, 0.12], label: 'S', position: 's' },
+      { type: 'symbol', symbol: 'diode', id: 'D1', at: [0.42, 0.5], rotation: 270, label: 'D' },
+      { type: 'symbol', symbol: 'inductor', id: 'L1', at: [0.58, 0.12], label: 'L', position: 's' },
+      { type: 'symbol', symbol: 'capacitor', id: 'C1', at: [0.75, 0.5], rotation: 90, label: 'C' },
+      { type: 'symbol', symbol: 'resistor', id: 'R1', at: [0.9, 0.5], rotation: 90, label: 'R = 10 Ω' },
+      ...[[0.42, 0.12], [0.42, 0.88], [0.75, 0.12], [0.75, 0.88]].map((at, i) => ({ type: 'symbol', symbol: 'node', id: 'N' + (i + 1), at })),
+      ...[['V1.+', 'S1.1'], ['S1.2', 'L1.1'], ['D1.k', 'N1.1'], ['L1.2', 'N3.1'], ['N3.1', 'C1.1'], ['N3.1', 'R1.1'],
+        ['V1.-', 'N2.1'], ['N2.1', 'D1.a'], ['N2.1', 'N4.1'], ['N4.1', 'C1.2'], ['N4.1', 'R1.2']].map(([from, to]) => ({ type: 'wire', from, to })),
+    ] });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `${read}\n${loop}\n${buck}` }] } });
   } else if (opt('--resume')) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: `resumed ${session}` }] } });
   } else {
