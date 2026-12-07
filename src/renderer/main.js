@@ -737,6 +737,8 @@ class App {
       ['addons', 'Add-ons', 'star', () => [this.proNote(openPro), this.addonSettings()]],
       ['guide', GUIDE_LABEL, 'notebook', () => [guide.element]],
       ['about', 'About', 'more', () => [
+        this.info.platform === 'web' ? h('small', { class: 'hint' },
+          'Test version of StudyNotes for the browser. Notebooks are saved in this browser.') : null,
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => showWhatsNew(this.info.version) }, "What's new"),
           h('button', { class: 'btn', onclick: () => showAgreement() }, 'Terms and privacy'),
           h('button', { class: 'btn', onclick: () => this.showAbout() }, 'About StudyNotes')),

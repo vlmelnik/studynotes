@@ -208,6 +208,7 @@ const words = {
   'Pen eraser end / barrel button': 'Ластик на пере / боковая кнопка', 'Erase': 'Стереть', 'Alt + wheel': 'Alt + колесо',
   'Resize selection or tool size': 'Размер выделения или инструмента', 'Hold the pen button': 'Удерживать кнопку пера', 'Erase, then back to the pen': 'Стереть и вернуться к ручке',
   'Version ': 'Версия ', 'About StudyNotes': 'О программе StudyNotes', 'Licences': 'Лицензии',
+  'Test version of StudyNotes for the browser. Notebooks are saved in this browser.': 'Тестовая версия StudyNotes для браузера. Тетради сохраняются в этом браузере.',
   'Fill & sign': 'Заполнить и подписать', 'Signature': 'Подпись', 'Signatures': 'Подписи', 'Add signature': 'Добавить подпись', 'Draw': 'Нарисовать',
   'Upload picture': 'Загрузить картинку', 'Save signature': 'Сохранить подпись', 'Clear drawing': 'Очистить', 'Save PDF': 'Сохранить PDF',
   'Save a copy…': 'Сохранить копию…', 'Fill in form fields and sign a PDF': 'Заполнить поля формы и подписать PDF', 'This PDF has no form fields – click anywhere to type text.': 'В этом PDF нет полей формы – щёлкните в любом месте, чтобы ввести текст.',
