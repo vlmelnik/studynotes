@@ -2,7 +2,7 @@
 // for the app-wide style (Settings → AI assistant) and a notebook's own style
 // (chat settings). `value` is a partial style; onChange gets the new partial.
 import { dropdown, h } from './ui.js';
-import { FONTS } from '../shared/fonts.js';
+import { FONTS, fontCss } from '../shared/fonts.js';
 import { DEFAULT_STYLE, notesStyle } from '../shared/notes-layout.js';
 
 const COLORS = [['text', 'Text'], ['h1', 'Heading 1'], ['h1Bg', 'Marker heading 1'], ['h2', 'Heading 2'], ['h2Bg', 'Marker heading 2'], ['h3', 'Heading 3'], ['accent', 'Key terms'],
@@ -32,7 +32,7 @@ export function notesStyleEditor(value, onChange, { base = null, resetLabel = 'R
     }
     const preview = (mode) => {
       const c = eff[mode];
-      return h('div', { class: `ns-preview ${mode}`, style: { fontFamily: `"${(FONTS[eff.ff] || FONTS[DEFAULT_STYLE.ff]).css}"`, fontSize: eff.fs + 'px' } },
+      return h('div', { class: `ns-preview ${mode}`, style: { fontFamily: fontCss(eff.ff || DEFAULT_STYLE.ff), fontSize: eff.fs + 'px' } },
         h('div', { style: { color: c.h1, fontSize: eff.fs * 1.5 + 'px', fontWeight: 700, ...(eff.marker ? { background: c.h1Bg, borderRadius: '10px', padding: '0 8px', display: 'inline-block' } : {}) } }, 'Heading'),
         h('div', { style: { color: c.text } }, 'Text with a ', h('b', { style: { color: c.accent } }, 'key term'), '.'),
         h('div', { style: { color: c.formula } }, 'U₂ > U₁ ', h('span', { style: { color: c.note } }, '← side note'), ' ', h('span', { style: { color: c.warn } }, 'warning')),

@@ -18,7 +18,7 @@ import { round2, BOX_SHAPES, LINE_SHAPES, mapCuts, strokeHit } from '../shared/g
 import { PAPERS, PAGE_SIZES } from '../shared/paper.js';
 import { templatePicker } from './template-picker.js';
 import { PEN_STYLES } from '../shared/ink.js';
-import { FONTS } from '../shared/fonts.js';
+import { FONTS, fontCss } from '../shared/fonts.js';
 import { makeTextEditable } from './scan-edit.js';
 import { fitToolbar } from '../shared/toolbar-fit.js';
 import { extensions } from './extensions.js';
@@ -842,7 +842,7 @@ export class Editor {
         const keep = (e) => e.preventDefault(); // keep the text selection
         const fmt = (key, label, title) => h('button', { class: `opt-btn fmt${t[key] ? ' active' : ''}`, title, onmousedown: keep, onclick: () => this.applyTextStyle({ [key]: !t[key] }), html: label });
         bar.append(
-          h('button', { class: 'opt-chip font', style: { fontFamily: `"${(FONTS[t.ff] || FONTS.carlito).css}"` }, onmousedown: keep,
+          h('button', { class: 'opt-chip font', style: { fontFamily: fontCss(t.ff) }, onmousedown: keep,
             onclick: (e) => this.textBar.fontMenu(e.currentTarget, t.ff || 'carlito', (ff) => this.applyTextStyle({ ff })) }, (FONTS[t.ff] || FONTS.carlito).label),
           size, sep(),
           group(fmt('b', '<b>B</b>', 'Bold (Ctrl+B)'), fmt('i', '<i>I</i>', 'Italic (Ctrl+I)'), fmt('u', '<u>U</u>', 'Underline (Ctrl+U)')),

@@ -7,7 +7,7 @@ import { t as tr } from './i18n.js';
 import { uid } from './tools.js';
 import { groups, itemRole, removeItem, setRole, setAllRoles, studyPrompt } from '../shared/capture-session.js';
 import { layoutNotes, notesStyle } from '../shared/notes-layout.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { fontCss } from '../shared/fonts.js';
 import { micButton } from './dictation.js';
 import { binding } from '../shared/shortcuts.js';
 
@@ -236,7 +236,7 @@ async function layOut(ed, session, topic, pic) {
     }
   }
   const canvas = document.createElement('canvas').getContext('2d');
-  const measure = (t, r) => { const f = FONTS[r.ff] || FONTS[DEFAULT_FONT]; canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px "${f.css}", sans-serif`; return canvas.measureText(t).width; };
+  const measure = (t, r) => { canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px ${fontCss(r.ff)}`; return canvas.measureText(t).width; };
   const style = notesStyle(ed.app.settings.notesStyle, ed.doc.nb.notesStyle);
   const r = layoutNotes(blocks.filter((b) => b.type !== 'paragraph' || String(b.text || '').trim()), index, {
     pages: ed.pages, data: (id) => ed.pageData(id), style, measure, newId: uid, images, place: 'next',

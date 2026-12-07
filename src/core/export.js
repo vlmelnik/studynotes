@@ -11,10 +11,10 @@ const NO_LIGATURES = { liga: false, clig: false, calt: false, rlig: false, dlig:
 const { getOutline, getSizedOutline, outlineToSvgPath, strokeLook, lighten, isClosedShape } = require('../shared/ink');
 const { paperGeometry, pageBackground, isDark } = require('../shared/paper');
 const { boxWarp, applyH, colourAt, validStops } = require('../shared/warp');
-const { boxStyle, roundedRect, softOf, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
+const { boxStyle, roundedRect, softOf, textMaxWidth, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
 const { stacked } = require('../shared/stacking');
 const { parseRich, plainToHtml, layoutRich, inlineKey } = require('../shared/richtext');
-const { fontFile } = require('../shared/fonts');
+const { fontFiles, FALLBACK_FILE } = require('../shared/fonts');
 const { strokeBBox, capsulePolygon } = require('../shared/geometry');
 const { LINE_H } = require('../shared/util');
 
@@ -55,40 +55,69 @@ class FontBox {
   constructor(doc, readFont) {
     this.doc = doc;
     this.readFont = readFont; // (fileName) => Uint8Array
-    this.cache = new Map();
+    this.fkCache = new Map();
+    this.pdfCache = new Map();
   }
 
-  async get(ff, b, i) {
-    const { file, synthBold, synthItalic, subset } = fontFile(ff, b, i);
-    let entry = this.cache.get(file);
-    if (!entry) {
-      const bytes = await this.readFont(file);
-      const pdfFont = await this.doc.embedFont(bytes, { subset, features: NO_LIGATURES });
+  async loadFk(spec) {
+    let base = this.fkCache.get(spec.file);
+    if (!base) {
+      const bytes = await this.readFont(spec.file);
       const fk = fontkit.create(bytes);
-      entry = { pdfFont, fk, metrics: { asc: fk.ascent / fk.unitsPerEm, desc: fk.descent / fk.unitsPerEm } };
-      this.cache.set(file, entry);
+      base = { bytes, fk, metrics: { asc: fk.ascent / fk.unitsPerEm, desc: fk.descent / fk.unitsPerEm } };
+      this.fkCache.set(spec.file, base);
     }
-    return { ...entry, synthBold, synthItalic };
+    return {
+      file: spec.file, fk: base.fk, metrics: base.metrics,
+      synthBold: spec.synthBold, synthItalic: spec.synthItalic, subset: spec.subset,
+    };
   }
 
-  async fallback() {
-    if (!this._fallback) {
-      const bytes = await this.readFont('DejaVuSans.ttf');
-      this._fallback = { pdfFont: await this.doc.embedFont(bytes, { subset: true, features: NO_LIGATURES }), fk: fontkit.create(bytes) };
+  async embed(entry) {
+    let pdfFont = this.pdfCache.get(entry.file);
+    if (!pdfFont) {
+      const base = this.fkCache.get(entry.file);
+      pdfFont = await this.doc.embedFont(base.bytes, { subset: entry.subset, features: NO_LIGATURES });
+      this.pdfCache.set(entry.file, pdfFont);
     }
-    return this._fallback;
+    entry.pdfFont = pdfFont;
+    return entry;
+  }
+
+  // Ordered fallback chain (primary → kind fallback → DejaVuSans).
+  // Call embed(entry) on entries actually used so unused fallback fonts are not embedded.
+  async get(ff, b, i) {
+    const chain = [];
+    for (const spec of fontFiles(ff, b, i)) chain.push(await this.loadFk(spec));
+    return chain;
   }
 }
 
-// Split text into pieces the primary font can draw and pieces that need the fallback.
-function splitByGlyphs(text, fk) {
+// Split text into runs using the first font in `chain` that has each glyph
+// (matching CSS per-glyph fallback: primary → kind fallback → DejaVuSans).
+function splitByGlyphs(text, chain) {
   const parts = [];
+  const lastFont = chain[chain.length - 1];
   for (const ch of text) {
-    const ok = fk.hasGlyphForCodePoint(ch.codePointAt(0)) || /\s/.test(ch);
-    const last = parts[parts.length - 1];
-    if (last && last.ok === ok) last.t += ch; else parts.push({ t: ch, ok });
+    let font;
+    if (/\s/.test(ch)) {
+      font = chain[0];
+    } else {
+      const cp = ch.codePointAt(0);
+      font = chain.find((entry) => entry.fk.hasGlyphForCodePoint(cp)) || lastFont;
+    }
+    const prev = parts[parts.length - 1];
+    if (prev && prev.font === font) prev.t += ch; else parts.push({ t: ch, font });
   }
   return parts;
+}
+
+function measureWithChain(text, chain, size) {
+  let width = 0;
+  for (const part of splitByGlyphs(text, chain)) {
+    width += part.font.pdfFont.widthOfTextAtSize(part.t, size);
+  }
+  return width;
 }
 
 /**
@@ -98,34 +127,43 @@ function splitByGlyphs(text, fk) {
 // Rich text: per-run bold/italic/underline plus optional size, font and colour
 // (<span data-fs data-ff data-c>). Lines are as tall as their largest run, like
 // in the browser. `al` = left | center | right.
-async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null }, map, rot, k = 1) {
+async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null, aw = false }, map, rot, k = 1) {
   const paras = parseRich(html || plainToHtml(text || ''), { b, i, u });
   // extensions' inline elements (formulas …): pictures from the renderer, else their text
   if (inline) for (const para of paras) for (const run of para) if (run.ix) run.img = await inline(inlineKey(run.ix, run.iv, run.disp, run.fs || fs, run.c || color));
-  // layoutRich needs a synchronous measure: pre-load every font variant used.
+  // layoutRich needs a synchronous measure: load every variant's fallback chain
+  // and embed only the fonts actually hit by glyphs in this box.
   const variants = new Map();
   const vkey = (st) => `${st.ff || ff}|${!!st.b}|${!!st.i}`;
   for (const para of paras) for (const run of para) {
     const key = vkey(run);
     if (!variants.has(key)) variants.set(key, await fonts.get(run.ff || ff, !!run.b, !!run.i));
+    if (!run.img && run.t) {
+      for (const part of splitByGlyphs(run.t, variants.get(key))) {
+        if (!part.font.pdfFont) await fonts.embed(part.font);
+      }
+    }
   }
   if (!variants.has(vkey({}))) variants.set(vkey({}), await fonts.get(ff, false, false));
   const measureCache = new Map();
   const sizeOf = (st) => st.fs || fs;
   const mSync = (t, st) => {
+    if (st.img) return st.img.width;
     const key = `${vkey(st)}|${sizeOf(st)}|${t}`;
     let v = measureCache.get(key);
-    if (st.img) return st.img.width;
-    if (v === undefined) { v = variants.get(vkey(st)).pdfFont.widthOfTextAtSize(t, sizeOf(st)); measureCache.set(key, v); }
+    if (v === undefined) { v = measureWithChain(t, variants.get(vkey(st)), sizeOf(st)); measureCache.set(key, v); }
     return v;
   };
   const maxW = Math.max(4, w - 1);
   const lines = layoutRich(paras, maxW, mSync);
+  // Auto-width boxes match CSS `width: max-content; max-width: maxW`: when no
+  // line wrapped, the box is only as wide as its longest line.
+  const wrapped = lines.some((l, idx) => idx > 0 && l.joinBefore !== '\n');
+  const alignW = aw && !wrapped ? Math.min(maxW, Math.max(0, ...lines.map((l) => l.width))) : maxW;
   // a line is as tall as its largest letters or its tallest picture
   const imgs = (line) => line.runs.filter((r) => r.img).map((r) => r.img);
   const heightOf = (line) => Math.max(Math.max(fs, ...line.runs.map(sizeOf), 1) * lh, ...imgs(line).map((m) => m.height * 1.15));
-  if (dry) return lines.reduce((sum, line) => sum + heightOf(line), 0);
-  const fb = await fonts.fallback();
+  if (dry) return { h: lines.reduce((sum, line) => sum + heightOf(line), 0), w: alignW };
   // "Match the document": soft letters like the scan. A PDF has no blur, so
   // the letters' outlines are collected into one form that is placed several
   // times, a little shifted and faint (≈ a Gaussian blur); the real text is
@@ -136,13 +174,13 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
     // Like CSS line boxes: never smaller than the box's own font size (the strut).
     const lfs = Math.max(fs, ...line.runs.map(sizeOf), 1);
     const lineH = heightOf(line);
-    const lm = variants.get(vkey({})).metrics;
+    const lm = variants.get(vkey({}))[0].metrics;
     const li = imgs(line);
     const imgTop = li.length ? (lineH - Math.max(...li.map((m) => m.height))) / 2 + Math.max(...li.map((m) => m.baseline)) : 0;
     const by = ly + Math.max((lineH - (lm.asc - lm.desc) * lfs) / 2 + lm.asc * lfs, imgTop);
     // a display formula alone on its line is centred
     const alone = line.runs.some((r) => r.disp && r.img) && line.runs.every((r) => r.disp || !r.t.trim());
-    const dx = al === 'center' || alone ? (maxW - line.width) / 2 : al === 'right' ? maxW - line.width : 0;
+    const dx = al === 'center' || alone ? (alignW - line.width) / 2 : al === 'right' ? alignW - line.width : 0;
     for (const run of line.runs) {
       if (run.img) {
         const ix = x + dx + run.x, top = by - run.img.baseline;
@@ -151,25 +189,24 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
         continue;
       }
       if (!run.t.trim()) continue;
-      const f = variants.get(vkey(run));
+      const chain = variants.get(vkey(run));
       const rfs = sizeOf(run);
       const rcol = run.c || color;
       let cx = x + dx + run.x;
-      for (const part of splitByGlyphs(run.t, f.fk)) {
-        const font = part.ok ? f.pdfFont : fb.pdfFont;
-        const pw = font.widthOfTextAtSize(part.t, rfs);
+      for (const part of splitByGlyphs(run.t, chain)) {
+        const pf = part.font;
+        const pw = pf.pdfFont.widthOfTextAtSize(part.t, rfs);
         const [u0, v0] = map(cx, by);
-        const opts = { x: u0, y: v0, size: rfs * k, font, color: hexToRgb(rcol), rotate: degrees(normRotation(rot) - (turn || 0)) };
-        if (f.synthItalic) opts.ySkew = degrees(12); // shear x by y: slanted letters
+        const opts = { x: u0, y: v0, size: rfs * k, font: pf.pdfFont, color: hexToRgb(rcol), rotate: degrees(normRotation(rot) - (turn || 0)) };
+        if (pf.synthItalic) opts.ySkew = degrees(12); // shear x by y: slanted letters
         if (acc) {
-          const fk = part.ok ? f.fk : fb.fk;
-          for (const sb of f.synthBold ? [0, rfs * 0.035] : [0]) softWord(acc, page.doc.context, fk, part.t, rfs, cx + sb, by, map, f.synthItalic, rcol, run.c ? { warp: look.warp } : look);
+          for (const sb of pf.synthBold ? [0, rfs * 0.035] : [0]) softWord(acc, page.doc.context, pf.fk, part.t, rfs, cx + sb, by, map, pf.synthItalic, rcol, run.c ? { warp: look.warp } : look);
           page.drawText(part.t, { ...opts, opacity: 0 });
           cx += pw;
           continue;
         }
         page.drawText(part.t, opts);
-        if (f.synthBold) {
+        if (pf.synthBold) {
           const [u1, v1] = map(cx + rfs * 0.035, by);
           page.drawText(part.t, { ...opts, x: u1, y: v1 });
         }
@@ -434,12 +471,14 @@ async function drawObject(page, kind, o, map, rot, ctx, k) {
   }
   if (!(o.html || (o.text && o.text.trim()))) return;
   const box = boxStyle(o);
-  // Boxes that grow with their text were measured on screen; the PDF font may
-  // be a hair wider, so allow a little slack instead of wrapping a last word.
-  const w = (o.w || 200) * (o.aw ? 1.04 : 1) + (o.aw ? 2 : 0);
+  // Auto-width boxes use CSS `width: max-content; max-width: textMaxWidth` on screen,
+  // so wrap at the page's max width rather than a potentially stale stored `o.w`.
+  const w = o.aw
+    ? (ctx.pageInfo ? textMaxWidth(ctx.pageInfo, o.x) : Math.max(o.w || 200, 640))
+    : (o.w || 200);
   const rich = {
     html: o.html, text: o.text, ff: o.ff, b: o.b, i: o.i, u: o.u, fs: o.fs || 14, color: o.c,
-    x: o.x, y: o.y, w, al: o.al, lh: o.lh || LINE_H, soft: softOf(o), inline: ctx.inline,
+    x: o.x, y: o.y, w, al: o.al, lh: o.lh || LINE_H, soft: softOf(o), inline: ctx.inline, aw: !!o.aw,
   };
   // "Match the document": the photo's perspective and light (see shared/warp.js)
   if (rich.soft > 0) {
@@ -451,20 +490,21 @@ async function drawObject(page, kind, o, map, rot, ctx, k) {
     // Same box model as the screen: padding inside the width, then the text.
     rich.x = o.x + BOX_PAD_X; rich.y = o.y + BOX_PAD_Y; rich.w = w - 2 * BOX_PAD_X;
   }
+  let measured = null;
+  if (o.r || box) measured = await drawRich(page, ctx.fonts, { ...rich, dry: true }, map, rot, k);
+  const outerW = o.aw && measured ? measured.w + (box ? 2 * BOX_PAD_X : 0) : (o.w || 200);
   // A turned text box: turn every point around the box centre (like CSS rotate).
   if (o.r) {
-    const th = await drawRich(page, ctx.fonts, { ...rich, dry: true }, map, rot, k);
-    const bh = Math.max(o.h || 0, th + (box ? 2 * BOX_PAD_Y : 0));
-    const cx = o.x + (o.w || 200) / 2, cy = o.y + bh / 2;
+    const bh = Math.max(o.h || 0, measured.h + (box ? 2 * BOX_PAD_Y : 0));
+    const cx = o.x + outerW / 2, cy = o.y + bh / 2;
     const a = (o.r * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
     const base = map;
     map = (px, py) => base(cx + (px - cx) * ca - (py - cy) * sa, cy + (px - cx) * sa + (py - cy) * ca);
     rich.turn = o.r;
   }
   if (box) {
-    const th = await drawRich(page, ctx.fonts, { ...rich, dry: true }, map, rot, k);
-    const h = Math.max(o.h || 0, th + 2 * BOX_PAD_Y);
-    const pts = roundedRect(o.x, o.y, w, h, box.br);
+    const h = Math.max(o.h || 0, measured.h + 2 * BOX_PAD_Y);
+    const pts = roundedRect(o.x, o.y, outerW, h, box.br);
     const path = svgPath(pts, map, true);
     if (box.bg) page.drawSvgPath(path, { x: 0, y: 0, color: hexToRgb(box.bg), borderWidth: 0 });
     if (box.bc) page.drawSvgPath(path, { x: 0, y: 0, borderColor: hexToRgb(box.bc), borderWidth: BOX_BORDER * k });
@@ -545,15 +585,21 @@ async function recognizeInk(list, pages, inkTextAll) {
 
 async function drawInkText(page, words, map, ctx) {
   if (!words || !words.length) return;
-  const { pdfFont } = await ctx.fonts.get('sans', false, false);
+  const chain = await ctx.fonts.get('sans', false, false);
   for (const w of words) {
     if (!w.text || w.w <= 0 || w.h <= 0) continue;
+    const parts = splitByGlyphs(w.text, chain);
+    for (const part of parts) if (!part.font.pdfFont) await ctx.fonts.embed(part.font);
     let width = 0;
-    try { width = pdfFont.widthOfTextAtSize(w.text, 1); } catch { continue; } // letters the font lacks
+    try { width = parts.reduce((s, p) => s + p.font.pdfFont.widthOfTextAtSize(p.t, 1), 0); } catch { continue; }
     if (!(width > 0)) continue;
     const size = Math.max(2, Math.min(w.w / width, w.h * 1.4));
-    const [x, y] = map(w.x, w.y + w.h * 0.8);
-    page.drawText(w.text, { x, y, size, font: pdfFont, opacity: 0 });
+    let cx = w.x;
+    for (const part of parts) {
+      const [x, y] = map(cx, w.y + w.h * 0.8);
+      page.drawText(part.t, { x, y, size, font: part.font.pdfFont, opacity: 0 });
+      cx += part.font.pdfFont.widthOfTextAtSize(part.t, size);
+    }
   }
 }
 
@@ -572,7 +618,7 @@ async function exportNotebook(args) {
   out.setTitle(notebook.title || 'Notebook');
   out.setCreator('StudyNotes');
   const fonts = new FontBox(out, async (file) => {
-    try { return await readFont(file); } catch { return readFont('DejaVuSans.ttf'); }
+    try { return await readFont(file); } catch { return readFont(FALLBACK_FILE); }
   });
   const imageCache = new Map();
   const images = async (src) => {
@@ -648,8 +694,10 @@ async function exportNotebook(args) {
       out.addPage(page);
       if (pg.rot) page.setRotation(degrees(normRotation(page.getRotation().angle + pg.rot)));
       const rotation = page.getRotation().angle;
-      const map = makeMapper(page.getCropBox(), rotation);
-      await drawContent(page, data, map, rotation, ctx);
+      const box = page.getCropBox();
+      const pageW = normRotation(rotation) % 180 ? box.height : box.width;
+      const map = makeMapper(box, rotation);
+      await drawContent(page, data, map, rotation, { ...ctx, pageInfo: { kind: 'pdf', w: pageW } });
       if (rotation === 0) await inkText(page, pg, map);
     } else if (pg.kind === 'board') {
       const bb = contentBBox(data) || [0, 0, 595, 842];
@@ -659,12 +707,12 @@ async function exportNotebook(args) {
       const page = out.addPage([W * k, H * k]);
       const map = (x, y) => [(x - bb[0] + m) * k, (H - (y - bb[1] + m)) * k];
       // Ink outlines are mapped point by point, so scaling is exact for them.
-      await drawContent(page, data, map, 0, ctx, k);
+      await drawContent(page, data, map, 0, { ...ctx, pageInfo: { kind: 'board' } }, k);
     } else {
       const page = out.addPage([pg.w, pg.h]);
       const map = (x, y) => [x, pg.h - y];
       drawPaper(page, pg, map, 1);
-      await drawContent(page, data, map, 0, { ...ctx, dark: isDark(pageBackground({ kind: 'paper', ...pg }, true)) });
+      await drawContent(page, data, map, 0, { ...ctx, dark: isDark(pageBackground({ kind: 'paper', ...pg }, true)), pageInfo: { kind: 'paper', w: pg.w, ox: pg.ox || 0 } });
       await inkText(page, pg, map);
     }
   }

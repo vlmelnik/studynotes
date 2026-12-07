@@ -4,7 +4,7 @@
 // being edited, or all selected boxes.
 import { h, showMenu, closeMenu, closeMenuIn, isMenuOpen } from './ui.js';
 import { icon } from './icons.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { FONTS, DEFAULT_FONT, fontCss } from '../shared/fonts.js';
 import { addFonts } from './user-fonts.js';
 import { boxStyle, BOX_PRESETS } from '../shared/textbox.js';
 import { extensions } from './extensions.js';
@@ -20,7 +20,7 @@ export function fontMenu(anchor, current, pick) {
   for (const [kind, title] of FONT_GROUPS) {
     const list = Object.entries(FONTS).filter(([, f]) => (FONT_GROUPS.some(([k]) => k === f.kind) ? f.kind : 'other') === kind);
     if (!list.length) continue;
-    items.push({ header: title }, ...list.map(([id, f]) => ({ label: f.label, checked: id === current, labelStyle: { fontFamily: `"${f.css}"` }, onClick: () => pick(id) })));
+    items.push({ header: title }, ...list.map(([id, f]) => ({ label: f.label, checked: id === current, labelStyle: { fontFamily: fontCss(id) }, onClick: () => pick(id) })));
   }
   items.push('sep',
     { label: '+ Add a font…', accent: true, onClick: () => addFonts().then((id) => { if (id) pick(id); }).catch(() => {}) },
@@ -207,7 +207,7 @@ export class TextBar {
     });
     const size = sizeControl(v.fs, (n) => apply({ size: n }));
     const font = h('button', {
-      class: 'tb-font', title: 'Font', style: { fontFamily: `"${(FONTS[v.ff] || FONTS[DEFAULT_FONT]).css}"` },
+      class: 'tb-font', title: 'Font', style: { fontFamily: fontCss(v.ff) },
       onclick: (e) => this.fontMenu(e.currentTarget, v.ff, (ff) => apply({ ff })),
     }, (FONTS[v.ff] || FONTS[DEFAULT_FONT]).label);
 

@@ -69,4 +69,10 @@ function softOf(t) {
   return softLimit(t.fx, t.fs);
 }
 
-module.exports = { BOX_PAD_X, BOX_PAD_Y, BOX_BORDER, BOX_PRESETS, boxStyle, roundedRect, docLook, softOf, DEFAULT_SOFT };
+/** Max width of an auto-width (`aw: true`) text box on a page (matches CSS `max-width`). */
+function textMaxWidth(page, x) {
+  if (!page || page.kind === 'board') return 640;
+  return Math.max(40, page.w - (x - (page.ox || 0)) - 12);
+}
+
+module.exports = { BOX_PAD_X, BOX_PAD_Y, BOX_BORDER, BOX_PRESETS, boxStyle, roundedRect, docLook, softOf, DEFAULT_SOFT, textMaxWidth };

@@ -7,7 +7,7 @@ import { isCancel } from './pdfdoc.js';
 import { searchNotebook, normalize, fold } from '../main/search.js';
 import { itemBBox, uid } from './tools.js';
 import { buildContents, layoutContents, pageHeadings, pageRanges, pdfGroups } from '../shared/contents.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { DEFAULT_FONT, fontCss } from '../shared/fonts.js';
 
 const THUMB_W = 124;
 
@@ -188,7 +188,7 @@ export class Thumbs {
       const ctx = document.createElement('canvas').getContext('2d');
       const ff = DEFAULT_FONT;
       const measure = (str, size) => {
-        ctx.font = `${size}px "${FONTS[ff].css}"`;
+        ctx.font = `${size}px ${fontCss(ff)}`;
         return ctx.measureText(str).width;
       };
       const { texts, height } = layoutContents(entries, page, t('Contents'), { measure, newId: uid, ff });

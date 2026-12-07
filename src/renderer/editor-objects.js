@@ -8,7 +8,7 @@ import { round2 } from '../shared/geometry.js';
 import { parseRich, richToPlain, plainToHtml } from '../shared/richtext.js';
 import { headingSize, notesStyle } from '../shared/notes-layout.js';
 import { LINE_H, escHtml } from '../shared/util.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { FONTS, DEFAULT_FONT, fontCss } from '../shared/fonts.js';
 import { stacked } from '../shared/stacking.js';
 import { PAPER_COLORS, isDark } from '../shared/paper.js';
 
@@ -37,7 +37,7 @@ async function svgToPng(svg) {
 const darkPaper = (page) => !!page && page.kind !== 'pdf' && !!PAPER_COLORS[page.pc] && isDark(PAPER_COLORS[page.pc].bg);
 import { clipPlan } from '../shared/clip-plan.js';
 import { boxWarp, cssMatrix3d, validStops } from '../shared/warp.js';
-import { boxStyle, docLook, softOf, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } from '../shared/textbox.js';
+import { boxStyle, docLook, softOf, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER, textMaxWidth } from '../shared/textbox.js';
 import { renderFormFields } from './fill-sign.js';
 import { extensions } from './extensions.js';
 
@@ -51,7 +51,7 @@ function scaleLookBy(t, s) {
   if (Array.isArray(t.cg)) t.cg = t.cg.map(([u, c]) => [r2(u * s), c]);
 }
 
-export function fontCss(ff) { return `"${(FONTS[ff] || FONTS[DEFAULT_FONT]).css}", "Segoe UI", sans-serif`; }
+export { fontCss };
 
 // ---------- HTML sanitising (to <b> <i> <u> <br> <div> only) ----------
 const BLOCK = new Set(['div', 'p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'blockquote', 'pre', 'section', 'article', 'header', 'footer', 'ul', 'ol', 'table', 'dt', 'dd']);
@@ -433,8 +433,9 @@ export const objectsMixin = {
           if (!t) continue;
           const hgt = round2(el.offsetHeight);
           const lines = Math.max(1, Math.round(el.offsetHeight / (t.fs * (t.lh || LINE_H))));
-          if (Math.abs((t.h || 0) - hgt) < 0.5 && (t.lines || 1) === lines) continue;
-          this.doc.pages[info.pageId] = { ...d, texts: d.texts.map((q) => (q.id === t.id ? { ...q, h: hgt, lines } : q)) };
+          const wid = t.aw && el.offsetWidth ? round2(el.offsetWidth + 1) : t.w;
+          if (Math.abs((t.h || 0) - hgt) < 0.5 && (t.lines || 1) === lines && Math.abs((t.w || 0) - wid) < 0.5) continue;
+          this.doc.pages[info.pageId] = { ...d, texts: d.texts.map((q) => (q.id === t.id ? { ...q, h: hgt, lines, w: wid } : q)) };
           touched.add(info.pageId);
         }
         const sel = this.tools && this.tools.sel;
@@ -523,8 +524,7 @@ export const objectsMixin = {
   },
 
   textMaxWidth(page, x) {
-    if (!page || page.kind === 'board') return 640;
-    return Math.max(40, page.w - (x - (page.ox || 0)) - 12);
+    return textMaxWidth(page, x);
   },
 
   setTextEditable(el) {
