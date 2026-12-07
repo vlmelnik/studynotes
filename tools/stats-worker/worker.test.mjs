@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createWorker } from './worker.mjs';
 
-const migration = readFileSync(new URL('./migrations/0001_daily_stats.sql', import.meta.url), 'utf8');
+const migrations = ['0001_daily_stats.sql', '0002_licence_activations.sql', '0003_licence_nonces.sql']
+  .map(name => readFileSync(new URL('./migrations/' + name, import.meta.url), 'utf8'));
 const release = (tag, flags) => ({
   tag_name: tag,
   html_url: `https://example.test/releases/tag/${tag}`,
@@ -15,7 +16,7 @@ const release = (tag, flags) => ({
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  db.exec(migration);
+  for (const sql of migrations) db.exec(sql);
   const salts = new Map();
   const cached = new Map();
   const upstream = [];

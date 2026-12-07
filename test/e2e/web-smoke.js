@@ -18,6 +18,9 @@ const { PDFDocument } = require('pdf-lib');
 const { check, errors, finish } = require('./harness/report');
 const { at } = require('./harness/page');
 const { exitsWithRunner } = require('./harness/orphan-check');
+const { build } = require('../../scripts/build');
+const { FakeDriveApi } = require('../fake-drive-api');
+const { DriveRemote } = require('../../src/core/drive');
 
 async function readDownloadedPdf(download) {
   if (!download) return { pageCount: 0, text: '' };
@@ -34,6 +37,8 @@ async function readDownloadedPdf(download) {
 }
 
 const DIST_WEB = path.resolve(__dirname, '..', '..', 'dist-web');
+// File names the static server answers with changed bytes (OCR model check).
+const changedFiles = new Set();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -81,6 +86,14 @@ function startStaticServer(rootDir) {
         }
         const type = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+        if (changedFiles.has(path.basename(abs))) {
+          // (a changed gzip time stamp: same size, still unpacks to the same
+          // model, so Tesseract would load it; only the digest can tell)
+          const body = fs.readFileSync(abs);
+          body[4] ^= 1;
+          res.end(body);
+          return;
+        }
         fs.createReadStream(abs).pipe(res);
       });
     });
@@ -173,6 +186,133 @@ function makePng(width, height, [r, g, b, a]) {
   ]);
 }
 
+// Google Identity Services stand-in: hands out one fixed token per request.
+const FAKE_TOKEN = 'fake-web-access-token';
+const FAKE_GIS = `(() => {
+  window.__gis = { requests: [] };
+  window.google = { accounts: { oauth2: { initTokenClient(cfg) {
+    window.__gis.config = { client_id: cfg.client_id, scope: cfg.scope };
+    return { requestAccessToken(opts) {
+      window.__gis.requests.push(opts || {});
+      setTimeout(() => cfg.callback({ access_token: ${JSON.stringify(FAKE_TOKEN)}, expires_in: 3600, scope: cfg.scope, token_type: 'Bearer' }), 10);
+    } };
+  } } } };
+})();`;
+// FakeDriveApi reads these request headers by their canonical spelling.
+const DRIVE_HEADERS = { 'content-type': 'Content-Type', 'content-range': 'Content-Range', 'x-upload-content-length': 'X-Upload-Content-Length', 'x-upload-content-type': 'X-Upload-Content-Type', authorization: 'Authorization' };
+
+// A second web build with a fake client id, served from its own origin. The
+// GIS script and the Drive API are answered by route interception, so the
+// page's real CSP, CORS handling and fetch code run unchanged.
+async function driveSyncSection(browser, tmp) {
+  const clientId = 'fake-web-client.apps.googleusercontent.com';
+  const dist = path.join(tmp, 'dist-web-sync');
+  await build({ web: true, outDir: dist, googleClientId: clientId });
+  const { server, url } = await startStaticServer(dist);
+  const drive = new FakeDriveApi();
+  let gisLoads = 0;
+  const unauthorized = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  try {
+    const page = await context.newPage();
+    const consoleErrors = [];
+    page.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
+    page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    await context.route('https://accounts.google.com/**', (route) => {
+      if (new URL(route.request().url()).pathname !== '/gsi/client') return route.abort();
+      gisLoads++;
+      return route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_GIS });
+    });
+    await context.route('https://www.googleapis.com/**', async (route) => {
+      const req = route.request();
+      const cors = {
+        'access-control-allow-origin': url,
+        'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE',
+        'access-control-allow-headers': 'authorization, content-type, content-range, x-upload-content-length, x-upload-content-type',
+        'access-control-expose-headers': 'location, range',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const headers = {};
+      for (const [k, v] of Object.entries(req.headers())) headers[DRIVE_HEADERS[k] || k] = v;
+      if (headers.Authorization !== `Bearer ${FAKE_TOKEN}`) {
+        unauthorized.push(`${req.method()} ${req.url()}`);
+        return route.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: '{"error":{"message":"no token"}}' });
+      }
+      const res = await drive.fetch(req.url(), { method: req.method(), headers, body: req.postDataBuffer() || undefined });
+      const out = { ...cors };
+      res.headers.forEach((v, k) => { out[k] = v; });
+      return route.fulfill({ status: res.status, headers: out, body: Buffer.from(await res.arrayBuffer()) });
+    });
+
+    await page.goto(url + '/index.html', { waitUntil: 'load' });
+    await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+    const agree = page.locator('.modal-actions .btn-primary', { hasText: 'Accept and continue' });
+    if (await agree.isVisible().catch(() => false)) {
+      await agree.click();
+      await page.waitForSelector('.modal-backdrop', { state: 'detached', timeout: 10000 });
+    }
+    const boot = await page.evaluate(() => ({
+      driveSync: window.__app.info.capabilities.driveSync,
+      cloudBtn: !!document.querySelector('.cloud-btn'),
+      gis: !!window.google,
+    }));
+    check('drive: with a client id the sync UI shows and Google loads only on sign-in',
+      boot.driveSync === true && boot.cloudBtn && !boot.gis && gisLoads === 0, JSON.stringify({ ...boot, gisLoads }));
+
+    const rel = await page.evaluate(async () => {
+      const r = await window.api.createNotebook('', { title: 'Synced in Browser', paper: 'lined', pageCount: 1 });
+      const nb = await window.api.readNotebook(r);
+      await window.api.writePage(r, nb.pages[0].id, { strokes: [], items: [], texts: [{ id: 't1', x: 20, y: 20, w: 200, h: 30, text: 'Hello Drive' }] });
+      window.__app.showSettings('sync');
+      return r;
+    });
+    await page.locator('.drive-field button', { hasText: 'Sign in with Google' }).click();
+    await page.locator('.drive-account', { hasText: 'student@example.com' }).waitFor({ timeout: 10000 });
+    const signIn = await page.evaluate(() => ({ config: window.__gis.config, requests: window.__gis.requests, advanced: !!document.querySelector('.own-client') }));
+    check('drive: sign-in through GIS asks for drive.file only and shows the Drive account',
+      gisLoads === 1 && signIn.config.client_id === clientId && signIn.config.scope === 'https://www.googleapis.com/auth/drive.file'
+        && signIn.requests.length === 1 && signIn.requests[0].prompt === 'select_account' && !signIn.advanced,
+      JSON.stringify(signIn));
+
+    await page.locator('.drive-field button', { hasText: 'Sync now' }).click();
+    await page.waitForFunction(() => /^Synced /.test((document.querySelector('.cloud-label') || {}).textContent || ''), null, { timeout: 15000 })
+      .catch(() => {});
+    const uploaded = drive.byPath(`${rel}/notebook.json`);
+    const folders = drive.live().filter((f) => f.mimeType === 'application/vnd.google-apps.folder').map((f) => drive.folderPath(f.id));
+    const pageFile = drive.live().find((f) => (drive.pathOf(f) || '').startsWith(`${rel}/pages/`));
+    check('drive: Sync now uploads the notebook into the desktop folder layout, without PDF/ or Backups/',
+      !!uploaded && !!pageFile && /Hello Drive/.test(pageFile.bytes.toString())
+        && folders.includes(`StudyNotes Library/Sync data (do not edit)/${rel}`)
+        && !folders.some((f) => /\/(PDF|Backups)$/.test(f)),
+      JSON.stringify(folders));
+
+    // Another device adds a notebook on Drive; the next sync brings it in.
+    const other = new DriveRemote({ auth: { getAccessToken: async () => FAKE_TOKEN }, fetch: drive.fetch, state: {}, sleep: async () => {} });
+    for (const f of drive.live().filter((x) => (drive.pathOf(x) || '').startsWith(rel + '/'))) {
+      await other.upload('From Desktop/' + drive.pathOf(f).slice(rel.length + 1), f.bytes);
+    }
+    const second = await page.evaluate(async () => {
+      const summary = await window.api.cloudSync();
+      const listed = (await window.api.list('')).notebooks.map((n) => n.path).sort();
+      const nb = await window.api.readNotebook('From Desktop');
+      const pages = await window.api.readPages('From Desktop');
+      // (the automatic first sync may have fetched it already: check the result, not the count)
+      return { errors: summary && summary.errors, listed, text: pages[nb.pages[0].id].texts[0].text };
+    });
+    check('drive: a notebook from another device arrives with its pages',
+      !!second.errors && second.errors.length === 0 && second.listed.includes('From Desktop') && second.text === 'Hello Drive',
+      JSON.stringify(second));
+
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+    check('drive: no token in local or session storage and every Drive request carried the token',
+      !stored.includes(FAKE_TOKEN) && unauthorized.length === 0, JSON.stringify({ stored, unauthorized }));
+    check('drive: zero console errors (CSP allows GIS and the Drive API)', consoleErrors.length === 0, JSON.stringify(consoleErrors));
+  } finally {
+    await context.close();
+    await new Promise((r) => server.close(r));
+  }
+}
+
 if (process.argv[2] === '--chromium-driver') {
   // The IPC channel closes even when the runner is hard-killed. Exiting
   // here runs Playwright's process-tree cleanup for any launched Chromium.
@@ -237,6 +377,13 @@ if (process.argv[2] === '--chromium-driver') {
         && bootInfo.pro && bootInfo.pro.pro === false && bootInfo.pro.reason === 'no key',
       JSON.stringify(bootInfo)
     );
+    const noSyncUi = await ed(() => ({
+      cloudBtn: !!document.querySelector('.cloud-btn'),
+      gis: !!document.querySelector('script[src*="accounts.google.com"]'),
+      csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
+    }));
+    check('drive: without a client id the sync UI is hidden and Google is not allowed or loaded',
+      !noSyncUi.cloudBtn && !noSyncUi.gis && !/google/.test(noSyncUi.csp), JSON.stringify(noSyncUi));
 
     // ---------- 2. Create and open a notebook ----------
     const rel = await ed(async () => {
@@ -290,6 +437,84 @@ if (process.argv[2] === '--chromium-driver') {
     }]).catch((err) => err.message));
     check('spell: corrects OCR text and its word entries', spelling.lines?.[0]?.text === 'the tenant pays'
       && spelling.lines[0].words[0].text === 'the', JSON.stringify(spelling));
+
+    // ---------- 4b. Text recognition in the page (browser workers) = desktop (Node workers) ----------
+    const ocrStatus = await ed(() => window.api.ocrStatus());
+    check('ocr: the bundled models pass their check in the page', ocrStatus.installed === true &&
+      ocrStatus.langs.join() === 'eng,deu,rus' && ocrStatus.workers >= 1, JSON.stringify(ocrStatus));
+    // The reference image of the desktop OCR tests plus one rendered line set
+    // per language (the texts of test/e2e/ocr-bench.js), read at the same time.
+    const ocrCases = [
+      { name: 'reference v17-h-body.png', langs: ['deu', 'eng', 'rus'], png: [...fs.readFileSync(path.join(__dirname, '..', 'golden', 'ocr', 'v17-h-body.png'))],
+        want: ['Wo lässt sich an den Diagrammen die Spannung ablesen?'] },
+      { name: 'de', langs: ['deu'], want: ['Der Mieter zahlt die Kaution für die Wohnung', 'in drei gleichen Raten bis zum Monatsende.'] },
+      { name: 'en', langs: ['eng'], want: ['The tenant agrees to pay the monthly rent', 'before the third working day of each month.'] },
+      { name: 'ru', langs: ['rus'], want: ['Арендатор обязуется вносить плату вовремя', 'и бережно относиться к мебели в квартире.'] },
+    ];
+    const webOcr = await ed(async (cases) => {
+      await document.fonts.load('400 39px "SN Sans"');
+      const render = async (lines) => {
+        const cv = document.createElement('canvas');
+        cv.width = 1560; cv.height = 70 + lines.length * 84;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.fillStyle = '#1b1b1b'; ctx.font = '400 39px "SN Sans"';
+        lines.forEach((t, k) => ctx.fillText(t, 60, 90 + k * 84));
+        const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+        return new Uint8Array(await blob.arrayBuffer());
+      };
+      const started = performance.now();
+      const out = await Promise.all(cases.map(async (c) => {
+        const png = c.png ? Uint8Array.from(c.png) : await render(c.want);
+        try {
+          const lines = await window.api.ocrRecognize(png, c.langs);
+          return { png: [...png], lines };
+        } catch (err) {
+          return { png: [...png], error: String(err && err.message || err) };
+        }
+      }));
+      return { out, ms: Math.round(performance.now() - started), workers: (await window.api.ocrStatus()).workers };
+    }, ocrCases);
+    console.log(`  (page OCR: ${ocrCases.length} images in ${webOcr.ms} ms on up to ${webOcr.workers} browser workers)`);
+    const { Ocr } = require('../../src/main/ocr');
+    const nodeOcr = new Ocr({ bundledDir: path.join(__dirname, '..', '..', 'assets', 'ocr'), maxWorkers: 1 });
+    try {
+      for (const [k, c] of ocrCases.entries()) {
+        const got = webOcr.out[k];
+        const texts = (got.lines || []).map((l) => l.text);
+        check(`ocr: the page reads ${c.name}`, !got.error && JSON.stringify(texts) === JSON.stringify(c.want), got.error || JSON.stringify(texts));
+        let desktop;
+        try {
+          desktop = await nodeOcr.recognize(Uint8Array.from(got.png), c.langs);
+        } catch (err) {
+          desktop = String(err && err.message || err);
+        }
+        // Same image, same models: text, confidences, boxes and baselines match exactly.
+        const same = !got.error && JSON.stringify(got.lines) === JSON.stringify(desktop);
+        check(`ocr: ${c.name} gives identical lines, words and boxes on the browser and the desktop engine`, same,
+          same ? `${desktop.length} lines, ${desktop.reduce((n, l) => n + l.words.length, 0)} words`
+            : JSON.stringify({ web: got.lines && got.lines[0], desktop: Array.isArray(desktop) ? desktop[0] : desktop }));
+      }
+    } finally {
+      await nodeOcr.stop();
+    }
+    // The page checked the English model above; a reader that now fetches a
+    // changed copy must refuse it, not read with it. Fixed again, it recovers.
+    const { OCR_DATA_ERROR } = require('../../src/shared/ocr-errors');
+    const enPng = webOcr.out[2].png;
+    changedFiles.add('eng.traineddata.gz');
+    const changedModel = await ed((png) => window.api.ocrRecognize(Uint8Array.from(png), ['eng', 'rus'])
+      .then((lines) => ({ lines }), (err) => ({ error: String(err && err.message || err) })), enPng);
+    check('ocr: a reader that fetches a changed model refuses it with the data error',
+      changedModel.error === OCR_DATA_ERROR, JSON.stringify(changedModel).slice(0, 200));
+    changedFiles.clear();
+    const recovered = await ed(async (png) => {
+      const st = await window.api.ocrStatus();
+      const lines = await window.api.ocrRecognize(Uint8Array.from(png), ['eng', 'rus']).catch((err) => String(err && err.message || err));
+      return { installed: st.installed, texts: Array.isArray(lines) ? lines.map((l) => l.text) : lines };
+    }, enPng);
+    check('ocr: after the failed start the models are checked again and recognition works',
+      recovered.installed && JSON.stringify(recovered.texts) === JSON.stringify(ocrCases[2].want), JSON.stringify(recovered));
 
     // ---------- 5. Add a picture via the browser file picker ----------
     const chooserPromise = page.waitForEvent('filechooser');
@@ -795,6 +1020,9 @@ if (process.argv[2] === '--chromium-driver') {
 
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
+
+    // ---------- 10. Google Drive sync: client id, fake GIS and fake Drive ----------
+    await driveSyncSection(browser, tmp);
   } finally {
     if (session) await session.close();
     await new Promise((r) => server.close(r));

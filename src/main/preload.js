@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('api', {
   setTheme: invoke('app:setTheme'),
   onBeforeClose: (fn) => ipcRenderer.on('app:before-close', () => fn()),
   setProKey: invoke('licence:set'),
+  activatePro: invoke('licence:activate'),
+  restorePro: invoke('licence:restore'),
   onProChanged: (fn) => ipcRenderer.on('licence:changed', (_e, state) => fn(state)),
   listFonts: invoke('fonts:list'),
   addFonts: invoke('fonts:add'),

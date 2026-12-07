@@ -1,18 +1,7 @@
 'use strict';
-// Google sign-in (OAuth 2.0 for installed apps, loopback redirect + PKCE) and a
-// minimal Google Drive v3 REST client implementing the remote interface used
-// by sync.js.
-//
-// Drive layout (all inside one app folder, appProperties.snRoot=1):
-//   StudyNotes Library/
-//     PDF/                       readable PDF of every notebook   (snRole=pdf)
-//     Backups/                   daily .studynotes per notebook   (snRole=backups)
-//     Sync data (do not edit)/   the library files, same folders as on disk (snRole=sync)
-// The relative path of every file lives in appProperties (snPath, split over
-// snPath1.. if long) and is the source of truth; folders are only for people
-// looking at their Drive. Every file also carries snRole and snLib (= the root
-// folder id), so one query lists a whole area. Scope is drive.file, so the app
-// only ever sees files it created itself.
+// Google sign-in for the desktop (OAuth 2.0 for installed apps, loopback
+// redirect + PKCE) and the desktop flavour of the Drive client from
+// src/core/drive.js (Drive layout and remote interface are described there).
 //
 // Both `fetch` implementations are injected so the integrator can pass
 // Electron's net.fetch (system proxy / certificates) and tests can pass fakes.
@@ -21,24 +10,18 @@ const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
 const fsp = fs.promises;
-const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
+const {
+  DriveRemote: CoreDriveRemote, DriveError, encodePath, decodePath, AREAS, API, UPLOAD_API, MAX_TRIES,
+} = require('../core/drive');
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const API = 'https://www.googleapis.com/drive/v3';
-const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
-
-const MULTIPART_LIMIT = 5 * 1024 * 1024; // <= 5 MB: single multipart request
-const CHUNK = 8 * 1024 * 1024;           // resumable chunk; must be a multiple of 256 KiB
-const MAX_TRIES = 5;
 const EXPIRY_MARGIN_MS = 60 * 1000;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 function authError(message, code) { return Object.assign(new Error(message), { code }); }
@@ -52,13 +35,13 @@ function createPkce() {
   return { verifier, challenge };
 }
 
-function buildAuthUrl({ clientId, redirectUri, challenge, state }) {
+function buildAuthUrl({ clientId, redirectUri, challenge, state, openid = false }) {
   const u = new URL(AUTH_URL);
   u.search = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPE,
+    scope: openid ? `openid ${SCOPE}` : SCOPE,
     code_challenge: challenge,
     code_challenge_method: 'S256',
     access_type: 'offline', // we want a refresh_token
@@ -77,7 +60,7 @@ const DONE_PAGE = (msg) => `<!doctype html><meta charset="utf-8"><title>StudyNot
  * Stored object: { access_token, refresh_token, expires_at (ms epoch), email, name }
  */
 class GoogleAuth {
-  constructor({ clientId, clientSecret, tokenStore, openExternal, fetch = globalThis.fetch, timeoutMs = 5 * 60 * 1000, now = Date.now }) {
+  constructor({ clientId, clientSecret, tokenStore, openExternal, fetch = globalThis.fetch, timeoutMs = 5 * 60 * 1000, now = Date.now, openid = false }) {
     if (!clientId) throw new Error('GoogleAuth: clientId required');
     this.clientId = clientId;
     // Google issues a "secret" for desktop clients too; it is not really
@@ -88,6 +71,7 @@ class GoogleAuth {
     this.fetch = fetch;
     this.timeoutMs = timeoutMs;
     this.now = now;
+    this.openid = openid;
     this.tokens = undefined; // undefined = not loaded yet, null = signed out
     this._refreshing = null;
     this._pendingSignIn = null;
@@ -119,7 +103,7 @@ class GoogleAuth {
     const { verifier, challenge } = createPkce();
     const state = b64url(crypto.randomBytes(16));
     const { code, redirectUri } = await this._waitForCode(state, (redirectUri) =>
-      buildAuthUrl({ clientId: this.clientId, redirectUri, challenge, state }));
+      buildAuthUrl({ clientId: this.clientId, redirectUri, challenge, state, openid: this.openid }));
 
     const tok = await this._tokenRequest({
       grant_type: 'authorization_code',
@@ -207,6 +191,7 @@ class GoogleAuth {
     return {
       ...(prev || {}),
       access_token: tok.access_token,
+      id_token: tok.id_token || null,
       // Refresh responses usually omit refresh_token: keep the old one.
       refresh_token: tok.refresh_token || (prev && prev.refresh_token),
       expires_at: this.now() + (Number(tok.expires_in) || 3600) * 1000,
@@ -238,6 +223,17 @@ class GoogleAuth {
     return this._refreshing;
   }
 
+  async getIdToken() {
+    // Always refresh so clock skew cannot send a cached expired ID token and
+    // an older Drive-only grant without OpenID is detected cleanly.
+    const accessToken = await this.getAccessToken({ force: true });
+    const idToken = this.tokens?.id_token;
+    if (!idToken || this.tokens?.access_token !== accessToken) {
+      throw authError('Sign in to Google Drive again to activate Pro', 'GOOGLE_SIGN_IN');
+    }
+    return idToken;
+  }
+
   async signOut() {
     const t = await this._load();
     const token = t && (t.refresh_token || t.access_token);
@@ -259,325 +255,24 @@ class GoogleAuth {
 
 // ---------------------------------------------------------------- Drive
 
-class DriveError extends Error {
-  constructor(message, status, reason) { super(message); this.status = status; this.reason = reason; }
-}
-
-// appProperties: key + value must fit in 124 bytes (UTF-8). Long paths are
-// split over snPath, snPath1, snPath2, ... (at most ~3 KB of path).
-const PROP_BYTES = 110;
-function encodePath(p) {
-  const parts = [];
-  let cur = '';
-  for (const ch of p) { // iterate code points: never split a UTF-8 sequence
-    if (Buffer.byteLength(cur + ch) > PROP_BYTES) { parts.push(cur); cur = ''; }
-    cur += ch;
-  }
-  parts.push(cur);
-  if (parts.length > 26) throw new Error('Path too long for Drive: ' + p);
-  const props = {};
-  parts.forEach((v, i) => { props[i ? `snPath${i}` : 'snPath'] = v; });
-  return props;
-}
-function decodePath(props) {
-  if (!props || typeof props.snPath !== 'string') return null;
-  let p = props.snPath;
-  for (let i = 1; typeof props[`snPath${i}`] === 'string'; i++) p += props[`snPath${i}`];
-  return p;
-}
-
-const MIME = { '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
-const mimeOf = (p) => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
-const q = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`; // Drive query string literal
-
-class DriveRemote {
-  /**
-   * @param {object} o
-   * @param {GoogleAuth} o.auth
-   * @param {Function} [o.fetch]
-   * @param {string} [o.rootName]
-   * @param {object} [o.state]  plain object the integrator may persist; DriveRemote keeps state.rootId in it
-   * @param {Function} [o.sleep] injectable for tests
-   */
-  constructor({ auth, fetch = globalThis.fetch, rootName = 'StudyNotes Library', state = {}, sleep: sleepFn = sleep }) {
-    this.auth = auth;
-    this.fetch = fetch;
-    this.rootName = rootName;
-    this.state = state;
-    this.sleep = sleepFn;
-    this.rootId = null;
-    this.areas = null;
-    this.folderCache = new Map();
-  }
-
-  // One HTTP request with auth, 401 refresh-once and retry/backoff on 429/5xx,
-  // 403 rate limits and network errors. `body` may be a function returning a
-  // fresh body per attempt. Returns the Response (status < 400 or 308).
-  async _request(url, { method = 'GET', headers = {}, body, okStatuses = [], tries = MAX_TRIES } = {}) {
-    let refreshed = false;
-    for (let attempt = 1; ; attempt++) {
-      const token = await this.auth.getAccessToken();
-      let res;
-      try {
-        res = await this.fetch(url, {
-          method,
-          headers: { Authorization: `Bearer ${token}`, ...headers },
-          body: typeof body === 'function' ? await body() : body,
-          redirect: 'manual', // resumable uploads answer 308 "Resume Incomplete" without Location
-        });
-      } catch (err) {
-        if (attempt >= tries) throw err;
-        await this.sleep(this._backoff(attempt));
-        continue;
-      }
-      if (res.ok || okStatuses.includes(res.status)) return res;
-
-      let info = {};
-      try { info = (await res.json()).error || {}; } catch { /* non-JSON error body */ }
-      const reason = info.errors && info.errors[0] && info.errors[0].reason;
-      if (res.status === 401 && !refreshed) {
-        refreshed = true;
-        await this.auth.getAccessToken({ force: true });
-        attempt--; // the refresh retry doesn't count against the backoff budget
-        continue;
-      }
-      const retryable = res.status === 429 || res.status >= 500 ||
-        (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded/.test(reason || ''));
-      if (retryable && attempt < tries) {
-        const ra = Number(res.headers.get('retry-after'));
-        await this.sleep(ra > 0 ? Math.min(ra * 1000, 60000) : this._backoff(attempt));
-        continue;
-      }
-      const err = new DriveError(`Drive ${method} failed: ${res.status} ${info.message || res.statusText || ''}`.trim(), res.status, reason);
-      if (res.status === 401) err.code = 'AUTH_REVOKED';
-      throw err;
-    }
-  }
-
-  _backoff(attempt) { return Math.min(32000, 500 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 250); }
-
-  async _json(url, opts) { return (await this._request(url, opts)).json(); }
-
-  // Find (or create) the app's root folder and its three area folders.
-  async init() {
-    let root = null;
-    if (this.state.rootId) {
-      try {
-        const f = await this._json(`${API}/files/${encodeURIComponent(this.state.rootId)}?fields=id,trashed`);
-        if (!f.trashed) root = f.id;
-      } catch (err) { if (err.status !== 404) throw err; }
-    }
-    if (!root) {
-      const query = `mimeType = '${FOLDER_MIME}' and appProperties has { key='snRoot' and value='1' } and trashed = false`;
-      const found = await this._json(`${API}/files?${new URLSearchParams({ q: query, orderBy: 'createdTime', pageSize: '10', fields: 'files(id,name)', spaces: 'drive' })}`);
-      root = found.files && found.files.length
-        ? found.files[0].id // oldest wins if two devices raced
-        : (await this._createFolder(this.rootName, null, { snRoot: '1' })).id;
-    }
-    // Folders are looked up again on every sync: the user (or the other PC)
-    // may have deleted or trashed some, and new files must never go there.
-    this.folderCache = new Map();
-    this.areas = null;
-    this.rootId = root;
-    this.state.rootId = root;
-    if (!this.areas) {
-      this.areas = {};
-      for (const [role, name] of Object.entries(AREAS)) {
-        const query = `${q(root)} in parents and mimeType = '${FOLDER_MIME}' and appProperties has { key='snRole' and value=${q(role)} } and trashed = false`;
-        const found = await this._json(`${API}/files?${new URLSearchParams({ q: query, orderBy: 'createdTime', pageSize: '10', fields: 'files(id)', spaces: 'drive' })}`);
-        this.areas[role] = found.files && found.files.length ? found.files[0].id : (await this._createFolder(name, root, { snRole: role, snLib: root })).id;
-      }
-    }
-    return this.rootId;
-  }
-
-  async _createFolder(name, parent, appProperties) {
-    return this._json(`${API}/files?fields=id`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify({ name, mimeType: FOLDER_MIME, ...(parent ? { parents: [parent] } : {}), ...(appProperties ? { appProperties } : {}) }),
-    });
-  }
-
-  // Folder for a '/'-separated directory inside an area, created on demand.
-  async folderFor(role, relDir) {
-    if (!this.areas) await this.init();
-    if (!relDir || relDir === '.') return this.areas[role];
-    const key = role + '|' + relDir;
-    if (!this.folderCache.has(key)) {
-      this.folderCache.set(key, (async () => {
-        const parentDir = relDir.includes('/') ? relDir.slice(0, relDir.lastIndexOf('/')) : '';
-        const parent = await this.folderFor(role, parentDir);
-        const name = relDir.slice(relDir.lastIndexOf('/') + 1);
-        const query = `${q(parent)} in parents and name = ${q(name)} and mimeType = '${FOLDER_MIME}' and trashed = false`;
-        const found = await this._json(`${API}/files?${new URLSearchParams({ q: query, pageSize: '10', fields: 'files(id)', spaces: 'drive' })}`);
-        return found.files && found.files.length ? found.files[0].id : (await this._createFolder(name, parent, { snLib: this.rootId })).id;
-      })().catch((err) => { this.folderCache.delete(key); throw err; }));
-    }
-    return this.folderCache.get(key);
-  }
-
-  // All files of one area: [{ id, path, md5, size, modifiedTime, props }].
-  async _listArea(role) {
-    const out = [];
-    let pageToken;
-    do {
-      const params = new URLSearchParams({
-        q: `appProperties has { key='snLib' and value=${q(this.rootId)} } and appProperties has { key='snRole' and value=${q(role)} } and mimeType != '${FOLDER_MIME}' and trashed = false`,
-        pageSize: '1000',
-        fields: 'nextPageToken, files(id,name,md5Checksum,size,modifiedTime,appProperties)',
-        spaces: 'drive',
-      });
-      if (pageToken) params.set('pageToken', pageToken);
-      const page = await this._json(`${API}/files?${params}`);
-      for (const f of page.files || []) {
-        const p = decodePath(f.appProperties);
-        if (!p) continue;
-        out.push({ id: f.id, path: p, md5: f.md5Checksum || null, size: Number(f.size) || 0, modifiedTime: f.modifiedTime, props: f.appProperties || {} });
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    return out;
-  }
-
-  async list() {
-    if (!this.areas) await this.init();
-    await this._migrateFlat();
-    return (await this._listArea('sync')).map(({ props, ...f }) => f);
-  }
-
-  // Version 1.2 kept every file flat in the root folder: move those into
-  // "Sync data/<folders>" once (same file ids, so the sync state stays valid).
-  async _migrateFlat() {
-    if (this.migrated) return;
-    let pageToken;
-    do {
-      const params = new URLSearchParams({
-        q: `${q(this.rootId)} in parents and mimeType != '${FOLDER_MIME}' and trashed = false`,
-        pageSize: '1000', fields: 'nextPageToken, files(id,appProperties)', spaces: 'drive',
-      });
-      if (pageToken) params.set('pageToken', pageToken);
-      const page = await this._json(`${API}/files?${params}`);
-      for (const f of page.files || []) {
-        const p = decodePath(f.appProperties);
-        if (!p || (f.appProperties && f.appProperties.snRole)) continue;
-        const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
-        const folder = await this.folderFor('sync', dir);
-        await this._json(`${API}/files/${encodeURIComponent(f.id)}?${new URLSearchParams({ addParents: folder, removeParents: this.rootId, fields: 'id' })}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-          body: JSON.stringify({ appProperties: { snRole: 'sync', snLib: this.rootId } }),
-        });
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    this.migrated = true;
-  }
-
-  // ---- PDF / Backups areas (files that only go up, never down)
-  listOutputs(role) { return this._listArea(role); }
-
-  // Create or replace one file in an area. `id` = existing file to replace.
-  async putOutput(role, relPath, src, { id = null, props = {} } = {}) {
-    return this._send(id, relPath, src, role, props);
-  }
-
-  upload(relPath, src) { return this._send(null, relPath, src); }
-  update(id, relPath, src) { return this._send(id, relPath, src); }
-
-  // src: Buffer or absolute file path. Create (id=null) or replace content.
-  async _send(id, relPath, src, role = 'sync', props = {}) {
-    if (!this.areas) await this.init();
-    const size = Buffer.isBuffer(src) ? src.length : (await fsp.stat(src)).size;
-    const meta = {
-      name: path.posix.basename(relPath),
-      appProperties: { ...encodePath(relPath), snRole: role, snLib: this.rootId, ...props },
-      mimeType: mimeOf(relPath),
+// The Drive client itself lives in src/core/drive.js (shared with the web
+// build). The desktop adds absolute file paths as upload sources (read in
+// chunks, never whole), streamed downloads and text recognition.
+class DriveRemote extends CoreDriveRemote {
+  async _sourceSize(src) { return src instanceof Uint8Array ? src.length : (await fsp.stat(src)).size; }
+  async _readSource(src) { return src instanceof Uint8Array ? src : fsp.readFile(src); }
+  async _openSource(src) {
+    if (src instanceof Uint8Array) return super._openSource(src);
+    const fh = await fsp.open(src, 'r');
+    return {
+      read: async (offset, len) => {
+        const chunk = Buffer.alloc(len);
+        const { bytesRead } = await fh.read(chunk, 0, len, offset);
+        if (bytesRead !== len) throw new Error('File changed while uploading');
+        return chunk;
+      },
+      close: () => fh.close(),
     };
-    if (!id) meta.parents = [await this.folderFor(role, relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '')];
-    const base = id ? `${UPLOAD_API}/files/${encodeURIComponent(id)}` : `${UPLOAD_API}/files`;
-    const method = id ? 'PATCH' : 'POST';
-    const f = size <= MULTIPART_LIMIT
-      ? await this._multipart(base, method, meta, Buffer.isBuffer(src) ? src : await fsp.readFile(src))
-      : await this._resumable(base, method, meta, src, size);
-    return { id: f.id, md5: f.md5Checksum || null };
-  }
-
-  async _multipart(base, method, meta, bytes) {
-    const boundary = 'sn' + crypto.randomBytes(12).toString('hex');
-    const body = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
-        `--${boundary}\r\nContent-Type: ${meta.mimeType}\r\n\r\n`),
-      bytes,
-      Buffer.from(`\r\n--${boundary}--\r\n`),
-    ]);
-    return this._json(`${base}?uploadType=multipart&fields=id,md5Checksum`, {
-      method,
-      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body,
-    });
-  }
-
-  // Resumable upload: open a session, then PUT 8 MB chunks read from disk
-  // (never the whole file in memory). After a failed chunk we ask the server
-  // how much it has (Content-Range: bytes */total) and continue from there.
-  async _resumable(base, method, meta, src, size) {
-    const start = await this._request(`${base}?uploadType=resumable&fields=id,md5Checksum`, {
-      method,
-      headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': meta.mimeType, 'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify(meta),
-    });
-    const session = start.headers.get('location');
-    if (!session) throw new DriveError('Drive did not return an upload session', start.status);
-
-    const fh = Buffer.isBuffer(src) ? null : await fsp.open(src, 'r');
-    try {
-      let offset = 0;
-      let failures = 0;
-      while (true) {
-        const len = Math.min(CHUNK, size - offset);
-        let chunk;
-        if (fh) {
-          chunk = Buffer.alloc(len);
-          const { bytesRead } = await fh.read(chunk, 0, len, offset);
-          if (bytesRead !== len) throw new Error('File changed while uploading');
-        } else {
-          chunk = src.subarray(offset, offset + len);
-        }
-        let res;
-        try {
-          // The session URI carries its own auth; a token header is harmless.
-          res = await this._request(session, {
-            method: 'PUT',
-            headers: { 'Content-Range': `bytes ${offset}-${offset + len - 1}/${size}`, 'Content-Type': meta.mimeType },
-            body: chunk,
-            okStatuses: [308],
-            tries: 1, // don't blindly resend a chunk: ask the server what it has instead
-          });
-        } catch (err) {
-          if (err.status === 404 || err.status === 410 || ++failures >= MAX_TRIES) throw err; // session expired
-          await this.sleep(this._backoff(failures));
-          offset = await this._resumeOffset(session, size);
-          if (offset === size) return this._finalize(session, size);
-          continue;
-        }
-        if (res.status !== 308) return res.json(); // 200/201: upload complete
-        offset = rangeEnd(res.headers.get('range'));
-      }
-    } finally {
-      if (fh) await fh.close();
-    }
-  }
-
-  async _resumeOffset(session, size) {
-    const res = await this._request(session, { method: 'PUT', headers: { 'Content-Range': `bytes */${size}` }, okStatuses: [308] });
-    return res.status === 308 ? rangeEnd(res.headers.get('range')) : size;
-  }
-
-  async _finalize(session, size) {
-    const res = await this._request(session, { method: 'PUT', headers: { 'Content-Range': `bytes */${size}` }, okStatuses: [308] });
-    if (res.status === 308) throw new DriveError('Upload incomplete', 308);
-    return res.json();
   }
 
   /**
@@ -587,15 +282,10 @@ class DriveRemote {
    */
   async ocrImage(bytes, mimeType = 'image/png', lang = '') {
     const meta = { name: 'StudyNotes text recognition (temporary)', mimeType: 'application/vnd.google-apps.document', appProperties: { snOcr: '1' } };
-    const boundary = 'sn' + crypto.randomBytes(12).toString('hex');
-    const body = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`),
-      Buffer.from(bytes),
-      Buffer.from(`\r\n--${boundary}--\r\n`),
-    ]);
+    const { body, contentType } = this._multipartBody(meta, mimeType, Buffer.from(bytes));
     const q = new URLSearchParams({ uploadType: 'multipart', fields: 'id', ...(lang ? { ocrLanguage: lang } : {}) });
     // (one try: a retry after a lost answer would leave an unknown doc behind)
-    const { id } = await this._json(`${UPLOAD_API}/files?${q}`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body, tries: 1 });
+    const { id } = await this._json(`${UPLOAD_API}/files?${q}`, { method: 'POST', headers: { 'Content-Type': contentType }, body, tries: 1 });
     try {
       const res = await this._request(`${API}/files/${encodeURIComponent(id)}/export?mimeType=text%2Fplain`);
       // (Google's export starts with a separator line "________________"
@@ -614,8 +304,7 @@ class DriveRemote {
   }
 
   async download(id) {
-    const res = await this._request(`${API}/files/${encodeURIComponent(id)}?alt=media`);
-    return Buffer.from(await res.arrayBuffer());
+    return Buffer.from(await super.download(id));
   }
 
   // Stream to disk (for big PDFs). The caller (sync.js) passes a temp path and renames.
@@ -631,50 +320,6 @@ class DriveRemote {
       }
     }
   }
-
-  // Move to Drive's trash (recoverable for 30 days), never a permanent delete.
-  // `relPath` (optional) lets cleanup() remove folders that became empty.
-  async remove(id, relPath, role = 'sync') {
-    if (relPath && relPath.includes('/')) (this.emptied ||= new Set()).add(role + '|' + relPath.slice(0, relPath.lastIndexOf('/')));
-    try {
-      await this._request(`${API}/files/${encodeURIComponent(id)}?fields=id`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-        body: JSON.stringify({ trashed: true }),
-      });
-    } catch (err) {
-      if (err.status !== 404) throw err; // already gone: fine
-    }
-  }
-
-  // Trash folders that became empty after removals (deepest first; never an area folder).
-  async cleanup() {
-    const keys = [...(this.emptied || [])].sort((a, b) => b.split('/').length - a.split('/').length);
-    this.emptied = new Set();
-    const seen = new Set();
-    for (let key of keys) {
-      while (key && !seen.has(key)) {
-        seen.add(key);
-        const [role, dir] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
-        if (!dir) break;
-        const id = await this.folderFor(role, dir);
-        const kids = await this._json(`${API}/files?${new URLSearchParams({ q: `${q(id)} in parents and trashed = false`, pageSize: '1', fields: 'files(id)', spaces: 'drive' })}`);
-        if (kids.files && kids.files.length) break;
-        await this.remove(id);
-        this.folderCache.delete(key);
-        key = dir.includes('/') ? role + '|' + dir.slice(0, dir.lastIndexOf('/')) : null;
-      }
-    }
-  }
-}
-
-// Folder names shown in Drive for the three areas.
-const AREAS = { sync: 'Sync data (do not edit)', pdf: 'PDF', backups: 'Backups' };
-
-// "Range: bytes=0-8388607" -> next offset 8388608 (no header = nothing received).
-function rangeEnd(range) {
-  const m = /bytes=\d+-(\d+)/.exec(range || '');
-  return m ? Number(m[1]) + 1 : 0;
 }
 
 module.exports = { GoogleAuth, DriveRemote, DriveError, createPkce, buildAuthUrl, encodePath, decodePath, SCOPE, AREAS };

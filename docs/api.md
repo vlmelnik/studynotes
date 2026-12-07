@@ -85,19 +85,21 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `cloudInfo` | none | `{ configured, ownClient, account, status, auto }` | Returns the sync set-up, the signed-in account and the current status. | needed |
-| `cloudConfigure` | `cfg` (Drive settings) | same as `cloudInfo` | Saves the Drive settings and re-arms the sync timer. | needed |
-| `cloudSignIn` | none | `{ account, info }` | Signs in to Google through the browser. | needed |
-| `cloudSignOut` | none | same as `cloudInfo` | Signs out, deletes the stored token and the sync state. | needed |
+| `cloudInfo` | none | `{ configured, ownClient, account, status, auto }`; the web build adds `ownClientSupported: false`, `licence: false` and `signInHint` | Returns the sync set-up, the signed-in account and the current status. | needed |
+| `cloudConfigure` | `cfg` (Drive settings) | same as `cloudInfo` | Saves the Drive settings and re-arms the sync timer. On web only `auto` applies. | needed |
+| `cloudSignIn` | none | `{ account, info }` | Signs in to Google through the browser. On web, Google Identity Services opens a pop-up; call it from a click. | needed |
+| `cloudSignOut` | none | same as `cloudInfo` | Signs out, deletes the stored token and the sync state. On web the token was only in memory. | needed |
 | `cloudSync` | `opts` | sync result | Runs a sync; a call during a running sync queues one more run. | needed |
 | `cloudOpenNotebooks` | `list` (array of `rel`) | nothing | Tells the sync which notebooks are open in the editor. | needed |
+
+In the web build these methods work only when it was built with a Google client id (see [web-sync.md](web-sync.md)); otherwise `capabilities.driveSync` is false and they reject as not supported.
 
 ## Recognition (OCR, handwriting, spelling)
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `ocrStatus` | none | `{ installed, langs, workers, files }` | Reports which recognition languages are available. | later |
-| `ocrRecognize` | `image`, `langs` | recognition result (lines and words) | Reads text from an image with the built-in recognizer. | later |
+| `ocrStatus` | none | `{ installed, langs, workers, files }` | Reports which recognition languages passed their model check (desktop and web). | later |
+| `ocrRecognize` | `image`, `langs` | recognition result (lines and words) | Reads text from an image with the built-in recognizer: Node worker threads on desktop, browser workers on web. | later |
 | `ocrGoogle` | `images`, `lang` | recognition result | Reads text from images with Google Drive's text recognition (one call at a time). | later |
 | `readOcr` | `rel`, `src` | stored recognition data or `null` | Reads the saved text recognition result of one source. | later |
 | `writeOcr` | `rel`, `data`, `src` | nothing | Stores the text recognition result of one source. | later |
@@ -151,8 +153,10 @@ back into the PDF file itself.
 | `clipboardFiles` | none | list of `{ kind, path, name, bytes? }` | Returns image and PDF files copied in the file manager. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
 | `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
-| `setProKey` | `key` | `{ pro, reason, name?, expires? }` | Saves a StudyNotes Pro key and returns what it unlocks (checked offline). | desktop-only |
-| `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after a key is saved or removed. | desktop-only |
+| `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |
+| `activatePro` | `key, transfer?, useGoogle?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates for this computer by default. Pass true for useGoogle to link the signed-in account, or true for transfer to move an eligible activation. An empty key clears the local activation. Requires agreement acceptance. The transfer date is in epoch milliseconds. | desktop-only |
+| `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. Requires agreement acceptance. | desktop-only |
+| `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after activation, removal or a revocation list changes the local state. | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
 | `removeFont` | `file` | file names | Deletes one of the user's fonts. | desktop-only |

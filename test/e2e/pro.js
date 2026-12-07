@@ -1,31 +1,77 @@
-// StudyNotes Pro: without a key the free features (a stable version), a key
-// signed by StudyNotes turns Pro on, a wrong key is refused; test builds open all.
+// StudyNotes Pro: stable builds need a valid key and online activation.
 // Keys here are signed with a test pair (development builds only accept it).
 // usage: node test/e2e/pro.js (Linux: xvfb-run -a -s "-screen 0 1600x1000x24" ...)
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
+const { PRO_FEATURES } = require('../../src/shared/pro-features');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
+const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
 
 (async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = publicKey.export({ type: 'spki', format: 'pem' });
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
-  const env = { STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub, STUDYNOTES_SPEECH_FAKE: '1' };
+  const activation = crypto.generateKeyPairSync('ed25519');
+  const key = makeKey(priv, { name: 'Example licensee' });
+  let response = 'offline';
+  let revocations = { version: 0, revoked: [], superseded: [] };
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    requests.push(req.url);
+    const json = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    if (response === 'offline') return json(503, { code: 'offline' });
+    if (req.url === '/v1/licence/revoked') return json(200, revocations);
+    if (req.method !== 'POST' || req.url !== '/v1/licence/activate') return json(404, {});
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const posted = JSON.parse(body);
+    const der = Buffer.from(posted.publicKey, 'base64url');
+    const deviceKey = crypto.createPublicKey({ key: der, type: 'spki', format: 'der' });
+    if (!verify(posted.key, pub) || posted.device !== hash(der) || posted.idToken ||
+        !crypto.verify(null, proofMessage('activate', posted), deviceKey, Buffer.from(posted.signature, 'base64url'))) {
+      return json(400, { code: 'invalid_key' });
+    }
+    if (response === 'cooldown') return json(409, { code: 'in_use', canTransfer: false, transferAt: Date.now() + 86400000 });
+    if (response === 'move' && !posted.transfer) return json(409, { code: 'in_use', canTransfer: true, transferAt: Date.now() });
+    const data = Buffer.from(JSON.stringify({ v: 1, keyId: keyId(posted.key), device: posted.device, issued: Date.now(), gen: 1 })).toString('base64url');
+    const token = data + '.' + crypto.sign(null, Buffer.from(data), activation.privateKey).toString('base64url');
+    json(200, { token, accountBound: false });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const env = {
+    STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub,
+    STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY: activation.publicKey.export({ type: 'spki', format: 'pem' }),
+    STUDYNOTES_LICENCE_SERVER_URL: 'http://127.0.0.1:' + server.address().port, STUDYNOTES_SPEECH_FAKE: '1',
+  };
   let tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));
   fs.mkdirSync(path.join(tmp, 'u'));
-  fs.writeFileSync(path.join(tmp, 'u', 'config.json'), JSON.stringify({
-    settings: { extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
+  const configFile = path.join(tmp, 'u', 'config.json');
+  fs.writeFileSync(configFile, JSON.stringify({
+    settings: { proKey: key, extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
   }));
   let { app, win, ed } = await launch({
     tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
-    check('a stable version without a key: no Pro', (await ed(() => window.__app.info.pro)).pro === false);
+    check('a saved key from an earlier version does not unlock Pro without activation',
+      (await ed(() => window.__app.info.pro)).reason === 'activation_required');
+    const gated = await ed(async k => Promise.all([window.api.activatePro(k), window.api.restorePro()]), key);
+    check('activation and restore require agreement acceptance before any licence request',
+      gated.every(r => r.code === 'agreement') && requests.length === 0);
+    await ed(async () => {
+      await window.api.setSettings({ agreement: 1 });
+      window.__app.settings.agreement = 1;
+    });
     // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
@@ -44,9 +90,36 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     await win.locator('.ai-btn').click();
     const settings = win.getByRole('dialog', { name: 'Settings' });
     const getPro = settings.getByRole('button', { name: 'Get StudyNotes Pro' });
+    await win.emulateMedia({ reducedMotion: 'no-preference' });
+    const proWindow = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
+    const proTab = settings.locator('.settings-tab[data-key=pro]');
+    const unlock = win.getByRole('dialog', { name: 'Pro is unlocked', exact: true });
+    const animation = (selector) => unlock.locator(selector).evaluate((el) => getComputedStyle(el).animationName);
     check('without Pro the notebook button opens the locked AI settings', await getPro.isVisible() &&
       await settings.getByText('The AI assistant is part of StudyNotes Pro', { exact: true }).isVisible() &&
       await settings.getByRole('switch').count() === 0);
+    await proTab.click();
+    const appSize = win.viewportSize();
+    const showcaseSize = await proWindow.boundingBox();
+    check('the Pro tab opens a full-window showcase', showcaseSize?.x === 0 && showcaseSize?.y === 0 &&
+      showcaseSize.width === appSize.width && showcaseSize.height === appSize.height);
+    const rows = proWindow.locator('.pro-feature');
+    check('the showcase lists every Pro feature with its description and icon',
+      await rows.count() === PRO_FEATURES.length &&
+      (await Promise.all(PRO_FEATURES.map(async (f, i) => {
+        const row = rows.nth(i);
+        return await row.getByText(f.name, { exact: true }).isVisible() &&
+          await row.getByText(f.what, { exact: true }).isVisible() &&
+          await row.locator('.pro-tile svg path, .pro-tile svg rect').count() > 0;
+      }))).every(Boolean));
+    check('the free showcase shows a lock in every row', await proWindow.locator('.pro-lock').count() === PRO_FEATURES.length &&
+      await proWindow.locator('.pro-check').count() === 0);
+    await ed(() => window.__app.showAbout());
+    await win.getByRole('dialog', { name: 'About StudyNotes', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+    check('a later modal opens above Pro and can be dismissed independently', await proWindow.isVisible());
+    await win.keyboard.press('Escape');
+    check('Escape closes the showcase and returns focus to the Pro tab', !await proWindow.isVisible() &&
+      await proTab.evaluate((el) => el === document.activeElement));
     await settings.getByRole('button', { name: 'What does it do?' }).click({ timeout: 5000 });
     check('AI settings opens the assistant topic in the guide',
       await settings.locator('.guide-detail[data-id="ai"]').getByText(/Ask about your notes/).isVisible());
@@ -74,6 +147,9 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       return [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
     }, what);
     check('without Pro dictation says it is Pro', /Speech to text – part of StudyNotes Pro/.test(await gate('mic')));
+    await win.locator('.toast-action', { hasText: 'Get StudyNotes Pro' }).click();
+    check('a locked notebook feature opens the same showcase', await proWindow.isVisible());
+    await proWindow.getByRole('button', { name: 'Close', exact: true }).click();
     check('without Pro "Make text editable" says it is Pro', /Editable scans – part of StudyNotes Pro/.test(await gate('editable')));
     check('without Pro "Remove background" says it is Pro', /Remove background – part of StudyNotes Pro/.test(await gate('bg')));
     check('without Pro "Handwriting becomes text" stays off', /Handwriting becomes text – part/.test(await gate('ink')) && !(await ed(() => window.__app.active.liveInk.on)));
@@ -85,22 +161,59 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('every add-on is locked without Pro', await invite.isVisible() &&
       await win.locator('.addon').count() === 4 && await win.locator('.addon .pro-tag').count() === 4 &&
       await win.locator('.addon input:enabled').count() === 0);
+    await getPro.click();
+    check('the locked add-ons open the same showcase', await proWindow.isVisible());
+    await win.keyboard.press('Escape');
     await win.locator('.settings-tab[data-key=ai]').click();
     await getPro.click();
+    check('the locked AI settings open the same showcase', await proWindow.isVisible());
+    await proWindow.getByRole('button', { name: 'I have a key', exact: true }).click();
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
+    check('key entry reuses the existing Settings dialog and focuses the field', await settings.count() === 1 &&
+      await field.evaluate((el) => el === document.activeElement));
     const hint = () => field.locator('xpath=ancestor::div[contains(@class,"field")]').locator('.pro-status').textContent();
-    check('Settings says what works without a key', /Without a key/.test(await hint()), await hint());
+    check('Settings explains that the saved key needs activation', /Activate your key/.test(await hint()), await hint());
     await field.fill(makeKey(crypto.generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { name: 'Forged' }));
-    await win.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.waitForTimeout(300);
+    const activate = win.getByRole('button', { name: 'Activate', exact: true });
+    await activate.click();
+    await win.getByText('the key is not signed by StudyNotes', { exact: true }).waitFor();
     check('a key from another key pair is refused', /not signed/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === false, await hint());
-    const key = makeKey(priv, { name: 'Beta tester' });
     await field.fill(key.slice(0, 30) + '\n' + key.slice(30));
-    await win.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.waitForTimeout(300);
-    check('a StudyNotes key turns Pro on (copied with a line break too)', /Pro is on – Beta tester/.test(await hint()) && (await ed(() => window.__app.info.pro)).pro === true, await hint());
+    await activate.click();
+    await win.getByText('Activation is unavailable. Check your connection and try again.').waitFor();
+    check('a valid key alone cannot activate offline', (await ed(() => window.__app.info.pro)).pro === false);
+    response = 'cooldown';
+    await activate.click();
+    await win.getByText(/This computer looks new to StudyNotes Pro. You can move Pro on/).waitFor();
+    const move = win.getByRole('button', { name: 'Move Pro to this computer' });
+    check('a locked transfer shows a date and no move button', !await move.isVisible());
+    response = 'move';
+    await activate.click();
+    await move.click();
+    const activated = win.getByText('Activated on this computer', { exact: true });
+    await activated.waitFor();
+    check('moving an eligible key activates this computer', (await ed(() => window.__app.info.pro)).pro === true);
     for (const section of ['ai', 'addons']) {
+      if (section === 'ai') {
+        await unlock.waitFor();
+        check('activation plays the seal and staggered row unlock', await animation('.pro-logo') === 'pro-seal' &&
+          await animation('.pro-feature >> nth=0') === 'pro-lit' &&
+          await animation('.pro-lock >> nth=0') === 'pro-unlock' &&
+          await unlock.locator('.pro-lock').first().evaluate((el) => getComputedStyle(el).animationDelay) !==
+            await unlock.locator('.pro-lock').last().evaluate((el) => getComputedStyle(el).animationDelay));
+        await win.keyboard.press('Escape');
+        check('Escape dismisses the unlock animation', !await unlock.isVisible());
+        check('dismissing the unlock animation returns focus to Settings',
+          await settings.evaluate((el) => el.contains(document.activeElement)));
+        await proTab.click();
+        check('the active showcase shows checks and the licensee', await proWindow.getByText('Pro is active', { exact: true }).isVisible() &&
+          !!(await proWindow.locator('.pro-licensee').textContent()).trim() &&
+          await proWindow.locator('.pro-check').count() === PRO_FEATURES.length &&
+          await proWindow.locator('.pro-lock').count() === 0 &&
+          await proWindow.getByRole('button', { name: 'Get StudyNotes Pro' }).count() === 0);
+        await proWindow.getByRole('button', { name: 'Close', exact: true }).click();
+      }
       await win.locator(`.settings-tab[data-key=${section}]`).click();
       check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());
     }
@@ -123,7 +236,7 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     check('activating Pro unlocks the mic in the already-open study bar', started);
     await ed(() => window.__app.showSettings('about'));
     await field.fill('');
-    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+    await activate.click();
     await win.getByText('Without a key: the free features.', { exact: true }).waitFor();
     check('removing Pro stops the study-bar recording', started && await recording.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false));
     check('removing Pro relocks the transcription IPC', /part of StudyNotes Pro/.test(await transcribe()));
@@ -150,13 +263,71 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
       await ed(() => window.api.speechDownload('base').catch((err) => err.message))));
     await settings.locator('.settings-tab[data-key=about]').click();
     await field.fill(key);
-    await settings.getByRole('button', { name: 'Apply', exact: true }).click();
-    await win.getByText('StudyNotes Pro is on – Beta tester', { exact: true }).waitFor();
+    response = 'ok';
+    await activate.click();
+    await activated.waitFor();
     await app.close();
-    // after a restart the key is still there
+    // Both the original key and the signed local token survive a restart.
+    response = 'offline';
     ({ app, win, ed } = await launch({ tmp, env }));
     await win.waitForFunction(() => document.querySelector('.library'));
-    check('after a restart Pro stays on', (await ed(() => window.__app.info.pro)).pro === true);
+    check('Pro stays on after an offline restart', (await ed(() => window.__app.info.pro)).pro === true);
+    const unlockFor = (page) => page.getByRole('dialog', { name: 'Pro is unlocked', exact: true });
+    check('an activated key does not replay the unlock on restart', !await unlockFor(win).isVisible());
+    await app.close();
+    const expireRevocationCheck = () => {
+      const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+      config.lastLicenceCheck = 0;
+      fs.writeFileSync(configFile, JSON.stringify(config));
+    };
+    expireRevocationCheck();
+    revocations = { version: 1, revoked: [], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    let updated = false;
+    for (let attempt = 0; attempt < 50 && !updated; attempt++) {
+      await delay(100);
+      updated = JSON.parse(fs.readFileSync(configFile, 'utf8')).licenceRevocations?.version === 1;
+    }
+    check('a completed daily check without revocation keeps Pro on without showing the unlock',
+      updated && (await ed(() => window.__app.info.pro)).pro && !await unlockFor(win).isVisible());
+    await app.close();
+    expireRevocationCheck();
+    revocations = { version: 2, revoked: [keyId(key)], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    await win.waitForFunction(() => window.__app.info.pro.reason === 'revoked');
+    check('the agreed daily check revokes the active token in the running app', requests.includes('/v1/licence/revoked'));
+    await app.close();
+    response = 'offline';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    check('the last known revocation still applies offline', (await ed(() => window.__app.info.pro)).reason === 'revoked');
+    await ed(() => {
+      window.__testApi.stub('cloud:info', () => ({ account: { email: 'demo@example.com' } }));
+      window.__testApi.stub('licence:restore', () => ({ state: { pro: true, reason: 'key', accountBound: true, name: 'Example licensee' } }));
+      window.__app.showSettings('about');
+    });
+    await win.getByRole('button', { name: 'Restore Pro with Google', exact: true }).click();
+    const restoredUnlock = unlockFor(win);
+    await restoredUnlock.waitFor();
+    check('a successful Google restore shows the unlock', await restoredUnlock.isVisible());
+    await win.keyboard.press('Escape');
+    await restoredUnlock.waitFor({ state: 'hidden' });
+    check('dismissing the restored unlock keeps focus in Settings', await win.getByRole('dialog', { name: 'Settings' })
+      .evaluate((el) => el.contains(document.activeElement)));
+    await app.close();
+    // Unrevoking on the server unlocks Pro on explicit activation even within the 24h cache window.
+    revocations = { version: 3, revoked: [], superseded: [] };
+    response = 'ok';
+    ({ app, win, ed } = await launch({ tmp, env }));
+    await win.waitForFunction(() => document.querySelector('.library'));
+    check('stale local revocation stays active until explicit activation refreshes it',
+      (await ed(() => window.__app.info.pro)).reason === 'revoked');
+    await ed(() => window.__app.showSettings('about'));
+    await win.getByRole('button', { name: 'Activate', exact: true }).click();
+    await win.getByText('Activated on this computer', { exact: true }).waitFor();
+    check('explicit activation force-refreshes a stale revocation snapshot after unrevoke',
+      (await ed(() => window.__app.info.pro)).pro === true);
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
     // a test build: everything open without a key
@@ -166,8 +337,27 @@ const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
     const p = await ed(() => window.__app.info.pro);
     check('a test build (1.9.0-beta.6) opens everything without a key', p.pro === true && p.reason === 'test build', JSON.stringify(p));
     check('a test build can transcribe without a key', /^fake transcript/.test(await transcribe()));
+
+    const reducedUnlock = win.getByRole('dialog', { name: 'Pro is unlocked', exact: true });
+    check('an already-active licence does not play the unlock animation on startup', !await reducedUnlock.isVisible());
+    await win.emulateMedia({ reducedMotion: 'reduce' });
+    // Exercise the same renderer notifications in a test build, without changing its saved licence.
+    await app.evaluate(({ BrowserWindow }, active) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0];
+      webContents.send('licence:changed', { pro: false, reason: 'no key' });
+      webContents.send('licence:changed', active);
+    }, p);
+    await reducedUnlock.waitFor();
+    const start = reducedUnlock.getByRole('button', { name: 'Start using Pro' });
+    check('reduced motion presents the final unlock state immediately',
+      await start.isVisible() && await reducedUnlock.locator('.pro-lock:visible').count() === 0 &&
+      await reducedUnlock.locator('.pro-check:visible').count() === PRO_FEATURES.length &&
+      await reducedUnlock.evaluate((el) => el.getAnimations({ subtree: true }).length === 0));
+    await start.click();
+    check('Start using Pro dismisses the unlock window', !await reducedUnlock.isVisible());
   } finally {
     await app.close().catch(() => {});
+    server.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   finish(errors);
