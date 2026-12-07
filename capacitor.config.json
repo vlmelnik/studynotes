@@ -1,0 +1,17 @@
+{
+  "appId": "io.github.vlmelnik.studynotes",
+  "appName": "StudyNotes",
+  "webDir": "dist-web",
+  "loggingBehavior": "none",
+  "server": {
+    "errorPath": "webview-update.html"
+  },
+  "android": {
+    "minWebViewVersion": 119
+  },
+  "plugins": {
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

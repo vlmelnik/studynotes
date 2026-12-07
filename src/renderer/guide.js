@@ -15,7 +15,7 @@ export function guideView(app, id, openPro) {
   const entries = GUIDE_ENTRIES.filter((entry) => (
     (!CAPABILITIES[entry.id] || app.hasCap(CAPABILITIES[entry.id])) &&
     (entry.id !== 'study-capture' || app.info.platform === 'win32') &&
-    (app.info.platform !== 'web' || !DESKTOP_ONLY.has(entry.id))
+    ((app.info.platform !== 'web' && app.info.platform !== 'android') || !DESKTOP_ONLY.has(entry.id))
   ));
   const groups = [...new Set(entries.map((entry) => entry.group))];
   const field = h('input', { type: 'search', placeholder: SEARCH, 'aria-label': SEARCH, tabindex: '0' });

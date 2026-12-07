@@ -358,7 +358,7 @@ export class SearchPanel {
     const ocr = this.editor.doc.ocr?.[src];
     const partly = ocr && Object.keys(ocr.pages).length;
     if (this.ocrState) parts.push(`recognising text ${this.ocrState[0]}/${this.ocrState[1]}…`);
-    const showOcr = this.editor.app.info?.platform !== 'web' &&
+    const showOcr = this.editor.app.info?.platform !== 'web' && this.editor.app.info?.platform !== 'android' &&
       (scanned || partly || this.ocrState || (idx?.complete && Object.values(idx.pages).some((s) => !s || !String(s).trim())));
     this.ocrBtn.style.display = showOcr ? '' : 'none';
     this.ocrBtn.textContent = this.ocrState ? 'Stop' : 'Recognize text (OCR)';

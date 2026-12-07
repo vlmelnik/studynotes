@@ -170,14 +170,16 @@ export function showMenu(items, x, y, anchor, opts = {}) {
   return menu;
 }
 
-window.addEventListener('pointerdown', (e) => {
-  if (openMenu && !openMenu.contains(e.target) && !openMenu.anchor?.contains(e.target)) closeMenu();
-}, true);
-window.addEventListener('keydown', (e) => {
-  if (openMenu?.choiceKey && openMenu.choiceKey(e)) return;
-  if (e.key === 'Escape') closeMenu();
-}, true);
-window.addEventListener('blur', closeMenu);
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', (e) => {
+    if (openMenu && !openMenu.contains(e.target) && !openMenu.anchor?.contains(e.target)) closeMenu();
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    if (openMenu?.choiceKey && openMenu.choiceKey(e)) return;
+    if (e.key === 'Escape') closeMenu();
+  }, true);
+  window.addEventListener('blur', closeMenu);
+}
 
 let dropdownId = 0;
 // Settings choices share the app menu. Values are independent of translated labels.
@@ -281,7 +283,7 @@ let openModals = 0, modalIds = 0;
 // keys: Esc closes, Enter presses the main button, a click beside it closes (off: only its buttons close it)
 // focus: 'primary' puts the focus on the main button (otherwise the first field, or the dialog)
 export function modal({ title, body, actions, onClose, width, keys = true, focus }) {
-  const backdrop = h('div', { class: 'modal-backdrop' });
+  const backdrop = h('div', { class: 'modal-backdrop', dataset: keys ? null : { noEscape: '1' } });
   const titleId = `modal-title-${++modalIds}`;
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabindex: '-1', style: width ? { width: width + 'px' } : null });
   const footer = h('div', { class: 'modal-actions' });
@@ -407,8 +409,18 @@ export { encodeRel } from '../shared/lib-url.js';
 // maxWait: run at the latest this long after the first call, even if calls
 // keep coming (e.g. saving while someone writes without pausing).
 export function debounce(fn, ms, maxWait = 0) {
-  let t, first = 0;
-  const run = (...a) => { clearTimeout(t); first = 0; return fn(...a); };
+  let t = null, first = 0, inFlight = null;
+  const run = (...a) => {
+    clearTimeout(t); t = null; first = 0;
+    const res = fn(...a);
+    if (res && typeof res.then === 'function') {
+      const p = Promise.resolve(res);
+      inFlight = p;
+      const clear = () => { if (inFlight === p) inFlight = null; };
+      p.then(clear, clear);
+    }
+    return res;
+  };
   const d = (...a) => {
     clearTimeout(t);
     const now = Date.now();
@@ -416,7 +428,9 @@ export function debounce(fn, ms, maxWait = 0) {
     const wait = maxWait ? Math.max(0, Math.min(ms, first + maxWait - now)) : ms;
     t = setTimeout(() => run(...a), wait);
   };
-  d.cancel = () => { clearTimeout(t); first = 0; };
+  d.cancel = () => { clearTimeout(t); t = null; first = 0; };
+  d.isPending = () => t !== null;
+  d.inFlight = () => inFlight;
   d.flush = (...a) => run(...a);
   return d;
 }

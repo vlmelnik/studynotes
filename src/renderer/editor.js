@@ -673,7 +673,7 @@ export class Editor {
       this.isBoard ? null : opt(this.aiBtn = iconButton('ai', 'AI assistant', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
       this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex), true),
       this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex), true),
-      this.app.hasCap('send') ? opt(iconButton('send', 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, 'Send…', 'send', () => this.sendMenu(this.moreBtn)) : null,
+      this.app.hasCap('send') ? opt(iconButton('send', this.app.info.platform === 'android' ? 'Share PDF' : 'Send by e-mail or Telegram', (e) => this.sendMenu(e.currentTarget), 'bar-btn'), 3, this.app.info.platform === 'android' ? 'Share…' : 'Send…', 'send', () => this.sendMenu(this.moreBtn)) : null,
       opt(iconButton('export', 'Export PDF', (e) => this.exportMenu(e.currentTarget), 'bar-btn'), 6, 'Export…', 'export', () => this.exportMenu(this.moreBtn)),
       this.moreBtn);
     tb.append(left, center, right);
@@ -1311,6 +1311,15 @@ export class Editor {
   sendMenu(anchor) {
     const cur = this.pages[this.viewer.currentIndex];
     const pageLabel = `page ${this.viewer.currentIndex + 1}`;
+    if (this.app.info.platform === 'android') {
+      const items = [
+        { header: 'Share PDF' },
+        ...(this.isBoard ? [] : [{ label: `Current ${pageLabel}`, icon: 'send', onClick: () => this.send('share', [cur.id], pageLabel) }]),
+        { label: this.isBoard ? 'Board' : 'Whole notebook', icon: 'send', onClick: () => this.send('share', null) },
+      ];
+      showMenu(items, 0, 0, anchor);
+      return;
+    }
     const items = [
       { header: 'E-mail (PDF attached)' },
       ...(this.isBoard ? [] : [{ label: `Current ${pageLabel}`, icon: 'mail', onClick: () => this.send('mail', [cur.id], pageLabel) }]),
@@ -1328,8 +1337,11 @@ export class Editor {
     await this.flush();
     const t = toast('Preparing PDF…', { timeout: 60000 });
     try {
-      const r = await window.api.send(this.rel, ids, via, label);
+      const r = this.app.info.platform === 'android'
+        ? await window.api.send(this.rel, ids, via, label, await this.inlineImages(ids), this.pages)
+        : await window.api.send(this.rel, ids, via, label);
       t.remove();
+      if (via === 'share' || (r && r.method === 'share')) return;
       if (via === 'mail') {
         if (r.method === 'fallback') toast('No mail program found to attach to – a new e-mail opened and the PDF is shown in Explorer. Drag it into the e-mail.', { timeout: 9000 });
         else toast(`New e-mail opened in ${r.method === 'outlook' ? 'Outlook' : 'Thunderbird'} with the PDF attached`, { timeout: 4000 });
@@ -1368,11 +1380,11 @@ export class Editor {
     const t = toast('Exporting…', { timeout: 60000 });
     try {
       const inline = await this.inlineImages(ids);
-      const file = this.app.info.platform === 'web'
+      const file = this.app.info.platform === 'web' || this.app.info.platform === 'android'
         ? await window.api.exportPdf(this.rel, ids, inline, this.pages)
         : await window.api.exportPdf(this.rel, ids, inline);
       t.remove();
-      if (file) toast('Exported to ' + file);
+      if (file && this.app.info.platform !== 'android') toast('Exported to ' + file);
     } catch (err) {
       t.remove();
       toast('Export failed: ' + err.message, { error: true });
@@ -1605,7 +1617,9 @@ export class Editor {
       { label: 'Move down', icon: 'chevronRight', disabled: ro || index === this.pages.length - 1, onClick: () => this.movePage(index, index + 1) },
       { label: 'Make text editable (recognise)', icon: 'scanText', disabled: ro, onClick: () => this.makePageEditable(index) },
       { label: 'Export this page…', icon: 'export', onClick: () => this.exportPages([this.pages[index].id]) },
-      ...(this.app.hasCap('send') ? [{ label: 'Send this page by e-mail', icon: 'mail', onClick: () => this.send('mail', [this.pages[index].id], `page ${index + 1}`) }] : []),
+      ...(this.app.hasCap('send') ? [this.app.info.platform === 'android'
+        ? { label: 'Share this page', icon: 'send', onClick: () => this.send('share', [this.pages[index].id], `page ${index + 1}`) }
+        : { label: 'Send this page by e-mail', icon: 'mail', onClick: () => this.send('mail', [this.pages[index].id], `page ${index + 1}`) }] : []),
       ...extensions.menuItems('page-more', Object.freeze({ notebook: this.rel, pageIndex: index })),
       'sep',
       { label: 'Delete page', icon: 'trash', danger: true, disabled: ro, onClick: () => this.deletePage(index) },
@@ -1724,7 +1738,7 @@ export class Editor {
   // Scanned pages (no printed text) are recognised by themselves, like any
   // PDF reader does it: search, selection and the highlighter just work.
   autoOcr(src = 'main') {
-    if (this.isBoard || this.destroyed || this.app.info?.platform === 'web') return;
+    if (this.isBoard || this.destroyed || this.app.info?.platform === 'web' || this.app.info?.platform === 'android') return;
     this.pendingOcr.add(src);
     return this.drainAutoOcr();
   }
@@ -1758,7 +1772,7 @@ export class Editor {
 
   async runOcr(src = 'main', { auto = false } = {}) {
     if (this._ocrRun) { if (!auto) this._ocrRun.stop = true; return; }
-    if (this.isBoard || this.app.info?.platform === 'web') return;
+    if (this.isBoard || this.app.info?.platform === 'web' || this.app.info?.platform === 'android') return;
     const pdf = this.doc.pdfs.get(src);
     if (!pdf) { if (!auto) toast('The PDF is still loading – try again in a moment'); return; }
     if (!auto && !(await ensureOcr())) return; // (built in; missing only in a damaged install)

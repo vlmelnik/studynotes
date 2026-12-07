@@ -41,6 +41,9 @@ const DEFAULT_MAX_BLOB_BYTES = 128 * 1024 * 1024;
 // A 100 MB image-heavy PDF increased browser buffer memory by about 300 MB.
 // Cap source PDFs at half that input size until export can use less memory.
 const MAX_EXPORT_SOURCE_MIB = 50;
+// Cap PDF imports in web/Android builds so a huge file cannot exhaust WebView RAM.
+const MAX_IMPORT_PDF_MIB = 100;
+const MAX_IMPORT_PDF_BYTES = MAX_IMPORT_PDF_MIB * 1024 * 1024;
 
 const MIME_BY_EXT = {
   png: 'image/png',
@@ -250,9 +253,27 @@ export class BlobUrlStore {
 
 // ---------- Browser file picker fallback ----------
 
-function defaultPickFiles({ accept = '', multiple = false } = {}) {
+function importTooLargeError(name, maxMiB = MAX_IMPORT_PDF_MIB) {
+  return new Error(`Cannot import "${name || 'file'}": files larger than ${maxMiB} MiB are not supported in this build.`);
+}
+
+function importBatchTooLargeError(count, maxMiB = MAX_IMPORT_PDF_MIB) {
+  return new Error(`Cannot import ${count} files at once: importing more than ${maxMiB} MiB in total is not supported in this build.`);
+}
+
+async function readPickedBytes(entry) {
+  if (!entry) return null;
+  if (entry.bytes) return toUint8Array(entry.bytes);
+  if (typeof entry.readBytes === 'function') {
+    const data = await entry.readBytes();
+    return data ? toUint8Array(data) : null;
+  }
+  return null;
+}
+
+export function defaultPickFiles({ accept = '', multiple = false, maxBytes = 0 } = {}) {
   if (typeof document === 'undefined') return Promise.resolve([]);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
     if (accept) input.accept = accept;
@@ -265,16 +286,42 @@ function defaultPickFiles({ accept = '', multiple = false } = {}) {
       input.remove();
       resolve(files);
     };
-    input.addEventListener('change', async () => {
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      reject(err);
+    };
+    input.addEventListener('change', () => {
       try {
         const list = [...(input.files || [])];
-        const out = await Promise.all(list.map(async (f) => ({
+        if (maxBytes > 0) {
+          const maxMiB = Math.round(maxBytes / (1024 * 1024));
+          let totalBytes = 0;
+          for (const f of list) {
+            if (typeof f.size === 'number') {
+              if (f.size > maxBytes) {
+                fail(importTooLargeError(f.name, maxMiB));
+                return;
+              }
+              totalBytes += f.size;
+              if (totalBytes > maxBytes) {
+                fail(importBatchTooLargeError(list.length, maxMiB));
+                return;
+              }
+            }
+          }
+        }
+        // Defer reading bytes so callers can process multiple files one by one
+        // without holding every file's ArrayBuffer in memory simultaneously.
+        const out = list.map((f) => ({
           name: f.name,
-          bytes: new Uint8Array(await f.arrayBuffer()),
-        })));
+          size: typeof f.size === 'number' ? f.size : undefined,
+          readBytes: async () => new Uint8Array(await f.arrayBuffer()),
+        }));
         finish(out);
-      } catch {
-        finish([]);
+      } catch (err) {
+        fail(err);
       }
     });
     input.addEventListener('cancel', () => finish([]));
@@ -373,6 +420,7 @@ export async function createLocalApi({
   googleClientId = '',
   googleTokens = null,
   driveFetch = null,
+  sharePdf = null,
 } = {}) {
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
@@ -488,6 +536,49 @@ export async function createLocalApi({
     await Promise.all([...srcs].map((src) => blobs.ensure(resolveLibPath(rel, src), { kind: 'asset' })));
   }
 
+  async function renderExportPdf(rel, pageIds, inline, editorPages) {
+    const { default: { exportNotebook } } = await import('../core/export.js');
+    const notebook = await library.readNotebook(rel);
+    // Read-only editors can recover PDF pages that are absent from notebook.json.
+    if (editorPages) notebook.pages = editorPages;
+    const ids = await library.listPageFiles(rel);
+    const pages = await library.readPages(rel, ids);
+    const sourcePath = (src) => {
+      const source = notebook.sources && notebook.sources[src];
+      const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
+      const relativeFile = file && paths.normalize(file);
+      return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
+    };
+    const bytes = await exportNotebook({
+      notebook, pages, pageIds, inline,
+      checkSources: async (sources) => {
+        let total = 0;
+        for (const src of sources) {
+          const file = sourcePath(src);
+          if (!file) continue;
+          total += (await platform.fs.stat(file)).size;
+          if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
+            throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
+          }
+        }
+      },
+      readSource: async (src) => {
+        const file = sourcePath(src);
+        return file ? platform.fs.readFile(file) : null;
+      },
+      readAsset: (name) => library.readAsset(rel, name),
+      readFont: (file) => {
+        if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
+          return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
+        }
+        if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
+        return readAsset(`fonts/${file}`);
+      },
+    });
+    const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+    return { bytes, name, notebook };
+  }
+
   const api = {
     // ---------- App & settings ----------
     info: async () => ({
@@ -544,11 +635,23 @@ export async function createLocalApi({
     createFolder: (parentRel, name) => library.createFolder(parentRel, name),
     createNotebook: (parentRel, opts) => library.createNotebook(parentRel, opts),
     importDialog: async (parentRel) => {
-      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: true });
+      const picked = (await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES })) || [];
+      let knownTotal = 0;
+      for (const f of picked) {
+        if (!f) continue;
+        const size = typeof f.size === 'number' ? f.size : (f.bytes ? f.bytes.byteLength : 0);
+        if (size > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(f.name);
+        knownTotal += size;
+        if (knownTotal > MAX_IMPORT_PDF_BYTES) throw importBatchTooLargeError(picked.length);
+      }
       const out = [];
-      for (const f of picked || []) {
-        if (!f || !f.bytes) continue;
-        const bytes = toUint8Array(f.bytes);
+      let totalRead = 0;
+      for (const f of picked) {
+        const bytes = await readPickedBytes(f);
+        if (!bytes) continue;
+        if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(f.name);
+        totalRead += bytes.byteLength;
+        if (totalRead > MAX_IMPORT_PDF_BYTES) throw importBatchTooLargeError(picked.length);
         const rel = await library.importPdf(parentRel, {
           name: f.name || 'Imported.pdf',
           copyTo: (target) => platform.fs.writeAtomic(target, bytes),
@@ -697,10 +800,11 @@ export async function createLocalApi({
       blobs.put(fullPath, u8, 'image/png', { mtimeMs: st ? st.mtimeMs : 0, kind: 'cover' });
     },
     addSourceDialog: async (rel) => {
-      const picked = await pickFiles({ accept: '.pdf,application/pdf', multiple: false });
+      const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: false, maxBytes: MAX_IMPORT_PDF_BYTES });
       const first = picked && picked[0];
-      if (!first || !first.bytes) return null;
-      const bytes = toUint8Array(first.bytes);
+      const bytes = await readPickedBytes(first);
+      if (!bytes) return null;
+      if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
       const src = await library.addSource(rel, {
         name: first.name || 'Document.pdf',
         copyTo: (target) => platform.fs.writeAtomic(target, bytes),
@@ -712,8 +816,13 @@ export async function createLocalApi({
     },
     addSourceFile: () => notSupported('addSourceFile'),
     pickImages: async () => {
-      const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true });
-      return (picked || []).filter((f) => f && f.bytes).map((f) => ({ name: f.name || 'image.png', bytes: toUint8Array(f.bytes) }));
+      const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES });
+      const out = [];
+      for (const f of picked || []) {
+        const bytes = await readPickedBytes(f);
+        if (bytes) out.push({ name: f.name || 'image.png', bytes });
+      }
+      return out;
     },
     readImageFile: () => notSupported('readImageFile'),
     // Offline background removal in a browser worker (onnxruntime-web, WebAssembly).
@@ -726,45 +835,11 @@ export async function createLocalApi({
 
     // ---------- Export ----------
     exportPdf: async (rel, pageIds, inline, editorPages) => {
-      const { default: { exportNotebook } } = await import('../core/export.js');
-      const notebook = await library.readNotebook(rel);
-      // Read-only editors can recover PDF pages that are absent from notebook.json.
-      if (editorPages) notebook.pages = editorPages;
-      const ids = await library.listPageFiles(rel);
-      const pages = await library.readPages(rel, ids);
-      const sourcePath = (src) => {
-        const source = notebook.sources && notebook.sources[src];
-        const file = source ? source.file : src === 'main' ? 'source.pdf' : null;
-        const relativeFile = file && paths.normalize(file);
-        return relativeFile ? paths.join(normalizeRel(rel), relativeFile) : null;
-      };
-      const bytes = await exportNotebook({
-        notebook, pages, pageIds, inline,
-        checkSources: async (sources) => {
-          let total = 0;
-          for (const src of sources) {
-            const file = sourcePath(src);
-            if (!file) continue;
-            total += (await platform.fs.stat(file)).size;
-            if (total > MAX_EXPORT_SOURCE_MIB * 1024 * 1024) {
-              throw new Error(`Browser PDF export supports up to ${MAX_EXPORT_SOURCE_MIB} MiB of source PDFs. Try exporting from the desktop app.`);
-            }
-          }
-        },
-        readSource: async (src) => {
-          const file = sourcePath(src);
-          return file ? platform.fs.readFile(file) : null;
-        },
-        readAsset: (name) => library.readAsset(rel, name),
-        readFont: (file) => {
-          if (file.startsWith('user:') && USER_FILE.test(file.slice(5))) {
-            return platform.fs.readFile(paths.join('.fonts', file.slice(5)));
-          }
-          if (!/^[A-Za-z0-9_.-]+\.ttf$/.test(file)) throw new Error('Bad font');
-          return readAsset(`fonts/${file}`);
-        },
-      });
-      const name = (notebook.title || 'Notebook').replace(/[<>:"/\\|?*]/g, ' ') + '.pdf';
+      const { bytes, name, notebook } = await renderExportPdf(rel, pageIds, inline, editorPages);
+      if (sharePdf) {
+        const res = await sharePdf({ bytes, filename: name, title: notebook.title || 'Notebook' });
+        return res && res.canceled ? null : name;
+      }
       const url = blobUrlApi.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
@@ -779,7 +854,16 @@ export async function createLocalApi({
       return name;
     },
     exportTo: () => notSupported('exportTo'),
-    send: () => notSupported('send'),
+    send: async (rel, pageIds, via, label, inline, editorPages) => {
+      if (!sharePdf || !caps.send) return notSupported('send');
+      const { bytes, name, notebook } = await renderExportPdf(rel, pageIds, inline, editorPages);
+      const cleanTitle = notebook.title || 'Notebook';
+      const title = cleanTitle + (label ? ' – ' + label : '');
+      const filename = label
+        ? `${cleanTitle.replace(/[<>:"/\\|?*]/g, ' ')} – ${String(label).replace(/[<>:"/\\|?*]/g, ' ')}.pdf`
+        : name;
+      return sharePdf({ bytes, filename, title });
+    },
 
     // ---------- Sync & cloud ----------
     cloudInfo: async () => (cloud ? cloud.info() : {
@@ -1016,40 +1100,43 @@ export async function createLocalApi({
 }
 
 /**
- * Bootstrap window.api in the browser using IndexedDB-backed memory platforms
- * for the library and app state.
+ * Bootstrap window.api in the browser (IndexedDB-backed memory platforms) or
+ * in Capacitor (pre-built native filesystem platforms passed via opts).
  */
 export async function installWebApi(opts = {}) {
-  const [platform, statePlatform] = await Promise.all([
-    openIndexedDbPlatform({
-      dbName: opts.libraryDbName || 'studynotes-library',
-      indexedDB: opts.indexedDB,
-      locks: opts.locks,
-    }),
-    openIndexedDbPlatform({
-      dbName: opts.stateDbName || 'studynotes-state',
-      indexedDB: opts.indexedDB,
-      locks: opts.locks,
-    }),
-  ]);
-  const lockedByOtherTab = platform.readOnlyReason === 'locked' || statePlatform.readOnlyReason === 'locked';
+  const ownsPlatforms = !opts.platform;
+  const [platform, statePlatform] = ownsPlatforms
+    ? await Promise.all([
+      openIndexedDbPlatform({
+        dbName: opts.libraryDbName || 'studynotes-library',
+        indexedDB: opts.indexedDB,
+        locks: opts.locks,
+      }),
+      openIndexedDbPlatform({
+        dbName: opts.stateDbName || 'studynotes-state',
+        indexedDB: opts.indexedDB,
+        locks: opts.locks,
+      }),
+    ])
+    : [opts.platform, opts.statePlatform || null];
+  const lockedByOtherTab = platform.readOnlyReason === 'locked' || (statePlatform && statePlatform.readOnlyReason === 'locked');
   if (lockedByOtherTab) {
-    platform.close();
-    statePlatform.close();
+    if (typeof platform.close === 'function') platform.close();
+    if (statePlatform && typeof statePlatform.close === 'function') statePlatform.close();
     return { readOnly: true, readOnlyReason: 'locked', api: null, platform: null, statePlatform: null, dispose: () => {} };
   }
-  const readOnly = !!(platform.readOnly || statePlatform.readOnly);
-  const readOnlyReason = platform.readOnlyReason || statePlatform.readOnlyReason || null;
+  const readOnly = !!(platform.readOnly || (statePlatform && statePlatform.readOnly));
+  const readOnlyReason = platform.readOnlyReason || (statePlatform && statePlatform.readOnlyReason) || null;
   const local = await createLocalApi({
     ...opts,
     platform,
-    stateFs: statePlatform.fs,
+    stateFs: opts.stateFs || (statePlatform && statePlatform.fs) || null,
   });
   globalThis.window.api = local.api;
   const cleanup = () => {
     local.dispose();
-    platform.close();
-    statePlatform.close();
+    if (typeof platform.close === 'function') platform.close();
+    if (statePlatform && typeof statePlatform.close === 'function') statePlatform.close();
   };
   const onPageShow = (event) => {
     if (event && event.persisted && globalThis.location && typeof globalThis.location.reload === 'function') {

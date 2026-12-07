@@ -148,7 +148,7 @@ const words = {
   'Invalid page range': 'Неверный диапазон страниц', 'Insert table': 'Вставить таблицу', 'Rows x columns': 'Строки x столбцы',
   'Write it like "3 x 4"': 'Напишите так: «3 x 4»', 'The clipboard is empty or contains nothing StudyNotes can paste': 'Буфер обмена пуст или в нём нет того, что StudyNotes может вставить',
   'On a board the pages are placed as pictures next to each other.': 'На доске страницы размещаются картинками рядом друг с другом.',
-  'Removing the background… (a few seconds)': 'Удаление фона… (несколько секунд)', 'Removing the background… (can take up to a minute in the browser)': 'Удаление фона… (может занять до минуты в браузере)', 'Background removed – Ctrl+Z brings it back': 'Фон удалён – Ctrl+Z вернёт его',
+  'Removing the background… (a few seconds)': 'Удаление фона… (несколько секунд)', 'Removing the background… (can take up to a minute)': 'Удаление фона… (может занять до минуты)', 'Background removed – Ctrl+Z brings it back': 'Фон удалён – Ctrl+Z вернёт его',
   'Drag to move': 'Перетащите, чтобы переместить', 'Drag to change the width': 'Перетащите, чтобы изменить ширину',
   'No bookmarks yet. Right-click a page → Bookmark page.': 'Закладок пока нет. Правый клик по странице → Закладка на странице.',
   'Bookmarked': 'В закладках', 'Bookmarked – click to remove': 'В закладках – нажмите, чтобы убрать', 'Search text in this notebook': 'Поиск текста в этой тетради',

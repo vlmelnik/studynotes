@@ -1046,9 +1046,9 @@ export const objectsMixin = {
     const it = this.pageData(pageId).items.find((q) => q.id === id);
     if (!it || this.bgBusy) return;
     this.bgBusy = true;
-    const isWeb = this.app.info?.platform === 'web';
+    const isWeb = this.app.info?.platform === 'web' || this.app.info?.platform === 'android';
     const note = toast(
-      isWeb ? 'Removing the background… (can take up to a minute in the browser)' : 'Removing the background… (a few seconds)',
+      isWeb ? 'Removing the background… (can take up to a minute)' : 'Removing the background… (a few seconds)',
       { timeout: isWeb ? 0 : 60000 },
     );
     try {
