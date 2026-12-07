@@ -9,11 +9,10 @@ const BLOCK = 0.032; // seconds per loudness measurement
 const MIN_LEVEL = 0.003; // quieter than this is never speech
 const FIRST_FLOOR = 0.001; // initial noise floor
 const MAX_FLOOR = 0.02; // upper bound for the noise floor
-const STEADY_FLUX = 0.035; // below this a sound is steady noise, not speech (see flux)
 const PRE_ROLL = 8; // blocks (~0.25 s) kept before a phrase, so soft word onsets are not cut
 
 /**
- * phrases({ rate, pause, max, min }) → { push(frame) → { level, speaking, done: [Float32Array] }, flush() → Float32Array|null }
+ * phrases({ rate, pause, max, min }) → { push(frame) → { level, speaking, done: [Float32Array] }, notSpeech(phrase), flush() → Float32Array|null }
  * pause: seconds of quiet that end a phrase; max: longest phrase; min: shorter sounds are dropped.
  */
 function phrases({ rate = 16000, pause = PAUSE, max = MAX_PHRASE, min = 0.2 } = {}) {
@@ -63,14 +62,7 @@ function phrases({ rate = 16000, pause = PAUSE, max = MAX_PHRASE, min = 0.2 } = 
         const { phrase } = take();
         if (phrase) done.push(phrase);
       } else if ((len + size) / rate > max) {
-        const { head, phrase } = take(quietest());
-        // A steady sound that never paused (a fan) becomes the new floor. Speech does
-        // not: its loudness rises and falls with every syllable (block-to-block change
-        // ≈ 0.05–0.2 in log level; a fan, even a drifting one, stays near 0.02).
-        if (flux(head) < STEADY_FLUX) {
-          const levels = head.map((x) => x.level).sort((a, b) => a - b);
-          noise = Math.max(noise, Math.min(MAX_FLOOR, levels[Math.floor(levels.length * 0.1)]));
-        }
+        const { phrase } = take(quietest());
         if (phrase) done.push(phrase);
       }
     } else if (loud) {
@@ -91,20 +83,22 @@ function phrases({ rate = 16000, pause = PAUSE, max = MAX_PHRASE, min = 0.2 } = 
       rest = all.slice(i);
       return { level: rms(frame), speaking: cur.length > 0, done };
     },
+    // The recogniser found no words in this phrase: it was the room (a fan, a hum).
+    // Its quiet level becomes the floor, so the same sound does not start phrases again.
+    // (Loudness alone cannot tell a fan from fluent speech; the recogniser can.)
+    notSpeech(samples) {
+      const levels = [];
+      for (let i = 0; i + size <= samples.length; i += size) levels.push(rms(samples.subarray(i, i + size)));
+      if (!levels.length) return;
+      levels.sort((a, b) => a - b);
+      noise = Math.max(noise, Math.min(MAX_FLOOR, levels[Math.floor(levels.length * 0.1)]));
+    },
     flush() {
       if (cur.length && rest.length) cur.push({ samples: rest, level: rms(rest), loud: false });
       rest = new Float32Array(0);
       return cur.length ? take().phrase : null;
     },
   };
-}
-
-// typical (median) change of log loudness between neighbouring blocks; the median
-// ignores the few jumps where a sound starts or stops
-function flux(blocks) {
-  const d = [];
-  for (let i = 1; i < blocks.length; i++) d.push(Math.abs(Math.log((blocks[i].level + 1e-6) / (blocks[i - 1].level + 1e-6))));
-  return d.length ? d.sort((a, b) => a - b)[d.length >> 1] : 0;
 }
 
 function rms(a) {

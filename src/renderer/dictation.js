@@ -64,7 +64,9 @@ class Dictation {
       try {
         const r = await window.api.speechTranscribe(samples, { model: cfg.model, languages: session.languages, previous: session.language, detail: true });
         const text = r.text.trim();
-        if (!session.discard && !isNoise(text)) {
+        if (session.discard) return;
+        if (isNoise(text)) session.cut.notSpeech(samples); // no words: learn the room's level
+        else {
           session.language = r.language;
           onText(text);
         }

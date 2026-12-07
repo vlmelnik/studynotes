@@ -70,10 +70,13 @@ function varyingFan(sec, level, varFrac = 0.25, seed = 7) {
 }
 
 // Push samples in frames (default 4096 like ScriptProcessor; pass B for 32 ms blocks)
-function run(samples, options, frameSize = F) {
+// heard(phrase) plays the recogniser: false = no words, so the cutter learns the room's level.
+function run(samples, options, frameSize = F, heard = () => true) {
   const v = phrases({ rate: R, ...options });
   const out = [];
-  for (let i = 0; i < samples.length; i += frameSize) out.push(...v.push(samples.slice(i, i + frameSize)).done);
+  for (let i = 0; i < samples.length; i += frameSize) {
+    for (const p of v.push(samples.slice(i, i + frameSize)).done) { out.push(p); if (!heard(p)) v.notSpeech(p); }
+  }
   const last = v.flush();
   if (last) out.push(last);
   return out;
@@ -196,9 +199,9 @@ test('vad: 7a. silence and quiet room give 0 phrases; constant fan (0.004, 0.03)
     assert.strictEqual(run(signal([[20]], { noise }), {}, B).length, 0, `quiet room ${noise}`);
   }
   for (const noise of [0.004, 0.03]) {
-    const fromStart = run(signal([[90]], { noise }), {}, B);
+    const fromStart = run(signal([[90]], { noise }), {}, B, () => false);
     assert.ok(fromStart.length <= 2, `const fan ${noise} from start: ${lengths(fromStart)}`);
-    const afterZeros = run(join(signal([[3]], { noise: 0 }), signal([[90]], { noise })), {}, B);
+    const afterZeros = run(join(signal([[3]], { noise: 0 }), signal([[90]], { noise })), {}, B, () => false);
     assert.ok(afterZeros.length <= 2, `const fan ${noise} after zeros: ${lengths(afterZeros)}`);
   }
 });
@@ -206,16 +209,16 @@ test('vad: 7a. silence and quiet room give 0 phrases; constant fan (0.004, 0.03)
 // 7b. Mid-session fan (constant or +/-15-30% slow variation) stops after 1-2 cuts and keeps 0.03 speech afterwards
 test('vad: 7b. mid-session constant or slow-varying fan stops after 1-2 cuts and keeps 0.03 speech afterwards', () => {
   for (const noise of [0.004, 0.03]) {
-    const steadyMid = run(join(signal([[3]], { noise: 0.0002 }), signal([[90]], { noise })), {}, B);
+    const steadyMid = run(join(signal([[3]], { noise: 0.0002 }), signal([[90]], { noise })), {}, B, () => false);
     assert.ok(steadyMid.length <= 2, `mid steady fan ${noise}: ${lengths(steadyMid)}`);
     for (const varFrac of [0.15, 0.3]) {
-      const slowMid = run(join(signal([[3]], { noise: 0.0002 }), varyingFan(90, noise, varFrac)), {}, B);
+      const slowMid = run(join(signal([[3]], { noise: 0.0002 }), varyingFan(90, noise, varFrac)), {}, B, () => false);
       assert.ok(slowMid.length <= 2, `mid varying fan ${noise} +- ${varFrac * 100}%: ${lengths(slowMid)}`);
     }
   }
   for (const fan of [signal([[90]], { noise: 0.004 }), varyingFan(90, 0.004, 0.25)]) {
     const samples = join(signal([[3]], { noise: 0.0002 }), fan, signal([[3, 0.03, 0.35], [2]], { noise: 0.004 }));
-    const out = run(samples, {}, B);
+    const out = run(samples, {}, B, (p) => rms(p) > 0.01);
     assert.ok(out.length >= 1 && out.length <= 3, `fan + speech: ${lengths(out)}`);
     assert.ok(seconds(out.at(-1)) >= 3 && seconds(out.at(-1)) < 6, `speech after fan: ${lengths(out)}`);
   }
@@ -307,5 +310,38 @@ test('vad: soft word onsets up to 0.25 s are kept in the phrase', () => {
     assert.strictEqual(out.length, 1, lengths(out));
     // the phrase reaches back to the onset: onset + vowel + the 1.2 s pause tail
     assert.ok(seconds(out[0]) >= onset + 2 + PAUSE - 0.04, `onset ${onset}: ${lengths(out)}`);
+  }
+});
+
+// Loudness alone cannot tell a hum or coloured fan noise from smooth fluent speech, so the
+// cutter never learns the floor by itself: only from phrases the recogniser found empty.
+test('vad: hum and coloured fan noise are learned from empty phrases; smooth speech is never dropped', () => {
+  const hum = (sec, level) => {
+    const s = signal([[sec]], { noise: level * 0.5, seed: 3 });
+    for (let i = 0; i < s.length; i++) s[i] += level * 0.85 * (Math.sin(2 * Math.PI * 50 * i / R) + Math.sin(2 * Math.PI * 100 * i / R));
+    return s;
+  };
+  const pink = (sec, level) => {
+    const w = signal([[sec]], { noise: 1, seed: 5 });
+    let y = 0;
+    for (let i = 0; i < w.length; i++) { y = 0.98 * y + 0.02 * w[i]; w[i] = y; }
+    const k = level / rms(w);
+    for (let i = 0; i < w.length; i++) w[i] *= k;
+    return w;
+  };
+  for (const make of [hum, pink]) {
+    for (const level of [0.004, 0.03]) {
+      const out = run(join(signal([[3]], { noise: 0.0002 }), make(90, level)), {}, B, () => false);
+      assert.ok(out.length <= 2, `${make.name} ${level}: ${lengths(out)}`);
+    }
+  }
+  // fluent speech whose loudness is smoothed like a reverberant room: everything is emitted
+  for (const tau of [0.3, 0.8]) {
+    const sp = signal([[50, 0.02, 0.35]], { noise: 0 });
+    let env = 0;
+    const a = Math.exp(-1 / (tau * R));
+    for (let i = 0; i < sp.length; i++) { env = Math.max(Math.abs(sp[i]), a * env); sp[i] = sp[i] * 0.3 + env * 0.7 * Math.sin(2 * Math.PI * 220 * i / R); }
+    const out = run(join(signal([[1]], { noise: 0.0003 }), sp, signal([[2]], { noise: 0.0003 })), {}, B);
+    assert.ok(total(out) >= 50, `tau ${tau}: ${lengths(out)}`);
   }
 });
