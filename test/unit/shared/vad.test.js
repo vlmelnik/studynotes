@@ -286,3 +286,26 @@ test('vad: long talk cuts at the quietest breath with zero sample loss, and flus
   assert.ok(p && p.length === short.length, String(p && p.length));
   assert.strictEqual(v.flush(), null);
 });
+
+// Fluent speech without any gap for longer than the cap: the cut must not teach the floor
+// the speech's own level (its quietest blocks are still far above the room).
+test('vad: 60 s of speech without gaps over room noise is emitted in full', () => {
+  for (const level of [0.02, 0.05]) {
+    for (const dip of [0.35, 0.6, 0.8]) {
+      const samples = signal([[1], [60, level, dip], [2]], { noise: 0.0003 });
+      const out = run(samples, {}, B);
+      assert.ok(total(out) >= 60, `level ${level} dip ${dip}: ${lengths(out)}`);
+    }
+  }
+});
+
+// A soft consonant before the vowel belongs to the word.
+test('vad: soft word onsets up to 0.25 s are kept in the phrase', () => {
+  for (const onset of [0.15, 0.25]) {
+    const samples = signal([[2], [onset, 0.0025, 1], [2, 0.05, 0.35], [2]], { noise: 0.0002 });
+    const out = run(samples, {}, B);
+    assert.strictEqual(out.length, 1, lengths(out));
+    // the phrase reaches back to the onset: onset + vowel + the 1.2 s pause tail
+    assert.ok(seconds(out[0]) >= onset + 2 + PAUSE - 0.04, `onset ${onset}: ${lengths(out)}`);
+  }
+});
