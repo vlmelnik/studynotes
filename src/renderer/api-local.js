@@ -18,6 +18,8 @@ import { openIndexedDbPlatform, NO_LOCKS_MESSAGE } from './idb-platform.js';
 import { createWebSpeller } from './web-spell.js';
 import { createWebOcr } from './web-ocr.js';
 import { readWebAsset } from './web-assets.js';
+import { createGisTokenProvider } from './google-token.js';
+import { WebCloud } from './web-cloud.js';
 
 const { Library } = libraryMod;
 const { searchLibrary } = searchMod;
@@ -372,6 +374,9 @@ export async function createLocalApi({
   pickFiles = defaultPickFiles,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
   ocr = null,
+  googleClientId = '',
+  googleTokens = null,
+  driveFetch = null,
 } = {}) {
   if (!platform || !platform.fs) throw new TypeError('createLocalApi requires a platform adapter');
   const appStateFs = stateFs || createMemoryPlatform().fs;
@@ -386,11 +391,15 @@ export async function createLocalApi({
     maxEntries: maxBlobEntries,
     maxBytes: maxBlobBytes,
   });
-  const updateOpenNotebooks = (list) => {
-    blobs.setPinnedPrefixes(Array.isArray(list) ? list : []);
+  // Two callers pin notebooks: the editor (open and still preparing ones,
+  // via lib-url.js) and Drive sync (open ones). Neither may unpin the other's.
+  const pins = { editor: [], sync: [] };
+  const pinNotebooks = (who, list) => {
+    pins[who] = Array.isArray(list) ? list : [];
+    blobs.setPinnedPrefixes([...pins.editor, ...pins.sync]);
   };
   setLibUrlResolver((rel, file) => blobs.get(resolveLibPath(rel, file)));
-  setOpenLibNotebooksHandler(updateOpenNotebooks);
+  setOpenLibNotebooksHandler((list) => pinNotebooks('editor', list));
 
   // Settings (persisted in stateFs, separate from the library folder).
   let settings = await readJsonFile(appStateFs, SETTINGS_FILE, {});
@@ -441,7 +450,21 @@ export async function createLocalApi({
   };
   const noopListener = () => {};
 
-  const caps = { ...allOffCapabilities(), ...(capabilities || {}) };
+  // Google Drive sync: only with a Web OAuth client id from the build, and
+  // never in a read-only tab (downloads would have nowhere to go).
+  const cloud = googleClientId && !platform.readOnly ? new WebCloud({
+    platform,
+    stateFs: appStateFs,
+    tokens: googleTokens || createGisTokenProvider({ clientId: googleClientId }),
+    fetch: driveFetch,
+    auto: () => !(settings.drive && settings.drive.auto === false),
+    onStatus: (st) => { for (const fn of listeners.cloudStatus) { try { fn(st); } catch { /* ignore */ } } },
+    requestSync: () => { for (const fn of listeners.cloudRequestSync) { try { fn(); } catch { /* ignore */ } } },
+    onLibraryChanged: () => { for (const fn of listeners.libraryChanged) { try { fn(); } catch { /* ignore */ } } },
+  }) : null;
+  if (cloud) await cloud.start();
+
+  const caps = { ...allOffCapabilities(), ...(capabilities || {}), ...(cloud && { driveSync: true }) };
   const stableVersion = String(version || '0.0.0').replace(/-.*$/, '') || '0.0.0';
   const proState = () => {
     if (pro && typeof pro === 'object') return { ...pro };
@@ -651,7 +674,8 @@ export async function createLocalApi({
       return pages;
     },
     writePage: (rel, pageId, data) => library.writePage(rel, pageId, data),
-    cleanupPages: (rel) => library.cleanupPages(rel),
+    // A sync may be writing this notebook right now.
+    cleanupPages: async (rel) => (cloud && cloud.running ? [] : library.cleanupPages(rel)),
     readText: (rel, src) => library.readText(rel, src),
     writeText: (rel, data, src) => library.writeText(rel, data, src),
     writeAsset: async (rel, bytes, ext) => {
@@ -749,19 +773,34 @@ export async function createLocalApi({
     send: () => notSupported('send'),
 
     // ---------- Sync & cloud ----------
-    cloudInfo: async () => ({
+    cloudInfo: async () => (cloud ? cloud.info() : {
       configured: false,
       ownClient: false,
       account: null,
       status: { state: 'idle', message: 'Google Drive sync is not supported in this build yet.' },
       auto: false,
     }),
-    cloudConfigure: () => notSupported('cloudConfigure'),
-    cloudSignIn: () => notSupported('cloudSignIn'),
-    cloudSignOut: () => notSupported('cloudSignOut'),
-    cloudSync: () => notSupported('cloudSync'),
+    cloudConfigure: async (cfg) => {
+      if (!cloud) return notSupported('cloudConfigure');
+      // Only the automatic-sync switch applies: the web build has one client id.
+      await updateSettings({ drive: { auto: !(cfg && cfg.auto === false) } });
+      cloud.schedule();
+      return cloud.info();
+    },
+    cloudSignIn: async () => {
+      if (!cloud) return notSupported('cloudSignIn');
+      const account = await cloud.signIn();
+      return { account, info: await cloud.info() };
+    },
+    cloudSignOut: async () => {
+      if (!cloud) return notSupported('cloudSignOut');
+      await cloud.signOut();
+      return cloud.info();
+    },
+    cloudSync: (opts) => (cloud ? cloud.sync(opts || {}) : notSupported('cloudSync')),
     cloudOpenNotebooks: async (list) => {
-      updateOpenNotebooks(list);
+      pinNotebooks('sync', list);
+      if (cloud) cloud.setOpenNotebooks(list);
     },
 
     // ---------- Recognition (OCR, handwriting, spelling) ----------
@@ -954,6 +993,7 @@ export async function createLocalApi({
   };
 
   const dispose = () => {
+    if (cloud) cloud.dispose();
     speller.dispose();
     ocrPool.close();
     setOpenLibNotebooksHandler(null);
@@ -962,7 +1002,7 @@ export async function createLocalApi({
     for (const set of Object.values(listeners)) set.clear();
   };
 
-  return { api, library, blobs, dispose };
+  return { api, library, blobs, cloud, dispose };
 }
 
 /**

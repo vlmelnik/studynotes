@@ -74,3 +74,16 @@ Measure on Android devices in Phase 5b:
 - which core the device loads (relaxed SIMD, SIMD or plain). The equality
   above was measured on x86-64 only, so compare the reference image on ARM;
 - WebView limits on several Web Workers that each hold a WebAssembly heap.
+
+## 2026-12-06 — Google Drive sync in the web build
+
+The web build syncs with Google Drive when built with
+`STUDYNOTES_WEB_GOOGLE_CLIENT_ID`. Sign-in uses Google Identity Services
+(token model, `drive.file`), tokens stay in memory, and the shared engine and
+Drive client (`src/core/sync.js`, `src/core/drive.js`) keep the desktop's
+folder layout. The desktop-only `PDF/` and `Backups/` folders are skipped.
+Setup in Google Cloud, the same-project requirement and open points:
+[web-sync.md](web-sync.md).
+
+For Capacitor, GIS pop-ups do not work in the WebView: a native sign-in
+plugin must provide the same token provider interface.

@@ -65,7 +65,8 @@ class App {
     if (this.hasCap('driveSync')) {
       activate.disabled = true;
       window.api.cloudInfo().then((info) => {
-        signedIn = !!info.account && !info.ownClient;
+        // (licence: false = this host cannot link Pro to the Google account)
+        signedIn = !!info.account && !info.ownClient && info.licence !== false;
         if (signedIn) {
           activate.textContent = tr('Activate with Google');
           binding.textContent = tr('Activating with Google links Pro to your signed-in account.');
@@ -171,7 +172,8 @@ class App {
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
       window.api.onCloudStatus((st) => this.onCloudStatus(st));
-      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true }));
+      // (the 15-minute timer: a background sync never opens a Google window)
+      window.api.onCloudRequestSync(() => this.syncAll({ quiet: true, background: true }));
     }
     window.api.onLibraryChanged(() => { if (!this.active) this.library.load(); });
     this.toolState = { ...defaultToolState(), ...(this.settings.toolState || {}) };
@@ -341,14 +343,14 @@ class App {
   }
 
   // Save every open notebook, then sync with Google Drive (if signed in).
-  async syncAll({ quiet = false } = {}) {
+  async syncAll({ quiet = false, background = false } = {}) {
     if (!this.hasCap('driveSync')) return false;
     const info = await window.api.cloudInfo().catch(() => null);
     if (!info || !info.account) return false;
     if (!quiet) toast('Syncing with Google Drive…', { timeout: 1200 });
     await Promise.all(this.editors.map(({ editor }) => editor.flush().catch(() => {})));
     this.updateTabs();
-    await window.api.cloudSync();
+    await window.api.cloudSync(background ? { background: true } : undefined);
     return true;
   }
 
@@ -1305,15 +1307,16 @@ class App {
         auto.addEventListener('change', saveCfg);
       } else {
         const signIn = async () => {
-          await saveCfg();
-          status.textContent = 'Your browser opens – sign in to Google and allow access, then come back here.';
+          // (web: nothing to save, and an await here could cost the click its pop-up permission)
+          if (info.ownClientSupported !== false) await saveCfg();
+          status.textContent = info.signInHint || 'Your browser opens – sign in to Google and allow access, then come back here.';
           try { await window.api.cloudSignIn(); toast('Signed in to Google Drive'); render(); } catch (err) { status.textContent = 'Sign-in failed: ' + err.message; }
         };
         rows.push(
           h('div', { class: 'row' }, h('button', { class: 'btn btn-primary', onclick: signIn }, 'Sign in with Google')),
           h('small', { class: 'hint' }, 'Your notes are synced with your own Google Drive. StudyNotes only sees the files it created itself, nothing else in your Drive.'),
-          // Own Google client (optional, for experts).
-          h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
+          // Own Google client (optional, for experts; not in the web build).
+          info.ownClientSupported !== false && h('details', { class: 'own-client', open: !!(d.clientId) || !info.configured },
             h('summary', {}, 'Advanced: use your own Google client ID'),
             id, secret,
             h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.driveHelp() }, 'How to get a client ID')),
