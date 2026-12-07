@@ -32,6 +32,10 @@ process.stdin.on('end', async () => {
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
   const text = (r) => (r.result ? r.result.content.map((c) => c.text).join('\n') : r.error.message);
   const flags = `flags: strict=${args.includes('--strict-mcp-config')} blocked=${(opt('--disallowedTools') || '').includes('Bash')} allowed=${(opt('--allowedTools') || '').split(',').length} prompt-file=${fs.existsSync(opt('--append-system-prompt-file') || '')}`;
+  const tool = async (name, args) => {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__studynotes__' + name, input: args }] } });
+    return text(await rpc('tools/call', { name, arguments: args }));
+  };
   if (/Study session "/.test(prompt)) {
     const lines = (prompt.split('Material (')[1] || '').split('\n').filter((l) => /^\[/.test(l));
     const picLine = lines.find((l) => /^\[(a\d+)\] \((?:region|page|window)/.test(l) && !/\(text source\)/.test(l))
@@ -59,6 +63,23 @@ process.stdin.on('end', async () => {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__studynotes__write_notes', input: {} }] } });
     const r = text(await rpc('tools/call', { name: 'write_notes', arguments: { notebook: path, page, place: 'below', blocks: [{ type: 'heading', level: 2, text: 'Picture' }, { type: 'image', ref, caption: 'From the chat' }] } }));
     out({ type: 'assistant', message: { content: [{ type: 'text', text: `**${seen}**\n- ref ${ref}\n- ${r}` }] } });
+  } else if (/Fill the worksheet/.test(prompt)) {
+    const notebook = (/path: ([^)]+)\)/.exec(prompt) || [])[1];
+    const page = Number((/at page (\d+)/.exec(prompt) || [])[1]);
+    const list = await tool('list_notebooks', {});
+    const read = await tool('read_notebook', { notebook, from: page, to: page });
+    const areas = read.split('\n').filter((s) => s.startsWith('- {"id":')).map((s) => JSON.parse(s.slice(2)));
+    const boxes = areas.filter((a) => a.kind === 'box' && !a.filled);
+    const added = await tool('add_text', { notebook, page, text: 'This must not appear on the PDF.' });
+    const filled = await tool('fill_answers', { notebook, page, answers: boxes.map((a, i) => ({
+      area: a.id,
+      blocks: i === 0 ? [{ type: 'heading', text: 'Result' }, { type: 'paragraph', text: 'The **value** is $x$.' }]
+        : i === 1 ? [{ type: 'formula', latex: 'x=2' }] : [{ type: 'paragraph', text: 'Too long to fit. '.repeat(200) }],
+      ...(i === 1 ? { color: '#334455' } : {}),
+    })) });
+    const reread = await tool('read_notebook', { notebook, from: page, to: page });
+    const count = (reread.match(/"filled":true/g) || []).length;
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `${list}\n${read}\n${added}\n${filled}\nfilled after: ${count}\n${flags}` }] } });
   } else if (opt('--resume')) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: `resumed ${session}` }] } });
   } else {

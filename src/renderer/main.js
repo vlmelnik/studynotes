@@ -24,6 +24,7 @@ import { setOpenLibNotebooks } from './lib-url.js';
 import { showProWindow, onProTransition } from './pro-window.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
+import { answerColor } from '../shared/pdf-worksheet.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -710,6 +711,9 @@ class App {
         check('Smooth my handwriting', 'smoothInk', 'Removes shaking and evens out curves of your letters while keeping your own handwriting'),
         check('Draw & hold to create shapes', 'shapeHold', 'Hold the pen still at the end of a stroke to snap it to a line, rectangle, triangle or ellipse'),
         check('Pasted text keeps formatting', 'pasteFormatting', 'Off: text is always pasted as plain text. On: bold, italic, underline and lists are kept'),
+        h('label', { class: 'field' }, h('span', {}, 'Answer colour'), h('input', {
+          type: 'color', value: answerColor(s.answerColor), onchange: (e) => { s.answerColor = e.target.value; this.saveSettings(); },
+        })),
         this.tabletSettings(),
         this.handwritingSettings(),
       ]],

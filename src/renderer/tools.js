@@ -23,6 +23,7 @@ import { PenFilter } from '../shared/pen-filter.js';
 import { SpeedPressure } from '../shared/speed-pressure.js';
 import { LINE_H } from '../shared/util.js';
 import { pinchStart, pinchStep } from '../shared/pinch.js';
+import { answerColor, areaFilled } from '../shared/pdf-worksheet.js';
 
 const HOLD_MS = 550;
 let idCounter = 0;
@@ -1750,12 +1751,24 @@ export class Tools {
   }
 
   // ---------- text ----------
-  placeText(hit, x, y) {
+  async placeText(hit, x, y) {
     // Text tool on a table: type into that cell.
     const cell = this.cellAt(x, y);
     const obj = cell && this.objectAt(hit.page.id, hit.x, hit.y);
     if (cell && obj && obj.kind === 'item') return this.editor.editCell(hit.page.id, obj.id, +cell.dataset.r, +cell.dataset.c);
-    return this.createText(hit);
+    const { page } = hit;
+    const ed = this.editor;
+    // Focus before PDF analysis, so the first keystroke lands even on a cold page.
+    const text = this.createText(hit);
+    if (page.kind !== 'pdf') return;
+    const edit = ed.textEdit;
+    const worksheet = await ed.worksheet(page).catch(() => null);
+    if (ed.textEdit !== edit || ed.destroyed || ed.readOnly || ed.app.active !== ed || ed.pages[hit.index] !== page) return;
+    const data = ed.pageData(page.id);
+    const other = { ...data, texts: data.texts.filter((t) => t.id !== text.id) };
+    const area = worksheet?.areas.find((a) => a.kind === 'box' && hit.x > a.x0 && hit.x < a.x1
+      && hit.y > a.y0 && hit.y < a.y1 && !areaFilled(a, other));
+    if (area) ed.fitWorksheetText(page, text, area.inside, answerColor(ed.app.settings.answerColor));
   }
 
   createText(hit) {
@@ -1768,5 +1781,6 @@ export class Tools {
       ff: ts.ff || 'carlito', b: !!ts.b, i: !!ts.i, u: !!ts.u, ...(ts.al && ts.al !== 'left' ? { al: ts.al } : {}),
     };
     this.editor.addText(page.id, t);
+    return t;
   }
 }

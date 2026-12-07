@@ -5,7 +5,8 @@
 // through the open notebook, with undo. Pages are numbered from 1 here,
 // because that is how people (and the model) talk about them.
 
-const { pageSummary } = require('./notes-layout');
+const { pageSummary, ANSWER_BLOCKS } = require('./notes-layout');
+const { areaId, areaFilled } = require('./pdf-worksheet');
 
 const notebookArg = { type: 'string', description: 'Notebook path or title, as listed by list_notebooks' };
 const pageArg = { type: 'integer', minimum: 1, description: 'Page number, starting at 1' };
@@ -18,7 +19,7 @@ const TOOLS = [
   },
   {
     name: 'read_notebook',
-    description: 'Reads the text of a notebook page by page: typed text boxes, tables and the text of PDF pages (including text recognised from scans). Bookmarked pages are marked. Long notebooks: read a page range.',
+    description: 'Reads notebook text and PDF worksheet areas page by page. Area entries include id, kind, label, question and filled status. Use those ids with fill_answers. Bookmarked pages are marked. Long notebooks: read a page range.',
     inputSchema: {
       type: 'object', required: ['notebook'],
       properties: { notebook: notebookArg, from: { ...pageArg, description: 'First page (default 1)' }, to: { ...pageArg, description: 'Last page (default: up to the size limit)' } },
@@ -31,7 +32,7 @@ const TOOLS = [
   },
   {
     name: 'add_text',
-    description: 'Adds a text box to a page, below what is already there. Plain text; separate paragraphs with empty lines. The user can undo it with Ctrl+Z.',
+    description: 'Adds plain text below existing notes on a paper page. For PDFs, use fill_answers for answer boxes or write_notes for notes on a new page. One undo step.',
     inputSchema: {
       type: 'object', required: ['notebook', 'page', 'text'],
       properties: {
@@ -90,6 +91,31 @@ const TOOLS = [
     },
   },
   {
+    name: 'fill_answers',
+    description: 'Fills empty answer boxes on one PDF worksheet page. Get area ids and questions with read_notebook first. '
+      + 'Send short paragraphs, lists, formulas or headings. Inline: **bold**, *italic*, __underline__, $LaTeX$. '
+      + 'Answers use the Answer colour setting (black by default) unless you supply a hex colour. '
+      + 'If an answer cannot fit, no part of it is written. Shorten it to about fits_chars characters and retry that area. All successful answers are one undo step.',
+    inputSchema: {
+      type: 'object', required: ['notebook', 'page', 'answers'],
+      properties: {
+        notebook: notebookArg, page: pageArg,
+        answers: { type: 'array', minItems: 1, maxItems: 80, items: {
+          type: 'object', required: ['area', 'blocks'], properties: {
+            area: { type: 'string', description: 'Empty box id from read_notebook, for example p3:a2' },
+            color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', description: 'Optional #RRGGBB text colour' },
+            blocks: { type: 'array', minItems: 1, items: {
+              type: 'object', required: ['type'], properties: {
+                type: { type: 'string', enum: ANSWER_BLOCKS }, text: { type: 'string' }, latex: { type: 'string' },
+                items: { type: 'array', items: { type: 'string' } }, ordered: { type: 'boolean' },
+              },
+            } },
+          },
+        } },
+      },
+    },
+  },
+  {
     name: 'clear_page',
     description: 'Removes everything the user put on a page – typed text, handwriting, highlights, shapes, pictures – when the user asked to replace or delete the old notes. '
       + 'StudyNotes asks the user to confirm first; Ctrl+Z brings it back. PDF content itself stays.',
@@ -103,6 +129,9 @@ const TOOLS = [
 ];
 
 const INSTRUCTIONS = 'StudyNotes is the user\'s note-taking app for lectures and PDFs. Read with list_notebooks, read_notebook and search_notes. '
+  + 'For a PDF worksheet, use read_notebook to get the questions and area ids, then fill_answers for the empty boxes. '
+  + 'If fits_chars is returned, shorten the answer and retry just that box. Use a colour override only if the user requests it. '
+  + 'Figure areas identify empty axes for drawing. Use write_notes for notes on a new page after a PDF. '
   + 'Write notes with write_notes: send headings, paragraphs, lists, formulas and boxes, not positions, sizes or colours – StudyNotes places them on the lines and styles them. '
   + 'Where: when the user just asks to add notes, use place "next_page" (the next empty page after the open one); when they name a page, use "free_space" on that page; '
   + 'only when they ask to replace or delete what is there, call clear_page for those pages first (the user confirms it) and then write on them. '
@@ -137,21 +166,29 @@ function pageText(page, data, textIndex) {
  * The text of pages from..to (1-based) as one string, cut at `max` characters
  * (whole pages only, at least one): { text, from, to, pages, more }.
  */
-function notebookText(notebook, pageData, textIndex, { from = 1, to = Infinity, max = 60000 } = {}) {
+async function notebookText(notebook, pageData, textIndex, { from = 1, to = Infinity, max = 60000, maxPages = Infinity, loadWorksheet } = {}) {
   const pages = notebook.pages || [];
   const first = Math.max(1, Math.floor(from));
   const last = Math.min(pages.length, Math.floor(to));
   let text = `# ${notebook.title || 'Notebook'} (${pages.length} pages)\n`;
   let end = first - 1;
-  for (let n = first; n <= last; n++) {
+  for (let n = first; n <= last && n < first + maxPages; n++) {
     const p = pages[n - 1];
     // text boxes carry their id, so apply_edit_plan can change them
     const d = pageData[p.id] || {};
     const pdf = pageText(p, { texts: [], items: [] }, textIndex);
     const boxes = (d.texts || []).filter((t) => t.text && t.text.trim()).sort((a, b) => a.y - b.y || a.x - b.x).map((t) => `[t:${t.id}] ${t.text.trim()}`);
     const tables = pageText({ kind: 'paper' }, { texts: [], items: d.items || [] }, null);
-    const body = [pdf, ...boxes, tables].filter(Boolean).join('\n\n') || '(no text)';
-    const block = `\n## Page ${n}${p.bm ? ' (bookmarked)' : ''} [${pageSummary(p, d)}]\n${body}\n`;
+    const heading = `\n## Page ${n}${p.bm ? ' (bookmarked)' : ''} [${pageSummary(p, d)}]\n`;
+    const parts = [pdf, ...boxes, tables].filter(Boolean);
+    if (end >= first && text.length + heading.length + parts.join('\n\n').length + 1 > max) break;
+    const worksheet = p.kind === 'pdf' && loadWorksheet ? await loadWorksheet(p) : null;
+    const areas = worksheet?.areas.map((a, i) => {
+      const { kind, label, question } = a;
+      return '- ' + JSON.stringify({ id: areaId(n, i), kind, label, question, filled: areaFilled(a, pageData[p.id] || d) });
+    });
+    if (areas?.length) parts.push('Worksheet areas:\n' + areas.join('\n'));
+    const block = heading + (parts.join('\n\n') || '(no text)') + '\n';
     if (text.length + block.length > max && end >= first) break;
     text += block;
     end = n;

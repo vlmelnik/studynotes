@@ -310,6 +310,17 @@ export class Editor {
     return null;
   }
 
+  async worksheet(page) {
+    if (page.kind !== 'pdf') return null;
+    const src = page.src || 'main';
+    let pdf = this.pdfFor(src);
+    if (!pdf) {
+      await this.pdfLoading.get(src);
+      pdf = this.doc.pdfs.get(src);
+    }
+    return pdf?.worksheet(page.pdfPage, page.rot || 0);
+  }
+
   // ---------- data ----------
   pageData(pageId) {
     return this.doc.pages[pageId] || EMPTY;

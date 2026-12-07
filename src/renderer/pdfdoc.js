@@ -5,6 +5,7 @@ import * as pdfjs from 'pdfjs-dist/build/pdf.mjs';
 import { libUrl } from './lib-url.js';
 import { extensions } from './extensions.js';
 import { imageRects } from '../shared/pdf-images.js';
+import { cachedWorksheet, detectWorksheet } from '../shared/pdf-worksheet.js';
 
 const appAsset = (p) => (typeof URL === 'function' && typeof document !== 'undefined' && document.baseURI
   ? new URL(p, document.baseURI).href
@@ -81,6 +82,7 @@ export class PdfDoc {
     this.loadingTask = loadingTask;
     this.numPages = proxy.numPages;
     this.pageCache = new Map(); // n -> Promise<PDFPageProxy>, insertion order = LRU
+    this.worksheets = new Map();
     this.destroyed = false;
   }
 
@@ -210,6 +212,14 @@ export class PdfDoc {
   async textContent(n) {
     const page = await this.getPage(n);
     return page.getTextContent();
+  }
+
+  worksheet(n, rotate = 0) {
+    return cachedWorksheet(this.worksheets, `${n}:${rotate}`, async () => {
+      const page = await this.getPage(n);
+      const [ops, text] = await Promise.all([page.getOperatorList(), page.getTextContent()]);
+      return detectWorksheet(ops, text, pdfjs.OPS, page.getViewport({ scale: 1, rotation: (page.rotate + rotate) % 360 }));
+    });
   }
 
   async pageText(n) {

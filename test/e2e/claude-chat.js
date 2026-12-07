@@ -7,18 +7,25 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync } = require('child_process');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
 const { chooseDropdown } = require('./harness/page');
+const { worksheetPdf } = require('../fixtures/worksheet');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cc-'));
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\sn-cc-test-${process.pid}` : path.join(tmp, 'mcp.sock');
-  const fake = path.join(root, 'test', 'e2e', 'fixtures', 'fake-claude.js');
-  const pdf = path.join(tmp, 'Power electronics.pdf');
-  execFileSync(process.execPath, [path.join(root, 'scripts', 'make-test-pdf.js'), pdf, '2'], { stdio: 'ignore' });
-  const { app, win, ed } = await launch({ tmp, env: { STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_CLAUDE_BIN: fake, STUDYNOTES_CODEX_BIN: path.join(path.dirname(fake), 'fake-codex.js'), STUDYNOTES_SPEECH_FAKE: '1' } });
+  const fake = (name) => {
+    const script = path.join(root, 'test', 'e2e', 'fixtures', name + '.js');
+    if (process.platform !== 'win32') return script;
+    const bin = path.join(tmp, name + '.cmd');
+    fs.writeFileSync(bin, '@"' + process.execPath + '" "' + script + '" %*\r\n');
+    return bin;
+  };
+  const claude = fake('fake-claude'), codex = fake('fake-codex');
+  const pdf = path.join(tmp, 'Practice worksheet.pdf');
+  fs.writeFileSync(pdf, await worksheetPdf());
+  const { app, win, ed } = await launch({ tmp, env: { STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_CLAUDE_BIN: claude, STUDYNOTES_CODEX_BIN: codex, STUDYNOTES_SPEECH_FAKE: '1' } });
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
   const rel = await ed(async (f) => (await window.api.importFiles('', [f]))[0], pdf);
   await ed((r) => window.__app.openNotebook(r), rel);
@@ -32,7 +39,7 @@ const { chooseDropdown } = require('./harness/page');
   await ai.getByRole('radio', { name: /Claude Code/ }).click();
   await win.locator('.mcp-line').first().waitFor();
   const found = await win.locator('.mcp-line').first().textContent();
-  check('Settings: Claude Code is found', found.startsWith('Claude Code found') && found.includes('fake-claude.js'), found);
+  check('Settings: Claude Code is found', found.startsWith('Claude Code found') && found.includes(path.basename(claude)), found);
   check('Settings: the note about the terms is shown', await ai.locator('.ai-note:visible', { hasText: 'not settled' }).count() === 1);
   await chooseDropdown(win, ai.getByLabel('Claude Code model'), 'sonnet');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
@@ -53,15 +60,25 @@ const { chooseDropdown } = require('./harness/page');
   await win.mouse.move(g2.x + 3, g2.y + 200); await win.mouse.down(); await win.mouse.move(g2.x + 600, g2.y + 200, { steps: 4 }); await win.mouse.up();
   const fit = await win.evaluate(() => { const x = document.querySelector('.ai-head button[title^="Close"]').getBoundingClientRect(); const p = document.querySelector('.ai-panel').getBoundingClientRect(); return { right: x.right, pr: p.right, w: window.innerWidth, pw: p.width }; });
   check('narrowest panel: the close button stays inside the panel and the window', fit.right <= fit.pr - 2 && fit.pr <= fit.w && fit.pw <= 290, JSON.stringify(fit));
-  await win.locator('.chat-input').fill('What notebooks do I have? Write something on this page.');
+  await win.locator('.chat-input').fill('What notebooks do I have? Fill the worksheet.');
   await win.locator('.chat-input').press('Enter');
   await win.locator('.chat-msg.assistant .chat-text').first().waitFor({ timeout: 20000 });
   await win.waitForFunction(() => !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 20000 });
   const reply = await win.locator('.chat-msg.assistant').last().textContent();
-  check('the answer streams in with the tools Claude used', /list notebooks/.test(reply) && /add text/.test(reply) && /Power electronics \(path: Power electronics, 2 pages/.test(reply), reply.slice(0, 300));
-  check('Claude Code got only the StudyNotes tools', /flags: strict=true blocked=true allowed=9/.test(reply), reply);
-  const page = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts.map((t) => t.text));
-  check('Claude changed the open notebook through StudyNotes', page.includes('Written by the chat'), JSON.stringify(page));
+  check('the answer streams in with the worksheet tools', /list notebooks/.test(reply) && /fill answers/.test(reply) && /Practice worksheet \(path: Practice worksheet, 1 pages/.test(reply), reply.slice(0, 300));
+  check('Claude Code got only the StudyNotes tools', /flags: strict=true blocked=true allowed=10/.test(reply), reply);
+  check('read_notebook describes the figure, questions and filled status', /"kind":"figure"/.test(reply) && /Compare the two cases/.test(reply) && /filled after: 2/.test(reply), reply);
+  check('add_text refuses to write on the PDF', /Use fill_answers for PDF answer boxes/.test(reply), reply);
+  check('oversized answer reports fits_chars', /"area":"p1:a3","ok":false,"fits_chars":[1-9]/.test(reply), reply);
+  const page = await ed(() => {
+    const e = window.__app.active, p = e.pages[0];
+    return e.pageData(p.id).texts;
+  });
+  check('fill_answers creates two editable boxes, preserves rich text and uses default and explicit colours',
+    page.length === 2 && page[0].c === '#000000' && page[1].c === '#334455'
+      && /<b>value<\/b>/.test(page[0].html) && /data-v="x=2"/.test(page[1].html)
+      && page[0].x >= 44 && page[0].y >= 99 && page[0].y + page[0].h <= 144
+      && page[1].x >= 44 && page[1].y >= 220 && page[1].y + page[1].h <= 263, JSON.stringify(page));
   check('the change is one Ctrl+Z away', await ed(() => { window.__app.active.tools.clearSelection(true); window.__app.active.undo(); return !window.__app.active.pageData(window.__app.active.pages[0].id).texts.length; }));
 
   // ---- the conversation continues (resume) ----
@@ -173,11 +190,70 @@ const { chooseDropdown } = require('./harness/page');
   await win.locator('.chat-input').press('Enter');
   await win.waitForFunction(() => /codex:/.test([...document.querySelectorAll('.chat-msg.assistant')].pop()?.textContent || '') && !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 20000 });
   const cx = await win.locator('.chat-msg.assistant').last().textContent();
-  check('ChatGPT (Codex): read-only, a new session (not Claude\'s), StudyNotes tools work', /list notebooks/.test(cx) && /sandbox=read-only/.test(cx) && /resumed=false/.test(cx) && /Power electronics/.test(cx), cx.slice(0, 300));
+  check('ChatGPT (Codex): read-only, a new session (not Claude\'s), StudyNotes tools work', /list notebooks/.test(cx) && /sandbox=read-only/.test(cx) && /resumed=false/.test(cx) && /Practice worksheet/.test(cx), cx.slice(0, 300));
   await win.locator('.chat-input').fill('codex again');
   await win.locator('.chat-input').press('Enter');
   await win.waitForFunction(() => /resumed=true/.test([...document.querySelectorAll('.chat-msg.assistant')].pop()?.textContent || ''), null, { timeout: 20000 });
   check('the next message goes on with the Codex session', true);
+
+  // ---- text tool: fitted even with Pro locked ----
+  await ed(() => {
+    const app = window.__app;
+    app.info.pro.pro = false;
+    app.active.aiPanel.close();
+    app.showSettings('pen');
+  });
+  const locked = await ed(() => {
+    const app = window.__app;
+    return app.mcp.run('fill_answers', {
+      notebook: app.active.rel, page: 1, answers: [{ area: 'p1:a3', blocks: [{ type: 'paragraph', text: 'Locked' }] }],
+    }).then(() => '', (err) => err.message);
+  });
+  check('fill_answers is refused on Free', /StudyNotes Pro/.test(locked), locked);
+  const color = win.getByLabel('Answer colour');
+  check('answer colour defaults to black', await color.inputValue() === '#000000');
+  await color.fill('#225588');
+  await win.getByRole('button', { name: 'Done', exact: true }).click();
+  const click = await ed(() => {
+    const e = window.__app.active;
+    e.viewer.scrollToPage(0);
+    e.setTool('text');
+    const worksheet = e.worksheet;
+    e.worksheet = (p) => new Promise((resolve) => {
+      e.releaseWorksheet = () => { e.worksheet = worksheet; resolve(worksheet.call(e, p)); };
+    });
+    const r = e.viewer.pageClientRect(0);
+    return { x: r.left + 330 * e.viewer.zoom, y: r.top + 240 * e.viewer.zoom };
+  });
+  await win.mouse.click(click.x, click.y);
+  await win.waitForFunction(() => document.activeElement?.classList.contains('textbox'));
+  await win.keyboard.insertText('Manual ');
+  await ed(() => window.__app.active.releaseWorksheet());
+  await win.waitForFunction(() => {
+    const e = window.__app.active;
+    const t = e.pageData(e.pages[0].id).texts.find((t) => t.id === e.textEdit?.id);
+    return t?.aw === false && document.activeElement?.dataset.id === t.id;
+  });
+  await win.keyboard.insertText('answer');
+  const manual = await ed(() => {
+    const e = window.__app.active;
+    e.finishEditing(true);
+    return e.pageData(e.pages[0].id).texts.at(-1);
+  });
+  check('clicking the empty right box types there with the configured colour on Free',
+    manual.text === 'Manual answer' && manual.c === '#225588' && !manual.aw && manual.x === 266
+      && manual.w === 190 && manual.y >= 220 && manual.y + manual.h <= 263, JSON.stringify(manual));
+
+  const existing = win.locator(`.textbox[data-id="${manual.id}"]`);
+  await existing.click();
+  await win.keyboard.press('End');
+  await win.keyboard.insertText(' edited');
+  const edited = await ed(() => {
+    const e = window.__app.active;
+    e.finishEditing(true);
+    return e.pageData(e.pages[0].id).texts.map((t) => t.text);
+  });
+  check('clicking existing worksheet text edits the same box', JSON.stringify(edited) === JSON.stringify(['Manual answer edited']), JSON.stringify(edited));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -452,6 +452,9 @@ const words = {
   'Message Claude…': 'Сообщение для Claude…', 'Message Claude': 'Сообщение для Claude', 'Claude is working…': 'Claude работает…', 'New chat': 'Новый чат', 'Start a new conversation': 'Начать новый разговор', '(done)': '(готово)',
   'Ask Claude about this notebook or tell it what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".': 'Спросите Claude об этой тетради или скажите, что сделать: «Перескажи страницу 3 на новой странице», «Составь глоссарий терминов», «Подчеркни ключевые термины на этой странице».',
   'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.': 'Работает через ваш Claude Code и вашу подписку Claude. Claude читает и меняет конспекты только через StudyNotes; Ctrl+Z отменяет каждое изменение.',
+  'Answer colour': 'Цвет ответов',
+  'Worksheet answers added': 'Ответы добавлены',
+  'This tool only writes on paper pages. Use fill_answers for PDF answer boxes or write_notes for notes on a new page.': 'Этот инструмент пишет только на страницах без PDF. Для полей ответа используйте fill_answers, для заметок на новой странице — write_notes.',
   // Notes style (write_notes)
   'Loading…': 'Загрузка…', 'Notes style': 'Стиль конспектов', 'Chat history': 'История чатов', 'Chat settings': 'Настройки чата', 'All chats, saved on this computer.': 'Все чаты, сохранены на этом компьютере.',
   'No chats yet.': 'Чатов пока нет.', 'Untitled chat': 'Чат без названия', 'Delete chat': 'Удалить чат', 'Attach files': 'Прикрепить файлы', 'Cannot attach': 'Нельзя прикрепить',
