@@ -126,23 +126,33 @@ onnxruntime-android if that is still too slow.
 The web build (`dist-web/`) is wrapped in a Capacitor 8 Android project
 (`android/`, `capacitor.config.json`, application ID
 `io.github.vlmelnik.studynotes`, `minSdk 29`, `compileSdk`/`targetSdk 36`,
-`android.minWebViewVersion: 109`). `android/app/build.gradle` reads
-`versionName` directly from `package.json`, excludes `*.map` source maps from
-the packaged APK assets, and `AndroidManifest.xml` sets
-`android:allowBackup="false"` so Android Auto Backup does not upload private
-notebooks or partial snapshots to Google cloud backup. `capacitor.config.json`
-sets `"loggingBehavior": "none"` (preventing Capacitor from logging base64
-payloads to logcat) and relies on Capacitor's default debug-only
-`webContentsDebuggingEnabled`.
+`android.minWebViewVersion: 119`, `server.errorPath: "webview-update.html"`).
+`android/app/build.gradle` reads `versionName` directly from `package.json`,
+excludes `*.map` source maps from the packaged APK assets, and
+`AndroidManifest.xml` sets `android:allowBackup="false"` so Android Auto Backup
+does not upload private notebooks or partial snapshots to Google cloud backup.
+`capacitor.config.json` sets `"loggingBehavior": "none"` (preventing Capacitor
+from logging base64 payloads to logcat) and relies on Capacitor's default
+debug-only `webContentsDebuggingEnabled`.
 
 ### WebView compatibility
 
-The web/Android build (`scripts/build.js --web`) targets `chrome109` and swaps
-`pdfjs-dist/build/pdf.mjs` and its worker for `pdfjs-dist/legacy/build/pdf.mjs`
-and `pdfjs-dist/legacy/build/pdf.worker.min.mjs`, because modern `pdf.mjs`
-relies on ES2025 `Iterator` / `Map.prototype.getOrInsertComputed` helpers that
-are absent on older Android WebViews (such as API 34's Chrome 113). Desktop
-Electron keeps the modern `pdf.mjs` build.
+The minimum supported Android System WebView / Chromium version is **119**
+(`android.minWebViewVersion: 119`). Below Chromium 119, PDF.js 6.4.x fails to
+open or render PDFs (`Promise.withResolvers` landed in Chromium 119;
+`ArrayBuffer.prototype.transferToFixedLength` is also required by its worker).
+Devices with an older WebView are routed by Capacitor's `server.errorPath` (and
+in plain browsers by `dist-web/webview-check.js`) to a static English + Russian
+page (`dist-web/webview-update.html`) with a Google Play link
+(`market://details?id=com.google.android.webview`).
+
+The web/Android build (`scripts/build.js --web`) targets `chrome119` and keeps
+`pdfjs-dist/legacy/build/pdf.mjs` and `pdfjs-dist/legacy/build/pdf.worker.min.mjs`,
+because modern `pdf.mjs` in `pdfjs-dist` 6.4.x uses ES2025/2026 APIs
+(`Map.prototype.getOrInsertComputed`, `Iterator` helpers, `Uint8Array`
+hex/base64) that are absent in Chromium 119, whereas `legacy` polyfills those
+and runs cleanly on Chromium 119+. Desktop Electron keeps the modern `pdf.mjs`
+build.
 
 ### Storage, atomicity and startup
 
@@ -153,37 +163,53 @@ same notebook folder layout as desktop: `notebook.json`, `pages/*.json`,
 
 - **Atomic writes & fsync:** `@capacitor/filesystem`'s `rename` deletes the
   destination before renaming and `writeFile` does not `fsync`. On Android,
-  `SnFiles.atomicWrite` writes a sibling `.sn-<hex>.tmp` file, calls
-  `FileDescriptor.sync()`, and atomically replaces the target with
-  `android.system.Os.rename`. Large files (> 768 KiB) write in chunks via
-  `writeFile` + `appendFile` and finish with `SnFiles.atomicRename` (`fsync` +
-  `Os.rename`). Leftover `.sn-*.tmp` files are cleaned up on startup.
+  `SnFiles` is required at startup (missing `SnFiles` fails startup with a clear
+  error rather than silently falling back to non-atomic delete-then-rename).
+  `SnFilesPlugin` runs all operations on a single-threaded FIFO executor
+  (`shutdown()` on destroy so queued writes finish in order), restricts paths
+  strictly to `DATA/{library,state}` and `CACHE/export`, maps full-disk errors
+  to `ENOSPC`, aborts and deletes temp files on `fsync` failure, and `fsync`s
+  the parent directory after `Os.rename` where supported. Large files (> 768 KiB)
+  write in chunks via `writeFile` + `appendFile` and finish with
+  `SnFiles.atomicRename` (`fsync` + `Os.rename` + parent dir `fsync`). Leftover
+  `.sn-*.tmp` files are cleaned up on startup.
 - **Large files:** reads stream raw binary bytes via
-  `Capacitor.convertFileSrc` + `fetch` (falling back to chunked `atob`/`btoa`),
-  `md5File` hashes natively in 64 KiB chunks via `SnFiles.md5File` (or in
-  bounded chunks in the fallback), and PDF imports are capped at 100 MiB with
-  a clear error message.
+  `Capacitor.convertFileSrc` + `fetch` (with explicit debug counters exposed for
+  emulator verification rather than silent fallback), `md5File` hashes natively
+  in 64 KiB chunks via `SnFiles.md5File`, and PDF imports cap both individual
+  files and multi-file batches at 100 MiB total while reading picked files
+  sequentially.
 - **Lifecycle & back button:** `src/renderer/web-entry.js` installs
   `@capacitor/app` `pause` and `visibilitychange` handlers to flush all open
-  editors and pending settings whenever the app backgrounds, and only exits
-  from the library root after a successful flush (asking the user if a save
-  fails, like desktop). Back first closes menus, dismissible modals, panels,
-  active text edits and selections before closing the notebook; non-dismissible
-  first-run modals exit cleanly instead of trapping the user.
+  editors and pending/in-flight settings whenever the app backgrounds, and only
+  exits from the library root after a successful flush (asking the user if a
+  save fails, like desktop). Back first closes menus, dismissible modals,
+  panels, active text edits and selections before closing the notebook;
+  non-dismissible first-run modals exit cleanly instead of trapping the user.
 
 At startup, `src/renderer/web-entry.js` checks `Capacitor.isNativePlatform()`:
 native Android uses the Capacitor + `SnFiles` adapter, `@capacitor/share`, and
 `@capacitor/app`; a plain browser keeps the existing IndexedDB adapter. The
 desktop Electron build (`src/renderer/main.js`) does not load any Capacitor code.
 
-### Building and installing the debug APK
+### Building and installing the CI / debug APK
 
 - **From CI:** `.github/workflows/android.yml` builds `app-debug.apk` on pull
   requests and pushes touching `android/`, `capacitor.config.json`, `src/`,
-  `scripts/build.js`, or `package*.json`, and uploads it as the
+  `scripts/build.js`, or `package*.json`, runs the required API 35 (`google_apis`
+  x86_64) emulator smoke test, and uploads the APK as the
   `studynotes-android-debug-apk` artifact. Download the zip, unpack
   `app-debug.apk`, and install it on a tablet/phone (allow installing from
   unknown sources) or via `adb install -r app-debug.apk`.
+- **Stable CI signing:** CI APKs are signed with a stable test key
+  (`studynotes-test`, decoded into `$RUNNER_TEMP` from repository secrets) so
+  newer CI APKs can be installed directly over older ones without uninstalling.
+  Fork PRs without secrets fall back to the default Android debug keystore with
+  a build warning. No keystore is ever committed to the repository.
+- **Data safety warning:** the Android build does not yet have Google Drive sync
+  or `.studynotes` backup export/import. **Uninstalling the app deletes all
+  on-device notes permanently.** Export important notebooks as PDFs before
+  uninstalling or switching between locally signed and CI-signed APKs.
 - **Locally** (requires Node 22, JDK 21, and Android SDK platform 36):
   ```bash
   npm ci
@@ -191,7 +217,6 @@ desktop Electron build (`src/renderer/main.js`) does not load any Capacitor code
   cd android && ./gradlew assembleDebug
   adb install -r app/build/outputs/apk/debug/app-debug.apk
   ```
-- No release signing keys are committed; only debug APKs are produced at this stage.
 
 ### What works on Android
 

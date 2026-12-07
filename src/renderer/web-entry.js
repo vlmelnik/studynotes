@@ -52,60 +52,61 @@ function showReadOnlyBanner() {
 }
 
 const isNative = Capacitor.isNativePlatform();
-const SnFiles = isNative && Capacitor.isPluginAvailable('SnFiles')
-  ? Capacitor.registerPlugin('SnFiles')
-  : null;
 const convertFileSrc = isNative ? (uri) => Capacitor.convertFileSrc(uri) : null;
 const boundFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 
-const nativeLibraryPlatform = isNative
-  ? capacitorMod.createCapacitorPlatform({
-    Filesystem,
-    SnFiles,
-    convertFileSrc,
-    fetch: boundFetch,
-    directory: Directory.Data,
-    rootDir: 'library',
-  })
-  : null;
-const nativeStatePlatform = isNative
-  ? capacitorMod.createCapacitorPlatform({
-    Filesystem,
-    SnFiles,
-    convertFileSrc,
-    fetch: boundFetch,
-    directory: Directory.Data,
-    rootDir: 'state',
-  })
-  : null;
-
-const apiOptions = isNative
-  ? {
-    version,
-    proOpen,
-    googleClientId: '', // GIS browser pop-ups do not work in Android WebView yet
-    platform: nativeLibraryPlatform,
-    statePlatform: nativeStatePlatform,
-    platformName: Capacitor.getPlatform(),
-    libraryLabel: 'On-device storage',
-    capabilities: capabilitiesMod.androidCapabilities(),
-    sharePdf: createCapacitorShareHandler({ Filesystem, Share, Directory }),
-  }
-  : {
-    version,
-    proOpen,
-    googleClientId,
-    capabilities: capabilitiesMod.webCapabilities(),
-  };
-
 Promise.resolve()
   .then(async () => {
+    let apiOptions;
     if (isNative) {
+      if (!Capacitor.isPluginAvailable('SnFiles')) {
+        throw new Error('Required native plugin SnFiles is unavailable. StudyNotes cannot start without atomic file storage.');
+      }
+      const SnFiles = Capacitor.registerPlugin('SnFiles');
+      const nativeLibraryPlatform = capacitorMod.createCapacitorPlatform({
+        Filesystem,
+        SnFiles,
+        convertFileSrc,
+        fetch: boundFetch,
+        directory: Directory.Data,
+        rootDir: 'library',
+      });
+      const nativeStatePlatform = capacitorMod.createCapacitorPlatform({
+        Filesystem,
+        SnFiles,
+        convertFileSrc,
+        fetch: boundFetch,
+        directory: Directory.Data,
+        rootDir: 'state',
+      });
+      // Expose read-only storage counters for automated emulator tests.
+      globalThis.__snPlatformStats = () => ({
+        library: nativeLibraryPlatform.getStats(),
+        state: nativeStatePlatform.getStats(),
+      });
       // Clean up any leftover .sn-*.tmp files from an interrupted previous run.
       await Promise.all([
         nativeLibraryPlatform.cleanupTempFiles().catch(() => 0),
         nativeStatePlatform.cleanupTempFiles().catch(() => 0),
       ]);
+      apiOptions = {
+        version,
+        proOpen,
+        googleClientId: '', // GIS browser pop-ups do not work in Android WebView yet
+        platform: nativeLibraryPlatform,
+        statePlatform: nativeStatePlatform,
+        platformName: Capacitor.getPlatform(),
+        libraryLabel: 'On-device storage',
+        capabilities: capabilitiesMod.androidCapabilities(),
+        sharePdf: createCapacitorShareHandler({ Filesystem, Share, Directory }),
+      };
+    } else {
+      apiOptions = {
+        version,
+        proOpen,
+        googleClientId,
+        capabilities: capabilitiesMod.webCapabilities(),
+      };
     }
     const res = await installWebApi(apiOptions);
     if (res && res.readOnly && !res.api) {

@@ -8,6 +8,10 @@ const lic = (f) => path.join(root, 'licenses', f);
 const parts = [
   ['Electron', 'MIT', nm('electron/LICENSE'), 'https://github.com/electron/electron (Chromium licences: LICENSES.chromium.html next to the program)'],
   ['Capacitor (@capacitor/core, @capacitor/android, @capacitor/app, @capacitor/filesystem, @capacitor/share – Android build)', 'MIT', nm('@capacitor/core/LICENSE'), 'https://github.com/ionic-team/capacitor'],
+  ['ION Filesystem Android (io.ionic.libs:ionfilesystem-android – Android build)', 'MIT', nm('@capacitor/filesystem/LICENSE'), 'https://github.com/ionic-team/ion-android-filesystem'],
+  ['AndroidX libraries (appcompat, activity, coordinatorlayout, core, core-splashscreen, fragment, webkit – Android build)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://developer.android.com/jetpack/androidx'],
+  ['Apache Cordova Android (org.apache.cordova:framework – bundled by Capacitor Android)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://github.com/apache/cordova-android'],
+  ['Kotlin standard library and kotlinx.coroutines (kotlin-stdlib, kotlinx-coroutines-core – Android build)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://github.com/JetBrains/kotlin, https://github.com/Kotlin/kotlinx.coroutines'],
   ['PDF.js (pdfjs-dist)', 'Apache-2.0', nm('pdfjs-dist/LICENSE'), 'https://github.com/mozilla/pdf.js'],
   ['pdf-lib', 'MIT', nm('pdf-lib/LICENSE.md'), 'https://github.com/Hopding/pdf-lib'],
   ['@pdf-lib/fontkit', 'MIT', lic('fontkit-LICENSE'), 'https://github.com/Hopding/fontkit'],
@@ -35,7 +39,7 @@ const parts = [
 let out = 'StudyNotes – third-party software\n=================================\n\nStudyNotes itself: MIT licence, (c) vlmelnik.\nIt includes the following software and fonts under their own licences.\n';
 for (const [name, l, file, url] of parts) {
   out += `\n\n${'-'.repeat(72)}\n${name}  –  ${l}\n${url}\n${'-'.repeat(72)}\n\n`;
-  out += fs.readFileSync(file, 'utf8').trim() + '\n';
+  out += fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n').trim() + '\n';
 }
 fs.writeFileSync(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), out);
 console.log('notices:', parts.length, 'components,', out.length, 'chars');

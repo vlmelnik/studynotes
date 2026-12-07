@@ -257,7 +257,21 @@ function importTooLargeError(name, maxMiB = MAX_IMPORT_PDF_MIB) {
   return new Error(`Cannot import "${name || 'file'}": files larger than ${maxMiB} MiB are not supported in this build.`);
 }
 
-function defaultPickFiles({ accept = '', multiple = false, maxBytes = 0 } = {}) {
+function importBatchTooLargeError(count, maxMiB = MAX_IMPORT_PDF_MIB) {
+  return new Error(`Cannot import ${count} files at once: importing more than ${maxMiB} MiB in total is not supported in this build.`);
+}
+
+async function readPickedBytes(entry) {
+  if (!entry) return null;
+  if (entry.bytes) return toUint8Array(entry.bytes);
+  if (typeof entry.readBytes === 'function') {
+    const data = await entry.readBytes();
+    return data ? toUint8Array(data) : null;
+  }
+  return null;
+}
+
+export function defaultPickFiles({ accept = '', multiple = false, maxBytes = 0 } = {}) {
   if (typeof document === 'undefined') return Promise.resolve([]);
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
@@ -278,21 +292,33 @@ function defaultPickFiles({ accept = '', multiple = false, maxBytes = 0 } = {}) 
       input.remove();
       reject(err);
     };
-    input.addEventListener('change', async () => {
+    input.addEventListener('change', () => {
       try {
         const list = [...(input.files || [])];
         if (maxBytes > 0) {
+          const maxMiB = Math.round(maxBytes / (1024 * 1024));
+          let totalBytes = 0;
           for (const f of list) {
-            if (typeof f.size === 'number' && f.size > maxBytes) {
-              fail(importTooLargeError(f.name, Math.round(maxBytes / (1024 * 1024))));
-              return;
+            if (typeof f.size === 'number') {
+              if (f.size > maxBytes) {
+                fail(importTooLargeError(f.name, maxMiB));
+                return;
+              }
+              totalBytes += f.size;
+              if (totalBytes > maxBytes) {
+                fail(importBatchTooLargeError(list.length, maxMiB));
+                return;
+              }
             }
           }
         }
-        const out = await Promise.all(list.map(async (f) => ({
+        // Defer reading bytes so callers can process multiple files one by one
+        // without holding every file's ArrayBuffer in memory simultaneously.
+        const out = list.map((f) => ({
           name: f.name,
-          bytes: new Uint8Array(await f.arrayBuffer()),
-        })));
+          size: typeof f.size === 'number' ? f.size : undefined,
+          readBytes: async () => new Uint8Array(await f.arrayBuffer()),
+        }));
         finish(out);
       } catch (err) {
         fail(err);
@@ -609,12 +635,23 @@ export async function createLocalApi({
     createFolder: (parentRel, name) => library.createFolder(parentRel, name),
     createNotebook: (parentRel, opts) => library.createNotebook(parentRel, opts),
     importDialog: async (parentRel) => {
-      const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES });
+      const picked = (await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES })) || [];
+      let knownTotal = 0;
+      for (const f of picked) {
+        if (!f) continue;
+        const size = typeof f.size === 'number' ? f.size : (f.bytes ? f.bytes.byteLength : 0);
+        if (size > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(f.name);
+        knownTotal += size;
+        if (knownTotal > MAX_IMPORT_PDF_BYTES) throw importBatchTooLargeError(picked.length);
+      }
       const out = [];
-      for (const f of picked || []) {
-        if (!f || !f.bytes) continue;
-        const bytes = toUint8Array(f.bytes);
+      let totalRead = 0;
+      for (const f of picked) {
+        const bytes = await readPickedBytes(f);
+        if (!bytes) continue;
         if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(f.name);
+        totalRead += bytes.byteLength;
+        if (totalRead > MAX_IMPORT_PDF_BYTES) throw importBatchTooLargeError(picked.length);
         const rel = await library.importPdf(parentRel, {
           name: f.name || 'Imported.pdf',
           copyTo: (target) => platform.fs.writeAtomic(target, bytes),
@@ -765,8 +802,8 @@ export async function createLocalApi({
     addSourceDialog: async (rel) => {
       const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: false, maxBytes: MAX_IMPORT_PDF_BYTES });
       const first = picked && picked[0];
-      if (!first || !first.bytes) return null;
-      const bytes = toUint8Array(first.bytes);
+      const bytes = await readPickedBytes(first);
+      if (!bytes) return null;
       if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
       const src = await library.addSource(rel, {
         name: first.name || 'Document.pdf',
@@ -779,8 +816,13 @@ export async function createLocalApi({
     },
     addSourceFile: () => notSupported('addSourceFile'),
     pickImages: async () => {
-      const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true });
-      return (picked || []).filter((f) => f && f.bytes).map((f) => ({ name: f.name || 'image.png', bytes: toUint8Array(f.bytes) }));
+      const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES });
+      const out = [];
+      for (const f of picked || []) {
+        const bytes = await readPickedBytes(f);
+        if (bytes) out.push({ name: f.name || 'image.png', bytes });
+      }
+      return out;
     },
     readImageFile: () => notSupported('readImageFile'),
     // Offline background removal in a browser worker (onnxruntime-web, WebAssembly).

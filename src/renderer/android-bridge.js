@@ -137,9 +137,13 @@ export async function flushAppWork(app) {
       if (ed && typeof ed.flush === 'function') jobs.push(ed.flush());
     }
   }
-  if (app.saveSettings && typeof app.saveSettings.flush === 'function') {
+  if (app.saveSettings) {
+    const active = typeof app.saveSettings.inFlight === 'function' ? app.saveSettings.inFlight() : null;
+    if (active) jobs.push(Promise.resolve(active));
     const pending = typeof app.saveSettings.isPending === 'function' ? app.saveSettings.isPending() : false;
-    if (pending) jobs.push(Promise.resolve(app.saveSettings.flush()));
+    if (pending && typeof app.saveSettings.flush === 'function') {
+      jobs.push(Promise.resolve(app.saveSettings.flush()));
+    }
   }
   if (jobs.length) await Promise.all(jobs);
 }

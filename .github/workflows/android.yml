@@ -52,8 +52,30 @@ jobs:
       - run: npm ci
       - name: Build web bundle and sync Capacitor Android
         run: npm run build:android
+      - name: Prepare CI APK signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            KS_PATH="$RUNNER_TEMP/studynotes-test.p12"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            echo "STUDYNOTES_ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "STUDYNOTES_ANDROID_KEY_ALIAS=studynotes-test" >> "$GITHUB_ENV"
+            echo "CI test keystore prepared in RUNNER_TEMP."
+          else
+            echo "::warning::ANDROID_TEST_KEYSTORE_B64 or ANDROID_TEST_KEYSTORE_PASSWORD secret is absent; falling back to the default Android debug keystore."
+          fi
       - name: Assemble debug APK
+        env:
+          STUDYNOTES_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
         run: cd android && chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+      - name: Remove decoded keystore from runner temp
+        if: always()
+        run: rm -f "$RUNNER_TEMP/studynotes-test.p12"
+      - name: Verify APK signing certificate
+        run: keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner:|SHA256:" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: studynotes-android-debug-apk
@@ -64,7 +86,7 @@ jobs:
     if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'guest-contrib/')) }}
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -84,10 +106,13 @@ jobs:
       - name: Run Android emulator smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 34
+          api-level: 35
           arch: x86_64
-          target: default
+          target: google_apis
           profile: pixel_tablet
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node test/e2e/android-emulator-smoke.js android/app/build/outputs/apk/debug/app-debug.apk
+          script: |
+            echo "=== Android System WebView version ==="
+            adb shell dumpsys package com.google.android.webview | grep versionName
+            node test/e2e/android-emulator-smoke.js android/app/build/outputs/apk/debug/app-debug.apk

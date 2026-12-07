@@ -1,6 +1,7 @@
 # Data files are read byte for byte (word lists, dictionaries, language data,
 # fonts): never convert their line endings on checkout (Windows: CRLF).
 assets/** -text
+assets/THIRD-PARTY-NOTICES.txt text eol=lf
 *.traineddata.gz binary
 
 /tools/guest-contributions/*.sh text eol=lf

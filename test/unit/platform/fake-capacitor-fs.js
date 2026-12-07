@@ -246,13 +246,30 @@ function createFakeSnFiles(fakeFs) {
     return e;
   }
 
+  function validatePath(directory, relPath, allowRoot = false) {
+    const dir = directory || 'DATA';
+    if (dir !== 'DATA' && dir !== 'CACHE') {
+      throw posixErr('EINVAL', `Unsupported directory: ${dir}`);
+    }
+    const k = fakeFs._clean(relPath);
+    if (!k) throw posixErr('EINVAL', 'Path must specify an allowed root');
+    const segs = k.split('/');
+    for (const s of segs) {
+      if (!s || s === '.' || s === '..') throw posixErr('EINVAL', `Invalid path segment in: ${relPath}`);
+    }
+    const rootSeg = segs[0];
+    const allowed = dir === 'DATA' ? (rootSeg === 'library' || rootSeg === 'state') : rootSeg === 'export';
+    if (!allowed) throw posixErr('EINVAL', `Path outside allowed roots (${dir}): ${relPath}`);
+    if (!allowRoot && segs.length < 2) throw posixErr('EINVAL', `Refusing to target root directory: ${relPath}`);
+    return { dir, k };
+  }
+
   return {
     _synced: synced,
 
     async atomicWrite({ path: p, data, directory = 'DATA' }) {
-      const b = fakeFs._bucket(directory);
-      const k = fakeFs._clean(p);
-      if (!k) throw posixErr('EINVAL', 'atomicWrite: path is required');
+      const { dir, k } = validatePath(directory, p, false);
+      const b = fakeFs._bucket(dir);
       if (fakeFs._isDir(b, k)) throw posixErr('EISDIR', `is a directory: ${k}`);
       const parent = fakeFs._parentOf(k);
       if (parent) {
@@ -270,9 +287,9 @@ function createFakeSnFiles(fakeFs) {
     },
 
     async atomicRename({ from, to, directory = 'DATA', sync = true }) {
-      const b = fakeFs._bucket(directory);
-      const a = fakeFs._clean(from);
-      const t = fakeFs._clean(to);
+      const { dir, k: a } = validatePath(directory, from, false);
+      const { k: t } = validatePath(dir, to, false);
+      const b = fakeFs._bucket(dir);
       const srcDir = b.dirs.has(a);
       const srcFile = b.files.has(a);
       if (!srcDir && !srcFile) throw posixErr('ENOENT', `no such file: ${a}`);
@@ -286,8 +303,8 @@ function createFakeSnFiles(fakeFs) {
     },
 
     async md5File({ path: p, directory = 'DATA' }) {
-      const b = fakeFs._bucket(directory);
-      const k = fakeFs._clean(p);
+      const { dir, k } = validatePath(directory, p, false);
+      const b = fakeFs._bucket(dir);
       if (fakeFs._isDir(b, k)) throw posixErr('EISDIR', `is a directory: ${k}`);
       const f = b.files.get(k);
       if (!f) throw posixErr('ENOENT', `no such file: ${k}`);
@@ -295,12 +312,12 @@ function createFakeSnFiles(fakeFs) {
     },
 
     async cleanupTempFiles({ rootDir = '', directory = 'DATA' }) {
-      const b = fakeFs._bucket(directory);
-      const r = fakeFs._clean(rootDir);
-      const prefix = r ? r + '/' : '';
+      const { dir, k: r } = validatePath(directory, rootDir, true);
+      const b = fakeFs._bucket(dir);
+      const prefix = r + '/';
       let removed = 0;
       for (const key of [...b.files.keys()]) {
-        if (prefix && !key.startsWith(prefix)) continue;
+        if (!key.startsWith(prefix)) continue;
         const base = key.slice(key.lastIndexOf('/') + 1);
         if (TEMP_FILE_RE.test(base)) {
           b.files.delete(key);

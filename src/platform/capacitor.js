@@ -221,10 +221,19 @@ function createCapacitorPlatform({
   if (!Filesystem || typeof Filesystem.readFile !== 'function') {
     throw new TypeError('createCapacitorPlatform requires a Capacitor Filesystem plugin');
   }
+  if (!SnFiles || typeof SnFiles.atomicWrite !== 'function' || typeof SnFiles.atomicRename !== 'function') {
+    throw new Error('createCapacitorPlatform requires the native SnFiles plugin for atomic file writes');
+  }
 
   const root = rootDir ? paths.normalize(rootDir) : '';
   const randomHex = (n) => bufHex(randomBytes(n));
   const useFetch = typeof convertFileSrc === 'function' && typeof fetchFn === 'function';
+  const stats = {
+    fetchReads: 0,
+    fetchReadFallbacks: 0,
+    bridgeReads: 0,
+    fetchMd5: 0,
+  };
 
   function fullPath(p) {
     const n = paths.normalize(p);
@@ -300,11 +309,7 @@ function createCapacitorPlatform({
   }
 
   async function renameAtomic(fromFull, toFull, { sync = true } = {}) {
-    if (SnFiles && typeof SnFiles.atomicRename === 'function') {
-      await SnFiles.atomicRename({ from: fromFull, to: toFull, directory, sync });
-      return;
-    }
-    await Filesystem.rename({ from: fromFull, to: toFull, directory, toDirectory: directory });
+    await SnFiles.atomicRename({ from: fromFull, to: toFull, directory, sync });
   }
 
   async function writeChunksToTemp(tmpFull, bytes) {
@@ -400,11 +405,21 @@ function createCapacitorPlatform({
         if (st.uri) {
           try {
             const res = await fetchFn(convertFileSrc(st.uri), { cache: 'no-store' });
-            if (res && res.ok) return new Uint8Array(await res.arrayBuffer());
-          } catch { /* fall back to bridge readFile */ }
+            if (res && res.ok) {
+              const bytes = new Uint8Array(await res.arrayBuffer());
+              stats.fetchReads++;
+              return bytes;
+            }
+            stats.fetchReadFallbacks++;
+          } catch {
+            stats.fetchReadFallbacks++;
+          }
+        } else {
+          stats.fetchReadFallbacks++;
         }
       }
       try {
+        stats.bridgeReads++;
         return await decodeReadResult(await Filesystem.readFile({ path: full, directory }));
       } catch (err) {
         throw normalizeError(err);
@@ -599,6 +614,7 @@ function createCapacitorPlatform({
             } finally {
               reader.releaseLock();
             }
+            stats.fetchMd5++;
             return hasher.digest();
           }
         } catch { /* fall through to chunked readFile */ }
@@ -667,6 +683,7 @@ function createCapacitorPlatform({
     now,
     features: { hardLinks: false, caseInsensitive: false },
     cleanupTempFiles,
+    getStats: () => ({ ...stats }),
   };
 }
 

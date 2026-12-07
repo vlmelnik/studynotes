@@ -43,6 +43,10 @@ function rewriteWebIndexHtml(html, { googleClientId = '' } = {}) {
   if (googleClientId) {
     for (const [directive, sources] of Object.entries(GOOGLE_CSP)) out = addCspSources(out, directive, sources);
   }
+  out = out.replace(
+    /(\r?\n)(\s*)(<script type="module" src="app\.js"><\/script>)/,
+    '$1$2<script src="webview-check.js"></script>$1$2$3',
+  );
   return out.replace(/(\r?\n)(<\/head>)/, '$1  <meta name="robots" content="noindex, nofollow">$1$2');
 }
 
@@ -58,7 +62,7 @@ function checkGoogleClientId(id) {
 // worker script) and the LSTM-only WebAssembly cores (the worker picks relaxed
 // SIMD, SIMD or plain).
 const OCR_CORES = ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'];
-async function buildWebOcr(dist, { minify, target = 'chrome109' }) {
+async function buildWebOcr(dist, { minify, target = 'chrome119' }) {
   const { OCR_MODELS } = require(path.join(root, 'src', 'shared', 'ocr-pool.js'));
   fs.mkdirSync(path.join(dist, 'ocr'), { recursive: true });
   for (const { file } of OCR_MODELS) fs.copyFileSync(path.join(root, 'assets', 'ocr', file), path.join(dist, 'ocr', file));
@@ -100,11 +104,14 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
     },
   };
 
-  // Web and Android WebView builds target Chrome 109+ and use pdf.js's legacy
-  // bundle + worker (modern pdf.mjs requires ES2025 Iterator / Map helpers
-  // absent in Android WebViews such as API 34's Chrome 113). Desktop Electron
-  // keeps the modern build.
-  const webTarget = 'chrome109';
+  // Web and Android WebView builds target Chrome 119+ (matching
+  // capacitor.config.json android.minWebViewVersion: 119) and keep pdf.js's
+  // legacy bundle + worker: modern pdf.mjs in pdfjs-dist 6.4.x uses ES2025/2026
+  // features (Map.prototype.getOrInsertComputed, Iterator helpers, Uint8Array
+  // hex/base64) absent on Chrome 119, whereas legacy polyfills those while
+  // requiring Chrome 119+ (Promise.withResolvers, transferToFixedLength).
+  // Desktop Electron keeps the modern build.
+  const webTarget = 'chrome119';
   const pdfjsLegacyPlugin = {
     name: 'studynotes-pdfjs-legacy',
     setup(b) {
@@ -145,6 +152,8 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   const indexDst = path.join(dist, 'index.html');
   if (web) {
     fs.writeFileSync(indexDst, rewriteWebIndexHtml(fs.readFileSync(indexSrc, 'utf8'), { googleClientId }));
+    fs.copyFileSync(path.join(root, 'src', 'renderer', 'webview-update.html'), path.join(dist, 'webview-update.html'));
+    fs.copyFileSync(path.join(root, 'src', 'renderer', 'webview-check.js'), path.join(dist, 'webview-check.js'));
     fs.writeFileSync(path.join(dist, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
   } else {
     fs.copyFileSync(indexSrc, indexDst);

@@ -15,9 +15,17 @@ contract('capacitor (with SnFiles)', async () => {
   return { platform: createCapacitorPlatform({ Filesystem: fake, SnFiles: createFakeSnFiles(fake) }) };
 });
 
-contract('capacitor (fallback without SnFiles)', async () => ({
-  platform: createCapacitorPlatform({ Filesystem: createFakeCapacitorFilesystem() }),
-}));
+test('capacitor: refuses to start when native SnFiles plugin is missing', () => {
+  const fake = createFakeCapacitorFilesystem();
+  assert.throws(
+    () => createCapacitorPlatform({ Filesystem: fake }),
+    /SnFiles/,
+  );
+  assert.throws(
+    () => createCapacitorPlatform({ Filesystem: fake, SnFiles: {} }),
+    /SnFiles/,
+  );
+});
 
 test('capacitor: files land under Directory.Data/library/ by default', async () => {
   const fake = createFakeCapacitorFilesystem();
@@ -30,19 +38,26 @@ test('capacitor: files land under Directory.Data/library/ by default', async () 
   assert.strictEqual(await P.fs.readText('Math/Lecture 1/notebook.json'), '{"title":"Calc"}');
 });
 
-test('capacitor: kill between delete and rename loses data with plain Filesystem.rename, while SnFiles stays atomic', async () => {
+test('capacitor: plain Filesystem.rename loses data on crash between delete and rename, while SnFiles stays atomic', async () => {
   // 1. Plain @capacitor/filesystem rename (delete-then-rename): simulated crash
   // right after destination deletion loses note.json completely.
   const plainFake = createFakeCapacitorFilesystem();
-  const plainP = createCapacitorPlatform({ Filesystem: plainFake });
-  await plainP.fs.writeAtomic('note.json', 'old-version');
+  await plainFake.writeFile({ path: 'library/note.json', data: bytesToBase64(new TextEncoder().encode('old-version')), directory: 'DATA', recursive: true });
+  await plainFake.writeFile({ path: 'library/.sn-1234.tmp', data: bytesToBase64(new TextEncoder().encode('new-version')), directory: 'DATA', recursive: true });
   plainFake.onAfterRenameDelete = () => {
     const err = new Error('process killed between delete and rename');
     err.code = 'OS-PLUG-FILE-0013';
     throw err;
   };
-  await assert.rejects(plainP.fs.writeAtomic('note.json', 'new-version'), /process killed/);
-  assert.strictEqual(await plainP.fs.stat('note.json'), null, 'plain delete-then-rename loses destination on crash');
+  await assert.rejects(
+    plainFake.rename({ from: 'library/.sn-1234.tmp', to: 'library/note.json', directory: 'DATA', toDirectory: 'DATA' }),
+    /process killed/,
+  );
+  await assert.rejects(
+    plainFake.stat({ path: 'library/note.json', directory: 'DATA' }),
+    { code: 'OS-PLUG-FILE-0008' },
+    'plain delete-then-rename loses destination on crash',
+  );
 
   // 2. Native SnFiles path (small write via atomicWrite + large chunked write via atomicRename):
   // never deletes the destination first, fsyncs before replacing, and keeps old or new on failure.
@@ -126,9 +141,12 @@ test('capacitor: large files use chunked append writes, convertFileSrc+fetch bin
   for (let i = 0; i < payload.length; i++) payload[i] = (i * 41 + 3) & 0xff;
   const expectedMd5 = md5Hex(payload);
 
-  // With convertFileSrc + fetch (no SnFiles): chunked write, fetch binary read, streaming fetch md5File
+  // With convertFileSrc + fetch and SnFiles (without md5File to also exercise streaming fetch md5):
+  const snCore = createFakeSnFiles(fake);
+  const snNoMd5 = { atomicWrite: snCore.atomicWrite, atomicRename: snCore.atomicRename, cleanupTempFiles: snCore.cleanupTempFiles };
   const P = createCapacitorPlatform({
     Filesystem: fake,
+    SnFiles: snNoMd5,
     convertFileSrc,
     fetch: fakeFetch,
     writeChunkBytes: 6144,
@@ -141,12 +159,14 @@ test('capacitor: large files use chunked append writes, convertFileSrc+fetch bin
   assert.strictEqual(fetchCalls, 1, 'readFile should use convertFileSrc + fetch');
   assert.strictEqual(readCalls.length, 0, 'readFile should not cross base64 bridge when fetch succeeds');
   assert.deepStrictEqual([...got], [...payload]);
+  assert.deepStrictEqual(P.getStats(), { fetchReads: 1, fetchReadFallbacks: 0, bridgeReads: 0, fetchMd5: 0 });
 
   assert.strictEqual(await P.fs.md5File('large.pdf'), expectedMd5);
-  assert.strictEqual(fetchCalls, 2, 'md5File should stream via fetch body reader when SnFiles is absent');
+  assert.strictEqual(fetchCalls, 2, 'md5File should stream via fetch body reader when SnFiles.md5File is absent');
+  assert.strictEqual(P.getStats().fetchMd5, 1);
 
-  // Fallback without fetch or SnFiles: md5File reads in bounded chunks using offset + length
-  const P2 = createCapacitorPlatform({ Filesystem: fake, hashChunkBytes: 4096 });
+  // Fallback without fetch or SnFiles.md5File: md5File reads in bounded chunks using offset + length
+  const P2 = createCapacitorPlatform({ Filesystem: fake, SnFiles: snNoMd5, hashChunkBytes: 4096 });
   readCalls.length = 0;
   assert.strictEqual(await P2.fs.md5File('large.pdf'), expectedMd5);
   assert.strictEqual(readCalls.length, Math.ceil(payload.length / 4096));
@@ -157,6 +177,17 @@ test('capacitor: large files use chunked append writes, convertFileSrc+fetch bin
   readCalls.length = 0;
   assert.strictEqual(await P3.fs.md5File('large.pdf'), expectedMd5);
   assert.strictEqual(readCalls.length, 0, 'SnFiles.md5File hashes natively without JS reads');
+
+  // Fetch failure increments fetchReadFallbacks and bridgeReads (never silent).
+  const P4 = createCapacitorPlatform({
+    Filesystem: fake,
+    SnFiles: createFakeSnFiles(fake),
+    convertFileSrc,
+    fetch: async () => { throw new Error('network failed'); },
+  });
+  const fallbackBytes = await P4.fs.readFile('large.pdf');
+  assert.deepStrictEqual([...fallbackBytes], [...payload]);
+  assert.deepStrictEqual(P4.getStats(), { fetchReads: 0, fetchReadFallbacks: 1, bridgeReads: 1, fetchMd5: 0 });
 });
 
 test('capacitor: list retries transient OS-PLUG-FILE-0013 during concurrent temp rename', async () => {
@@ -242,8 +273,11 @@ test('capacitor: leftover .sn-*.tmp files are never mistaken for data and are cl
   assert.ok(await P.fs.stat(`${rel}/notebook.json`));
   assert.ok(await P.fs.stat(`${rel}/pages/abcd1234.json`));
 
-  // Also test JS fallback cleanup (without SnFiles).
-  const P2 = createCapacitorPlatform({ Filesystem: fake });
+  // Also test JS fallback cleanup (when SnFiles omits cleanupTempFiles).
+  const P2 = createCapacitorPlatform({
+    Filesystem: fake,
+    SnFiles: { atomicWrite: snFiles.atomicWrite, atomicRename: snFiles.atomicRename },
+  });
   await fake.writeFile({ path: `library/${rel}/.sn-1122334455667788.tmp`, data: bytesToBase64(new Uint8Array([9])), directory: 'DATA', recursive: true });
   assert.strictEqual(await P2.cleanupTempFiles(), 1);
   assert.strictEqual(await P2.fs.stat(`${rel}/.sn-1122334455667788.tmp`), null);
@@ -290,10 +324,26 @@ test('capacitor: works in a bare WebView VM without Node globals, Buffer, btoa, 
     throw new Error('capacitor.js may not require ' + m);
   });
   assert.strictEqual(vm.runInContext('typeof crypto + typeof Buffer + typeof process + typeof btoa + typeof atob', ctx), 'undefinedundefinedundefinedundefinedundefined');
-  const P = capMod.createCapacitorPlatform({ Filesystem: createFakeCapacitorFilesystem() });
+  const bareFake = createFakeCapacitorFilesystem();
+  const P = capMod.createCapacitorPlatform({ Filesystem: bareFake, SnFiles: createFakeSnFiles(bareFake) });
   await P.fs.writeAtomic('Übung/x.json', '{"ok":true}');
   assert.strictEqual(await P.fs.readText('Übung/x.json'), '{"ok":true}');
   assert.strictEqual(await P.hash.sha256('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.strictEqual(await P.hash.md5('abc'), '900150983cd24fb0d6963f7d28e17f72');
   assert.strictEqual(await P.hash.sha1('abc'), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+});
+
+test('capacitor: SnFiles enforces DATA library/state and CACHE export root boundaries', async () => {
+  const fake = createFakeCapacitorFilesystem();
+  const sn = createFakeSnFiles(fake);
+  await sn.atomicWrite({ path: 'library/a.json', data: bytesToBase64(new Uint8Array([1])), directory: 'DATA' });
+  await sn.atomicWrite({ path: 'state/settings.json', data: bytesToBase64(new Uint8Array([2])), directory: 'DATA' });
+  await sn.atomicWrite({ path: 'export/out.pdf', data: bytesToBase64(new Uint8Array([3])), directory: 'CACHE' });
+  await assert.rejects(sn.atomicWrite({ path: 'other/evil.txt', data: 'AA==', directory: 'DATA' }), { code: 'EINVAL' });
+  await assert.rejects(sn.atomicWrite({ path: 'library2/evil.txt', data: 'AA==', directory: 'DATA' }), { code: 'EINVAL' });
+  await assert.rejects(sn.atomicWrite({ path: 'library', data: 'AA==', directory: 'DATA' }), { code: 'EINVAL' });
+  await assert.rejects(sn.atomicWrite({ path: 'other/out.pdf', data: 'AA==', directory: 'CACHE' }), { code: 'EINVAL' });
+  await assert.rejects(sn.atomicWrite({ path: 'library/a.json', data: 'AA==', directory: 'EXTERNAL' }), { code: 'EINVAL' });
+  await assert.rejects(sn.cleanupTempFiles({ rootDir: '', directory: 'DATA' }), { code: 'EINVAL' });
+  assert.deepStrictEqual(await sn.cleanupTempFiles({ rootDir: 'library', directory: 'DATA' }), { removed: 0 });
 });

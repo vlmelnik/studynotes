@@ -3,6 +3,10 @@ import groovy.json.JsonSlurper
 apply plugin: 'com.android.application'
 
 def pkgJson = new JsonSlurper().parseText(file('../../package.json').text)
+def ciKeystorePath = System.getenv('STUDYNOTES_ANDROID_KEYSTORE_PATH')
+def ciKeystorePassword = System.getenv('STUDYNOTES_ANDROID_KEYSTORE_PASSWORD')
+def ciKeyAlias = System.getenv('STUDYNOTES_ANDROID_KEY_ALIAS') ?: 'studynotes-test'
+def hasCiSigning = ciKeystorePath && ciKeystorePassword && file(ciKeystorePath).exists()
 
 android {
     namespace = "io.github.vlmelnik.studynotes"
@@ -20,7 +24,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.map'
         }
     }
+    signingConfigs {
+        if (hasCiSigning) {
+            ci {
+                storeFile file(ciKeystorePath)
+                storePassword ciKeystorePassword
+                keyAlias ciKeyAlias
+                keyPassword ciKeystorePassword
+                storeType 'PKCS12'
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasCiSigning) {
+                signingConfig signingConfigs.ci
+            } else {
+                logger.warn('STUDYNOTES_ANDROID_KEYSTORE_PATH / STUDYNOTES_ANDROID_KEYSTORE_PASSWORD not set; using default Android debug keystore.')
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

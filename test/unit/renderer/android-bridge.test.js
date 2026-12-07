@@ -371,11 +371,145 @@ test('createLocalApi + Capacitor platform persists notebooks, shares PDFs, and e
     assert.equal(shared.length, 2);
     assert.match(shared[1].files[0], /^file:\/\/\/data\/CACHE\/export\/Physics/);
 
-    // Import size cap rejects PDFs over 100 MiB with a clear message.
+    // Import size cap rejects a single PDF over 100 MiB and a multi-file selection whose total exceeds 100 MiB.
     nextPick = [{ name: 'HugeTextbook.pdf', bytes: new Uint8Array(100 * 1024 * 1024 + 1) }];
     await assert.rejects(api.importDialog(''), /HugeTextbook\.pdf.*100 MiB/);
     await assert.rejects(api.addSourceDialog(rel), /HugeTextbook\.pdf.*100 MiB/);
+
+    // Multi-file total > 100 MiB (two 60 MiB files) must be rejected before writing either file.
+    const countBefore = (await api.list('')).notebooks.length;
+    nextPick = [
+      { name: 'Part1.pdf', size: 60 * 1024 * 1024, readBytes: async () => { throw new Error('should not read over-cap batch'); } },
+      { name: 'Part2.pdf', size: 60 * 1024 * 1024, readBytes: async () => { throw new Error('should not read over-cap batch'); } },
+    ];
+    await assert.rejects(api.importDialog(''), /100 MiB/);
+    assert.equal((await api.list('')).notebooks.length, countBefore);
+
+    // Multi-file selection within the cap is read sequentially (one file at a time, not Promise.all).
+    const readEvents = [];
+    const samplePdf = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55, 10]);
+    nextPick = [
+      {
+        name: 'SeqA.pdf',
+        size: samplePdf.length,
+        async readBytes() {
+          readEvents.push('read-A');
+          return samplePdf;
+        },
+      },
+      {
+        name: 'SeqB.pdf',
+        size: samplePdf.length,
+        async readBytes() {
+          // By the time B is read, A must already be written to the library.
+          assert.ok(dataBucket.files.has('library/SeqA/source.pdf'), 'first file written before reading second');
+          readEvents.push('read-B');
+          return samplePdf;
+        },
+      },
+    ];
+    const imported = await api.importDialog('');
+    assert.equal(imported.length, 2);
+    assert.deepEqual(readEvents, ['read-A', 'read-B']);
   } finally {
     dispose();
+  }
+});
+
+test('flushAppWork and handleBackButton await an in-progress settings write even when debounce is no longer pending', async () => {
+  const { flushAppWork, handleBackButton } = await loadBridge();
+  const { debounce } = await import('../../../src/renderer/ui.js');
+
+  let resolveWrite;
+  let writeFinished = false;
+  const saveSettings = debounce(() => new Promise((resolve) => {
+    resolveWrite = () => { writeFinished = true; resolve(); };
+  }), 5);
+
+  // Trigger debounce and wait for the timer to fire so isPending() becomes false
+  // while the async settings write is still in flight.
+  saveSettings();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(saveSettings.isPending(), false);
+  assert.equal(writeFinished, false);
+
+  let exited = false;
+  const emptyDoc = { querySelectorAll: () => [], querySelector: () => null };
+  const exitPromise = handleBackButton({
+    app: { editors: [], opening: new Set(), active: null, library: { folder: '' }, saveSettings },
+    doc: emptyDoc,
+    exitApp: () => { exited = true; },
+    retryDelayMs: 0,
+  });
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(exited, false, 'must not exit while settings write is still in progress');
+
+  resolveWrite();
+  assert.equal(await exitPromise, 'exit');
+  assert.equal(writeFinished, true);
+  assert.equal(exited, true);
+
+  // If an in-progress settings write rejects, flushAppWork must surface that error.
+  let rejectInFlight;
+  const failingInFlight = debounce(() => new Promise((_, reject) => { rejectInFlight = reject; }), 5);
+  failingInFlight();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(failingInFlight.isPending(), false);
+  const flushP = flushAppWork({ editors: [], saveSettings: failingInFlight });
+  rejectInFlight(new Error('ENOSPC settings'));
+  await assert.rejects(flushP, /ENOSPC settings/);
+});
+
+test('defaultPickFiles enforces total maxBytes across multiple files and defers reading bytes', async () => {
+  const { defaultPickFiles } = await loadApiLocal();
+  const prevDoc = globalThis.document;
+  let lastInput = null;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'input');
+      const listeners = new Map();
+      const el = {
+        style: {},
+        files: [],
+        addEventListener(ev, fn) { listeners.set(ev, fn); },
+        remove() { el.removed = true; },
+        click() { el.clicked = true; },
+        trigger(ev) { const fn = listeners.get(ev); if (fn) fn(); },
+      };
+      lastInput = el;
+      return el;
+    },
+    body: { append() {} },
+  };
+  try {
+    // Two 60 MiB files exceed a 100 MiB cap together without reading either file's bytes.
+    const cap = 100 * 1024 * 1024;
+    const p1 = defaultPickFiles({ accept: '.pdf', multiple: true, maxBytes: cap });
+    lastInput.files = [
+      { name: 'A.pdf', size: 60 * 1024 * 1024, async arrayBuffer() { throw new Error('must not read'); } },
+      { name: 'B.pdf', size: 60 * 1024 * 1024, async arrayBuffer() { throw new Error('must not read'); } },
+    ];
+    lastInput.trigger('change');
+    await assert.rejects(p1, /100 MiB/);
+
+    // Two small files return lazy readers (arrayBuffer is not called until readBytes()).
+    let reads = 0;
+    const p2 = defaultPickFiles({ accept: '.pdf', multiple: true, maxBytes: cap });
+    lastInput.files = [
+      { name: 'One.pdf', size: 4, async arrayBuffer() { reads++; return new Uint8Array([1, 2, 3, 4]).buffer; } },
+      { name: 'Two.pdf', size: 3, async arrayBuffer() { reads++; return new Uint8Array([5, 6, 7]).buffer; } },
+    ];
+    lastInput.trigger('change');
+    const picked = await p2;
+    assert.equal(picked.length, 2);
+    assert.equal(reads, 0, 'bytes must not be eagerly read in Promise.all');
+    assert.deepEqual([...await picked[0].readBytes()], [1, 2, 3, 4]);
+    assert.equal(reads, 1);
+    assert.deepEqual([...await picked[1].readBytes()], [5, 6, 7]);
+    assert.equal(reads, 2);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
   }
 });
