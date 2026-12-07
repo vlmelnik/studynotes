@@ -8,7 +8,7 @@ const CAPABILITIES = {
   backups: 'backups',
   bgRemove: 'bgRemove',
 };
-const DESKTOP_ONLY = new Set(['recognize-text', 'dictation', 'liveInk', 'editableScans', 'mcp']);
+const DESKTOP_ONLY = new Set(['recognize-text', 'study-roles', 'dictation', 'liveInk', 'editableScans', 'mcp']);
 const SEARCH = 'Search the guide';
 
 export function guideView(app, id, openPro) {

@@ -45,6 +45,11 @@ const GUIDE_ENTRIES = [
     media: null, pro: null,
   },
   {
+    id: 'study-roles', group: 'Study mode', title: 'Study session: text or picture',
+    text: 'When you review a study session, switch each collected picture between Text and Picture. This needs StudyNotes Pro and the AI assistant. When you choose Claude writes the notes, Claude reads the Text pictures and writes their content into your notes as typed text. Picture items are inserted as pictures with a caption. Press Ctrl+Z to undo the notes.',
+    media: 'study-roles.webm', pro: 'ai',
+  },
+  {
     id: 'folders', group: 'Organising', title: 'Folders and notebooks',
     text: 'Create folders in the Library to organise notebooks and PDFs. Use a notebook’s menu to move it to a different folder.',
     media: null, pro: null,
