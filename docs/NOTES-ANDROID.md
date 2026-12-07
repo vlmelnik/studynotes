@@ -125,19 +125,54 @@ onnxruntime-android if that is still too slow.
 
 The web build (`dist-web/`) is wrapped in a Capacitor 8 Android project
 (`android/`, `capacitor.config.json`, application ID
-`io.github.vlmelnik.studynotes`, `minSdk 29`, `compileSdk`/`targetSdk 36`).
+`io.github.vlmelnik.studynotes`, `minSdk 29`, `compileSdk`/`targetSdk 36`,
+`android.minWebViewVersion: 109`). `android/app/build.gradle` reads
+`versionName` directly from `package.json`, excludes `*.map` source maps from
+the packaged APK assets, and `AndroidManifest.xml` sets
+`android:allowBackup="false"` so Android Auto Backup does not upload private
+notebooks or partial snapshots to Google cloud backup. `capacitor.config.json`
+sets `"loggingBehavior": "none"` (preventing Capacitor from logging base64
+payloads to logcat) and relies on Capacitor's default debug-only
+`webContentsDebuggingEnabled`.
 
-### Storage and startup
+### WebView compatibility
+
+The web/Android build (`scripts/build.js --web`) targets `chrome109` and swaps
+`pdfjs-dist/build/pdf.mjs` and its worker for `pdfjs-dist/legacy/build/pdf.mjs`
+and `pdfjs-dist/legacy/build/pdf.worker.min.mjs`, because modern `pdf.mjs`
+relies on ES2025 `Iterator` / `Map.prototype.getOrInsertComputed` helpers that
+are absent on older Android WebViews (such as API 34's Chrome 113). Desktop
+Electron keeps the modern `pdf.mjs` build.
+
+### Storage, atomicity and startup
 
 `src/platform/capacitor.js` implements the `Platform` contract on top of
-`@capacitor/filesystem` using `Directory.Data` with a `library/` root (same
-notebook folder layout as desktop: `notebook.json`, `pages/*.json`, `source.pdf`,
-assets) and a separate `state/` folder for settings and chat history. Binary
-files cross the Capacitor bridge as base64; `writeAtomic` writes to a sibling
-`.sn-<hex>.tmp` file and renames it in place.
+`@capacitor/filesystem` (`Directory.Data`, `library/` and `state/` roots —
+same notebook folder layout as desktop: `notebook.json`, `pages/*.json`,
+`source.pdf`, assets) paired with a small native plugin (`SnFilesPlugin.java`):
+
+- **Atomic writes & fsync:** `@capacitor/filesystem`'s `rename` deletes the
+  destination before renaming and `writeFile` does not `fsync`. On Android,
+  `SnFiles.atomicWrite` writes a sibling `.sn-<hex>.tmp` file, calls
+  `FileDescriptor.sync()`, and atomically replaces the target with
+  `android.system.Os.rename`. Large files (> 768 KiB) write in chunks via
+  `writeFile` + `appendFile` and finish with `SnFiles.atomicRename` (`fsync` +
+  `Os.rename`). Leftover `.sn-*.tmp` files are cleaned up on startup.
+- **Large files:** reads stream raw binary bytes via
+  `Capacitor.convertFileSrc` + `fetch` (falling back to chunked `atob`/`btoa`),
+  `md5File` hashes natively in 64 KiB chunks via `SnFiles.md5File` (or in
+  bounded chunks in the fallback), and PDF imports are capped at 100 MiB with
+  a clear error message.
+- **Lifecycle & back button:** `src/renderer/web-entry.js` installs
+  `@capacitor/app` `pause` and `visibilitychange` handlers to flush all open
+  editors and pending settings whenever the app backgrounds, and only exits
+  from the library root after a successful flush (asking the user if a save
+  fails, like desktop). Back first closes menus, dismissible modals, panels,
+  active text edits and selections before closing the notebook; non-dismissible
+  first-run modals exit cleanly instead of trapping the user.
 
 At startup, `src/renderer/web-entry.js` checks `Capacitor.isNativePlatform()`:
-native Android uses the Capacitor filesystem adapter, `@capacitor/share`, and
+native Android uses the Capacitor + `SnFiles` adapter, `@capacitor/share`, and
 `@capacitor/app`; a plain browser keeps the existing IndexedDB adapter. The
 desktop Electron build (`src/renderer/main.js`) does not load any Capacitor code.
 

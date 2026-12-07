@@ -1384,7 +1384,7 @@ export class Editor {
         ? await window.api.exportPdf(this.rel, ids, inline, this.pages)
         : await window.api.exportPdf(this.rel, ids, inline);
       t.remove();
-      if (file) toast('Exported to ' + file);
+      if (file && this.app.info.platform !== 'android') toast('Exported to ' + file);
     } catch (err) {
       t.remove();
       toast('Export failed: ' + err.message, { error: true });

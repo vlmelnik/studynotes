@@ -2,8 +2,9 @@
   "appId": "io.github.vlmelnik.studynotes",
   "appName": "StudyNotes",
   "webDir": "dist-web",
+  "loggingBehavior": "none",
   "android": {
-    "webContentsDebuggingEnabled": true
+    "minWebViewVersion": 109
   },
   "plugins": {
     "SystemBars": {

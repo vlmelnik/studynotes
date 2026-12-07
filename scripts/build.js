@@ -58,7 +58,7 @@ function checkGoogleClientId(id) {
 // worker script) and the LSTM-only WebAssembly cores (the worker picks relaxed
 // SIMD, SIMD or plain).
 const OCR_CORES = ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'];
-async function buildWebOcr(dist, { minify }) {
+async function buildWebOcr(dist, { minify, target = 'chrome109' }) {
   const { OCR_MODELS } = require(path.join(root, 'src', 'shared', 'ocr-pool.js'));
   fs.mkdirSync(path.join(dist, 'ocr'), { recursive: true });
   for (const { file } of OCR_MODELS) fs.copyFileSync(path.join(root, 'assets', 'ocr', file), path.join(dist, 'ocr', file));
@@ -70,7 +70,7 @@ async function buildWebOcr(dist, { minify }) {
     outfile: path.join(dist, 'tesseract', 'ocr-worker.js'),
     bundle: true,
     format: 'iife',
-    target: 'chrome130',
+    target,
     sourcemap: true,
     minify,
     logLevel: 'warning',
@@ -100,6 +100,20 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
     },
   };
 
+  // Web and Android WebView builds target Chrome 109+ and use pdf.js's legacy
+  // bundle + worker (modern pdf.mjs requires ES2025 Iterator / Map helpers
+  // absent in Android WebViews such as API 34's Chrome 113). Desktop Electron
+  // keeps the modern build.
+  const webTarget = 'chrome109';
+  const pdfjsLegacyPlugin = {
+    name: 'studynotes-pdfjs-legacy',
+    setup(b) {
+      b.onResolve({ filter: /^pdfjs-dist\/build\/pdf\.mjs$/ }, () => ({
+        path: path.join(pdfjs, 'legacy', 'build', 'pdf.mjs'),
+      }));
+    },
+  };
+
   const entry = web ? path.join(root, 'src', 'renderer', 'web-entry.js') : path.join(root, 'src', 'renderer', 'main.js');
   const entryPoints = { app: entry };
   if (web) {
@@ -108,13 +122,13 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   }
   await esbuild.build({
     entryPoints,
-    plugins: [extensionsPlugin],
+    plugins: web ? [extensionsPlugin, pdfjsLegacyPlugin] : [extensionsPlugin],
     // CSS imported by extensions (their own, katex) goes to app.css; its fonts next to it
     loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
     assetNames: 'ext-assets/[name]-[hash]',
     bundle: true,
     format: 'esm',
-    target: 'chrome130',
+    target: web ? webTarget : 'chrome130',
     outdir: dist,
     sourcemap: true,
     minify,
@@ -142,7 +156,7 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
     fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
     fs.copyFileSync(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), path.join(dist, 'THIRD-PARTY-NOTICES.txt'));
-    await buildWebOcr(dist, { minify });
+    await buildWebOcr(dist, { minify, target: webTarget });
     // Background removal (src/renderer/bg-worker.js): the desktop's model and
     // onnxruntime-web's single WebAssembly binary (SIMD, CPU backend).
     const { BG_MODEL } = require(path.join(root, 'src', 'shared', 'bg-mask.js'));
@@ -154,7 +168,10 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));
-  fs.copyFileSync(path.join(pdfjs, 'build', 'pdf.worker.min.mjs'), path.join(dist, 'pdf.worker.min.mjs'));
+  const pdfWorkerSrc = web
+    ? path.join(pdfjs, 'legacy', 'build', 'pdf.worker.min.mjs')
+    : path.join(pdfjs, 'build', 'pdf.worker.min.mjs');
+  fs.copyFileSync(pdfWorkerSrc, path.join(dist, 'pdf.worker.min.mjs'));
   for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
     const src = path.join(pdfjs, dir);
     if (fs.existsSync(src)) fs.cpSync(src, path.join(dist, dir), { recursive: true });

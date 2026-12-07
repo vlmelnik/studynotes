@@ -7,6 +7,7 @@ const nm = (p) => path.join(root, 'node_modules', p);
 const lic = (f) => path.join(root, 'licenses', f);
 const parts = [
   ['Electron', 'MIT', nm('electron/LICENSE'), 'https://github.com/electron/electron (Chromium licences: LICENSES.chromium.html next to the program)'],
+  ['Capacitor (@capacitor/core, @capacitor/android, @capacitor/app, @capacitor/filesystem, @capacitor/share – Android build)', 'MIT', nm('@capacitor/core/LICENSE'), 'https://github.com/ionic-team/capacitor'],
   ['PDF.js (pdfjs-dist)', 'Apache-2.0', nm('pdfjs-dist/LICENSE'), 'https://github.com/mozilla/pdf.js'],
   ['pdf-lib', 'MIT', nm('pdf-lib/LICENSE.md'), 'https://github.com/Hopding/pdf-lib'],
   ['@pdf-lib/fontkit', 'MIT', lic('fontkit-LICENSE'), 'https://github.com/Hopding/fontkit'],

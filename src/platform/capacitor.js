@@ -1,16 +1,21 @@
 'use strict';
 // Capacitor platform adapter: implements Platform (./types.js) on top of
-// @capacitor/filesystem (Directory.Data, default rootDir 'library').
+// @capacitor/filesystem (Directory.Data, default rootDir 'library') and the
+// native SnFiles plugin (atomic write + FileDescriptor.sync() + Os.rename()
+// + streaming native MD5).
 //
 // Pure JS with no Node, Electron, or DOM globals (checked by
-// test/unit/platform/platform-guard.test.js). Binary data crosses the
-// Capacitor bridge as base64; atomic writes go through a sibling
-// `.sn-<hex>.tmp` file + rename.
+// test/unit/platform/platform-guard.test.js).
 
 const paths = require('../shared/paths');
-const { md5Hex, sha1Hex, sha256Hex } = require('../shared/hash');
+const { md5Hex, sha1Hex, sha256Hex, createMd5 } = require('../shared/hash');
 
 const utf8 = new TextEncoder();
+
+const WRITE_CHUNK_BYTES = 768 * 1024; // 768 KiB (multiple of 3 for clean base64 chunks)
+const HASH_CHUNK_BYTES = 256 * 1024;  // 256 KiB bounded reads for fallback md5File
+const LIST_RETRY_ATTEMPTS = 4;
+const TEMP_FILE_RE = /^\.sn-[0-9a-f]+\.tmp$/;
 
 // Checked by tag, not instanceof (cross-realm safe, same as memory.js).
 const isBytes = (x) => ArrayBuffer.isView(x) && Object.prototype.toString.call(x) === '[object Uint8Array]';
@@ -27,18 +32,38 @@ function fsError(code, message, cause) {
   return err;
 }
 
-// ---------------------------------------------------------------- pure-JS base64
+function sleep(ms) {
+  if (typeof globalThis.setTimeout === 'function') {
+    return new Promise((r) => globalThis.setTimeout(r, ms));
+  }
+  return Promise.resolve();
+}
+
+// ---------------------------------------------------------------- base64
 
 const B64_ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const B64_REV = new Int16Array(128).fill(-1);
 for (let i = 0; i < B64_ALPHA.length; i++) B64_REV[B64_ALPHA.charCodeAt(i)] = i;
 
-/** Encode a Uint8Array to standard base64 without Buffer or stack-limited apply(). */
+/**
+ * Encode a Uint8Array to standard base64. Uses chunked native btoa when
+ * available (~9x faster than JS char concatenation) with a pure-JS fallback
+ * for bare runtimes without btoa.
+ */
 function bytesToBase64(bytes) {
   const len = bytes.length;
   if (!len) return '';
+  const CHUNK = 0x6000; // multiple of 3 (24 KiB) so non-final chunks have no '=' padding
+  if (typeof globalThis.btoa === 'function') {
+    const btoaFn = globalThis.btoa;
+    const parts = [];
+    for (let start = 0; start < len; start += CHUNK) {
+      const sub = bytes.subarray(start, Math.min(start + CHUNK, len));
+      parts.push(btoaFn(String.fromCharCode.apply(null, sub)));
+    }
+    return parts.length === 1 ? parts[0] : parts.join('');
+  }
   const parts = [];
-  const CHUNK = 0x6000; // multiple of 3 (24 KiB)
   for (let start = 0; start < len; start += CHUNK) {
     const end = Math.min(start + CHUNK, len);
     let s = '';
@@ -66,6 +91,14 @@ function base64ToBytes(b64) {
   // Strip any optional data: prefix (defensive for web plugin fallback).
   const comma = str.startsWith('data:') ? str.indexOf(',') : -1;
   const raw = comma >= 0 ? str.slice(comma + 1) : str;
+  if (typeof globalThis.atob === 'function') {
+    const clean = /\s/.test(raw) ? raw.replace(/\s+/g, '') : raw;
+    if (!clean) return new Uint8Array(0);
+    const bin = globalThis.atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
   const out = new Uint8Array(Math.floor((raw.length * 3) / 4));
   let pos = 0;
   let acc = 0;
@@ -118,30 +151,32 @@ function randomUuid() {
 
 // ---------------------------------------------------------------- error mapping
 
-const POSIX_CODES = new Set(['ENOENT', 'EEXIST', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY', 'EINVAL', 'EACCES']);
+const POSIX_CODES = new Set([
+  'ENOENT', 'EEXIST', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY', 'EINVAL', 'EACCES', 'ENOSPC', 'EXDEV',
+]);
 
-/** Map Capacitor @capacitor/filesystem v8 error codes & messages to POSIX codes. */
+/**
+ * Map Capacitor @capacitor/filesystem v8 and SnFiles error codes to POSIX
+ * codes. Never regex-matches arbitrary error messages that may contain user
+ * file or folder names.
+ */
 function classifyError(err) {
   if (!err) return '';
   const code = typeof err.code === 'string' ? err.code : '';
   if (POSIX_CODES.has(code)) return code;
-  const msg = String(err.message || err);
   if (code === 'OS-PLUG-FILE-0008' || code === 'OS-PLUG-FILE-0011') return 'ENOENT';
   if (code === 'OS-PLUG-FILE-0010') return 'EEXIST';
   if (code === 'OS-PLUG-FILE-0012') return 'ENOTEMPTY';
   if (code === 'OS-PLUG-FILE-0007') return 'EACCES';
-  if (code === 'OS-PLUG-FILE-0006') return 'EINVAL';
+  if (code === 'OS-PLUG-FILE-0005' || code === 'OS-PLUG-FILE-0006') return 'EINVAL';
+  // OS-PLUG-FILE-0009 (FilesystemErrors.notAllowed) uses fixed messages with
+  // no user paths to distinguish directory vs file misuse.
   if (code === 'OS-PLUG-FILE-0009') {
-    if (/only directories|not supported for files/i.test(msg)) return 'ENOTDIR';
+    const msg = String(err.message || '');
+    if (/not supported for files|only directories are supported/i.test(msg)) return 'ENOTDIR';
     if (/not supported for directories/i.test(msg)) return 'EISDIR';
     return 'EINVAL';
   }
-  if (/does not exist|not found|no such|ENOENT/i.test(msg)) return 'ENOENT';
-  if (/already exists|EEXIST/i.test(msg)) return 'EEXIST';
-  if (/not empty|cannot delete directory with children|ENOTEMPTY/i.test(msg)) return 'ENOTEMPTY';
-  if (/not a directory|not supported for files|ENOTDIR/i.test(msg)) return 'ENOTDIR';
-  if (/is a directory|not supported for directories|EISDIR/i.test(msg)) return 'EISDIR';
-  if (/permission denied|EACCES/i.test(msg)) return 'EACCES';
   return '';
 }
 
@@ -155,20 +190,31 @@ function normalizeError(err, fallbackCode) {
 // ---------------------------------------------------------------- platform
 
 /**
- * Create a Platform adapter backed by Capacitor's Filesystem plugin.
+ * Create a Platform adapter backed by Capacitor's Filesystem plugin and the
+ * native SnFiles plugin.
  *
  * @param {object} opts
  * @param {import('@capacitor/filesystem').FilesystemPlugin} opts.Filesystem
+ * @param {object} [opts.SnFiles]           native SnFiles plugin (atomicWrite, atomicRename, md5File, cleanupTempFiles)
+ * @param {(uri: string) => string} [opts.convertFileSrc] Capacitor.convertFileSrc for zero-base64 reads
+ * @param {typeof fetch} [opts.fetch]       fetch function paired with convertFileSrc
  * @param {string} [opts.directory='DATA']  Capacitor Directory enum value
  * @param {string} [opts.rootDir='library'] folder inside `directory` holding the library
+ * @param {number} [opts.writeChunkBytes]   chunk size for large writes (default 768 KiB)
+ * @param {number} [opts.hashChunkBytes]    chunk size for fallback md5File (default 256 KiB)
  * @param {() => number} [opts.now]
  * @param {() => string} [opts.uuid]
- * @returns {import('./types').Platform}
+ * @returns {import('./types').Platform & { cleanupTempFiles: () => Promise<number> }}
  */
 function createCapacitorPlatform({
   Filesystem,
+  SnFiles = null,
+  convertFileSrc = null,
+  fetch: fetchFn = null,
   directory = 'DATA',
   rootDir = 'library',
+  writeChunkBytes = WRITE_CHUNK_BYTES,
+  hashChunkBytes = HASH_CHUNK_BYTES,
   now = () => Date.now(),
   uuid = randomUuid,
 } = {}) {
@@ -178,6 +224,7 @@ function createCapacitorPlatform({
 
   const root = rootDir ? paths.normalize(rootDir) : '';
   const randomHex = (n) => bufHex(randomBytes(n));
+  const useFetch = typeof convertFileSrc === 'function' && typeof fetchFn === 'function';
 
   function fullPath(p) {
     const n = paths.normalize(p);
@@ -191,7 +238,7 @@ function createCapacitorPlatform({
     return { n, full: root ? `${root}/${n}` : n };
   }
 
-  async function statFull(full) {
+  async function statRaw(full) {
     try {
       const st = await Filesystem.stat({ path: full, directory });
       const dir = st.type === 'directory';
@@ -199,12 +246,18 @@ function createCapacitorPlatform({
         dir,
         size: dir ? 0 : (Number(st.size) || 0),
         mtimeMs: Number(st.mtime) || 0,
+        uri: typeof st.uri === 'string' ? st.uri : '',
       };
     } catch (err) {
       const code = classifyError(err);
       if (code === 'ENOENT' || code === 'ENOTDIR') return null;
       throw normalizeError(err);
     }
+  }
+
+  async function statFull(full) {
+    const st = await statRaw(full);
+    return st ? { dir: st.dir, size: st.size, mtimeMs: st.mtimeMs } : null;
   }
 
   // Share in-flight mkdirp calls for the same directory so concurrent writes
@@ -228,16 +281,56 @@ function createCapacitorPlatform({
         const st = await statFull(ancestor);
         if (st && !st.dir) throw fsError('ENOTDIR', `not a folder: '${ancestor}'`);
       }
-      try {
-        await Filesystem.mkdir({ path: full, directory, recursive: true });
-      } catch (err) {
-        const after = await statFull(full);
-        if (after && after.dir) return;
-        throw normalizeError(err);
+      // Android File.mkdirs() can lose a concurrent race on a shared ancestor
+      // and throw ENOENT; retry once before failing.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await Filesystem.mkdir({ path: full, directory, recursive: true });
+          return;
+        } catch (err) {
+          const after = await statFull(full);
+          if (after && after.dir) return;
+          if (attempt === 0 && classifyError(err) === 'ENOENT') continue;
+          throw normalizeError(err);
+        }
       }
     })().finally(() => creatingDirs.delete(full));
     creatingDirs.set(full, pending);
     return pending;
+  }
+
+  async function renameAtomic(fromFull, toFull, { sync = true } = {}) {
+    if (SnFiles && typeof SnFiles.atomicRename === 'function') {
+      await SnFiles.atomicRename({ from: fromFull, to: toFull, directory, sync });
+      return;
+    }
+    await Filesystem.rename({ from: fromFull, to: toFull, directory, toDirectory: directory });
+  }
+
+  async function writeChunksToTemp(tmpFull, bytes) {
+    if (bytes.length <= writeChunkBytes || typeof Filesystem.appendFile !== 'function') {
+      await Filesystem.writeFile({ path: tmpFull, data: bytesToBase64(bytes), directory, recursive: false });
+      return;
+    }
+    const firstEnd = Math.min(writeChunkBytes, bytes.length);
+    await Filesystem.writeFile({
+      path: tmpFull,
+      data: bytesToBase64(bytes.subarray(0, firstEnd)),
+      directory,
+      recursive: false,
+    });
+    for (let offset = firstEnd; offset < bytes.length; offset += writeChunkBytes) {
+      const chunk = bytes.subarray(offset, Math.min(offset + writeChunkBytes, bytes.length));
+      await Filesystem.appendFile({ path: tmpFull, data: bytesToBase64(chunk), directory });
+    }
+  }
+
+  async function decodeReadResult(res) {
+    if (typeof res.data === 'string') return base64ToBytes(res.data);
+    if (res.data && typeof res.data.arrayBuffer === 'function') {
+      return new Uint8Array(await res.data.arrayBuffer());
+    }
+    throw new Error('Unexpected data type from Filesystem.readFile');
   }
 
   async function copyFileAtomic(fromFull, toRel, toFull) {
@@ -249,7 +342,7 @@ function createCapacitorPlatform({
     const tmpFull = `${parentFull ? parentFull + '/' : ''}.sn-${randomHex(8)}.tmp`;
     try {
       await Filesystem.copy({ from: fromFull, to: tmpFull, directory, toDirectory: directory });
-      await Filesystem.rename({ from: tmpFull, to: toFull, directory, toDirectory: directory });
+      await renameAtomic(tmpFull, toFull, { sync: true });
     } catch (err) {
       await Filesystem.deleteFile({ path: tmpFull, directory }).catch(() => {});
       throw normalizeError(err);
@@ -273,16 +366,46 @@ function createCapacitorPlatform({
     }
   }
 
+  async function sweepTempFilesFallback(dirFull, depth = 0) {
+    if (depth > 20) return 0;
+    let res;
+    try {
+      res = await Filesystem.readdir({ path: dirFull, directory });
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const entry of (res && Array.isArray(res.files) ? res.files : [])) {
+      const child = dirFull ? `${dirFull}/${entry.name}` : entry.name;
+      if (entry.type === 'directory') {
+        removed += await sweepTempFilesFallback(child, depth + 1);
+      } else if (entry.type === 'file' && TEMP_FILE_RE.test(entry.name)) {
+        try {
+          await Filesystem.deleteFile({ path: child, directory });
+          removed++;
+        } catch { /* vanished concurrently */ }
+      }
+    }
+    return removed;
+  }
+
   const fs = {
     async readFile(p) {
       const full = fullPath(p);
-      try {
-        const res = await Filesystem.readFile({ path: full, directory });
-        if (typeof res.data === 'string') return base64ToBytes(res.data);
-        if (res.data && typeof res.data.arrayBuffer === 'function') {
-          return new Uint8Array(await res.data.arrayBuffer());
+      if (useFetch) {
+        const st = await statRaw(full);
+        if (!st) throw fsError('ENOENT', `no such file: '${p}'`);
+        if (st.dir) throw fsError('EISDIR', `is a folder: '${p}'`);
+        if (st.size === 0) return new Uint8Array(0);
+        if (st.uri) {
+          try {
+            const res = await fetchFn(convertFileSrc(st.uri), { cache: 'no-store' });
+            if (res && res.ok) return new Uint8Array(await res.arrayBuffer());
+          } catch { /* fall back to bridge readFile */ }
         }
-        throw new Error('Unexpected data type from Filesystem.readFile');
+      }
+      try {
+        return await decodeReadResult(await Filesystem.readFile({ path: full, directory }));
       } catch (err) {
         throw normalizeError(err);
       }
@@ -299,11 +422,18 @@ function createCapacitorPlatform({
       if (existing && existing.dir) throw fsError('EISDIR', `is a folder: '${p}'`);
       const parentFull = fullPath(paths.dirname(n));
       await ensureDirFull(parentFull);
+      if (bytes.length <= writeChunkBytes && SnFiles && typeof SnFiles.atomicWrite === 'function') {
+        try {
+          await SnFiles.atomicWrite({ path: full, data: bytesToBase64(bytes), directory });
+          return;
+        } catch (err) {
+          throw normalizeError(err);
+        }
+      }
       const tmpFull = `${parentFull ? parentFull + '/' : ''}.sn-${randomHex(8)}.tmp`;
-      const b64 = bytesToBase64(bytes);
       try {
-        await Filesystem.writeFile({ path: tmpFull, data: b64, directory, recursive: false });
-        await Filesystem.rename({ from: tmpFull, to: full, directory, toDirectory: directory });
+        await writeChunksToTemp(tmpFull, bytes);
+        await renameAtomic(tmpFull, full, { sync: true });
       } catch (err) {
         await Filesystem.deleteFile({ path: tmpFull, directory }).catch(() => {});
         throw normalizeError(err);
@@ -313,20 +443,29 @@ function createCapacitorPlatform({
     async list(dir, { directoryStats = true, stats = true, strict = false, filter } = {}) {
       const full = fullPath(dir);
       let entries;
-      try {
-        const res = await Filesystem.readdir({ path: full, directory });
-        entries = res && Array.isArray(res.files) ? res.files : [];
-      } catch (err) {
-        const code = classifyError(err);
-        if (code === 'ENOENT') {
-          if (strict) throw normalizeError(err, 'ENOENT');
-          return [];
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const res = await Filesystem.readdir({ path: full, directory });
+          entries = res && Array.isArray(res.files) ? res.files : [];
+          break;
+        } catch (err) {
+          // Concurrent rename/delete of a sibling .tmp file can make Android's
+          // readdir fail mid-listing with OS-PLUG-FILE-0013; retry a few times.
+          if (err && err.code === 'OS-PLUG-FILE-0013' && attempt + 1 < LIST_RETRY_ATTEMPTS) {
+            await sleep(10 * (attempt + 1));
+            continue;
+          }
+          const code = classifyError(err);
+          if (code === 'ENOENT') {
+            if (strict) throw normalizeError(err, 'ENOENT');
+            return [];
+          }
+          if (code === 'ENOTDIR') throw normalizeError(err, 'ENOTDIR');
+          const st = await statFull(full);
+          if (st && !st.dir) throw fsError('ENOTDIR', `not a folder: '${dir}'`, err);
+          if (!st && !strict) return [];
+          throw normalizeError(err);
         }
-        if (code === 'ENOTDIR') throw normalizeError(err, 'ENOTDIR');
-        const st = await statFull(full);
-        if (st && !st.dir) throw fsError('ENOTDIR', `not a folder: '${dir}'`, err);
-        if (!st && !strict) return [];
-        throw normalizeError(err);
       }
       const out = [];
       for (const e of entries) {
@@ -387,7 +526,7 @@ function createCapacitorPlatform({
       }
       await ensureDirFull(fullPath(paths.dirname(b)));
       try {
-        await Filesystem.rename({ from: fromFull, to: toFull, directory, toDirectory: directory });
+        await renameAtomic(fromFull, toFull, { sync: false });
       } catch (err) {
         throw normalizeError(err);
       }
@@ -432,7 +571,54 @@ function createCapacitorPlatform({
     },
 
     async md5File(p) {
-      return md5Hex(await fs.readFile(p));
+      const full = fullPath(p);
+      if (SnFiles && typeof SnFiles.md5File === 'function') {
+        try {
+          const res = await SnFiles.md5File({ path: full, directory });
+          return res.md5;
+        } catch (err) {
+          throw normalizeError(err);
+        }
+      }
+      const st = await statRaw(full);
+      if (!st) throw fsError('ENOENT', `no such file: '${p}'`);
+      if (st.dir) throw fsError('EISDIR', `is a folder: '${p}'`);
+      if (st.size === 0) return md5Hex(new Uint8Array(0));
+      if (useFetch && st.uri) {
+        try {
+          const res = await fetchFn(convertFileSrc(st.uri), { cache: 'no-store' });
+          if (res && res.ok && res.body && typeof res.body.getReader === 'function') {
+            const hasher = createMd5();
+            const reader = res.body.getReader();
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength) hasher.update(value);
+              }
+            } finally {
+              reader.releaseLock();
+            }
+            return hasher.digest();
+          }
+        } catch { /* fall through to chunked readFile */ }
+      }
+      const hasher = createMd5();
+      let offset = 0;
+      try {
+        while (offset < st.size) {
+          const length = Math.min(hashChunkBytes, st.size - offset);
+          const chunk = await decodeReadResult(
+            await Filesystem.readFile({ path: full, directory, offset, length })
+          );
+          if (!chunk.length) break;
+          hasher.update(chunk);
+          offset += chunk.length;
+        }
+      } catch (err) {
+        throw normalizeError(err);
+      }
+      return hasher.digest();
     },
 
     async copy(from, to) {
@@ -449,6 +635,18 @@ function createCapacitorPlatform({
       await copyFileAtomic(fromFull, toRel, toFull);
     },
   };
+
+  async function cleanupTempFiles() {
+    if (SnFiles && typeof SnFiles.cleanupTempFiles === 'function') {
+      try {
+        const res = await SnFiles.cleanupTempFiles({ rootDir: root, directory });
+        return (res && Number(res.removed)) || 0;
+      } catch {
+        return 0;
+      }
+    }
+    return sweepTempFilesFallback(root);
+  }
 
   async function sha256(bytes) {
     const data = toBytes(bytes, 'sha256');
@@ -468,7 +666,8 @@ function createCapacitorPlatform({
     randomHex,
     now,
     features: { hardLinks: false, caseInsensitive: false },
+    cleanupTempFiles,
   };
 }
 
-module.exports = { createCapacitorPlatform, bytesToBase64, base64ToBytes };
+module.exports = { createCapacitorPlatform, bytesToBase64, base64ToBytes, classifyError };

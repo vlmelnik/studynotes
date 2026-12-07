@@ -84,40 +84,101 @@ const MD5_K = [
 ];
 const MD5_SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
 
+function compressMd5(state, words, view, offset) {
+  for (let i = 0; i < 16; i++) words[i] = view.getInt32(offset + 4 * i, true);
+  let [a, b, c, d] = state;
+  for (let i = 0; i < 64; i++) {
+    let mix, word;
+    if (i < 16) {
+      mix = (b & c) | (~b & d);
+      word = i;
+    } else if (i < 32) {
+      mix = (d & b) | (~d & c);
+      word = (5 * i + 1) & 15;
+    } else if (i < 48) {
+      mix = b ^ c ^ d;
+      word = (3 * i + 5) & 15;
+    } else {
+      mix = c ^ (b | ~d);
+      word = (7 * i) & 15;
+    }
+    const shift = MD5_SHIFTS[(i >>> 4) * 4 + (i & 3)];
+    const next = (b + rotl((a + mix + MD5_K[i] + words[word]) | 0, shift)) | 0;
+    a = d;
+    d = c;
+    c = b;
+    b = next;
+  }
+  state[0] += a;
+  state[1] += b;
+  state[2] += c;
+  state[3] += d;
+}
+
+/** Incremental MD5 hasher for streaming large files in bounded chunks. */
+function createMd5() {
+  const state = new Int32Array([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);
+  const words = new Int32Array(16);
+  const buf = new Uint8Array(BLOCK_BYTES);
+  const bufView = new DataView(buf.buffer);
+  let bufLen = 0;
+  let totalBytes = 0;
+  let finalized = false;
+
+  return {
+    update(input) {
+      if (finalized) throw new Error('MD5 digest already finalized');
+      const bytes = typeof input === 'string' ? encodeUtf8(input) : input;
+      if (!ArrayBuffer.isView(bytes) || Object.prototype.toString.call(bytes) !== '[object Uint8Array]') {
+        throw new TypeError('Expected a Uint8Array or a string');
+      }
+      totalBytes += bytes.length;
+      let offset = 0;
+      if (bufLen > 0) {
+        const take = Math.min(BLOCK_BYTES - bufLen, bytes.length);
+        buf.set(bytes.subarray(0, take), bufLen);
+        bufLen += take;
+        offset += take;
+        if (bufLen === BLOCK_BYTES) {
+          compressMd5(state, words, bufView, 0);
+          bufLen = 0;
+        }
+      }
+      const remaining = bytes.length - offset;
+      const complete = remaining - (remaining % BLOCK_BYTES);
+      if (complete > 0) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset + offset, complete);
+        for (let i = 0; i < complete; i += BLOCK_BYTES) compressMd5(state, words, view, i);
+        offset += complete;
+      }
+      if (offset < bytes.length) {
+        buf.set(bytes.subarray(offset), 0);
+        bufLen = bytes.length - offset;
+      }
+      return this;
+    },
+    digest() {
+      if (finalized) throw new Error('MD5 digest already finalized');
+      finalized = true;
+      const tail = new Uint8Array(bufLen < BLOCK_BYTES - 8 ? BLOCK_BYTES : BLOCK_BYTES * 2);
+      tail.set(buf.subarray(0, bufLen));
+      tail[bufLen] = 0x80;
+      const view = new DataView(tail.buffer);
+      const low = (totalBytes * 8) >>> 0;
+      const high = Math.floor(totalBytes / 0x20000000);
+      view.setUint32(tail.length - 8, low, true);
+      view.setUint32(tail.length - 4, high, true);
+      for (let offset = 0; offset < tail.length; offset += BLOCK_BYTES) compressMd5(state, words, view, offset);
+      return hex(state, true);
+    },
+  };
+}
+
 function md5Hex(input) {
   // Signed 32-bit array writes keep accumulated words modulo 2^32.
   const state = new Int32Array([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);
   const words = new Int32Array(16);
-  visitBlocks(input, true, (view, offset) => {
-    for (let i = 0; i < 16; i++) words[i] = view.getInt32(offset + 4 * i, true);
-    let [a, b, c, d] = state;
-    for (let i = 0; i < 64; i++) {
-      let mix, word;
-      if (i < 16) {
-        mix = (b & c) | (~b & d);
-        word = i;
-      } else if (i < 32) {
-        mix = (d & b) | (~d & c);
-        word = (5 * i + 1) & 15;
-      } else if (i < 48) {
-        mix = b ^ c ^ d;
-        word = (3 * i + 5) & 15;
-      } else {
-        mix = c ^ (b | ~d);
-        word = (7 * i) & 15;
-      }
-      const shift = MD5_SHIFTS[(i >>> 4) * 4 + (i & 3)];
-      const next = (b + rotl((a + mix + MD5_K[i] + words[word]) | 0, shift)) | 0;
-      a = d;
-      d = c;
-      c = b;
-      b = next;
-    }
-    state[0] += a;
-    state[1] += b;
-    state[2] += c;
-    state[3] += d;
-  });
+  visitBlocks(input, true, (view, offset) => compressMd5(state, words, view, offset));
   return hex(state, true);
 }
 
@@ -207,4 +268,4 @@ function sha256Hex(input) {
   return hex(state, false);
 }
 
-module.exports = { md5Hex, sha1Hex, sha256Hex };
+module.exports = { md5Hex, sha1Hex, sha256Hex, createMd5 };

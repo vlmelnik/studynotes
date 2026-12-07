@@ -2,9 +2,9 @@
 // Android emulator smoke test (runs inside CI under android-emulator-runner).
 // Installs the debug APK, launches StudyNotes, drives the WebView via Chrome
 // DevTools Protocol (over adb forward + Node 22 built-in WebSocket):
-//   1. Verifies boot to Library with platform === 'android'
+//   1. Verifies boot to Library with platform === 'android' and SnFiles available
 //   2. Creates a notebook and draws one pen stroke via PointerEvents
-//   3. Verifies files exist in app-private storage (files/library/...)
+//   3. Verifies files exist in app-private storage (files/library/...) with no leftover .tmp
 //   4. Force-stops and relaunches the app
 //   5. Verifies the notebook and stroke persisted across restart
 //   6. Sends KEYCODE_BACK and verifies it closes the notebook back to Library
@@ -35,6 +35,13 @@ async function waitFor(label, fn, timeoutMs = 60000, intervalMs = 500) {
     await sleep(intervalMs);
   }
   throw new Error(`Timed out waiting for ${label}${lastErr ? `: ${lastErr.message}` : ''}`);
+}
+
+function formatRemoteArg(arg) {
+  if (!arg) return '';
+  if (arg.description) return arg.description;
+  if (arg.value !== undefined) return String(arg.value);
+  return arg.type || '';
 }
 
 async function connectWebView() {
@@ -68,6 +75,8 @@ async function connectWebView() {
 
   let seq = 0;
   const pending = new Map();
+  const consoleErrors = [];
+
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(String(ev.data));
     if (msg.id && pending.has(msg.id)) {
@@ -75,6 +84,23 @@ async function connectWebView() {
       pending.delete(msg.id);
       if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
       else resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'Runtime.consoleAPICalled') {
+      const p = msg.params || {};
+      if (p.type === 'error' || p.type === 'warning') {
+        const text = (p.args || []).map(formatRemoteArg).join(' ');
+        consoleErrors.push(`[console.${p.type}] ${text}`);
+      }
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      const d = msg.params && msg.params.exceptionDetails;
+      const desc = (d && (d.exception?.description || d.text)) || 'uncaught exception';
+      consoleErrors.push(`[exception] ${desc}`);
+    } else if (msg.method === 'Log.entryAdded') {
+      const e = msg.params && msg.params.entry;
+      if (e && (e.level === 'error' || e.level === 'warning')) {
+        consoleErrors.push(`[log.${e.level}] ${e.text || ''}${e.url ? ` (${e.url})` : ''}`);
+      }
     }
   });
 
@@ -83,6 +109,9 @@ async function connectWebView() {
     pending.set(id, { resolve, reject });
     ws.send(JSON.stringify({ id, method, params }));
   });
+
+  await send('Runtime.enable').catch(() => {});
+  await send('Log.enable').catch(() => {});
 
   const evalJs = async (expression) => {
     const res = await send('Runtime.evaluate', {
@@ -97,12 +126,52 @@ async function connectWebView() {
     return res.result ? res.result.value : undefined;
   };
 
+  const dumpDiagnostics = async () => {
+    try {
+      const pageText = await evalJs(`
+        return {
+          url: String(location.href || ''),
+          readyState: document.readyState,
+          bodyText: (document.body && (document.body.innerText || document.body.textContent) || '').slice(0, 2000),
+          userAgent: navigator.userAgent,
+        };
+      `);
+      console.error('--- WebView page diagnostics ---');
+      console.error('URL:', pageText.url);
+      console.error('User-Agent:', pageText.userAgent);
+      console.error('ReadyState:', pageText.readyState);
+      console.error('Page text:', JSON.stringify(pageText.bodyText));
+    } catch (diagErr) {
+      console.error('Could not read WebView page text:', diagErr.message);
+    }
+    console.error('--- WebView console errors/warnings ---');
+    if (consoleErrors.length) {
+      for (const line of consoleErrors.slice(-40)) console.error(' ', line);
+    } else {
+      console.error('  (none captured)');
+    }
+  };
+
   const close = () => {
     try { ws.close(); } catch { /* ignore */ }
     try { adb('forward', '--remove', `tcp:${CDP_PORT}`); } catch { /* ignore */ }
   };
 
-  return { evalJs, close };
+  return { evalJs, dumpDiagnostics, consoleErrors, close };
+}
+
+function dumpLogcat() {
+  try {
+    const raw = adb('logcat', '-d', '-t', '400');
+    const filtered = raw
+      .split(/\r?\n/)
+      .filter((line) => /Capacitor|chromium|AndroidRuntime|WebView|SnFiles|studynotes/i.test(line));
+    console.error('--- adb logcat tail (Capacitor/chromium/AndroidRuntime) ---');
+    const lines = filtered.length ? filtered.slice(-80) : raw.split(/\r?\n/).slice(-40);
+    for (const line of lines) console.error(line);
+  } catch (err) {
+    console.error('Could not read adb logcat:', err.message);
+  }
 }
 
 async function waitForAppReady(evalJs) {
@@ -138,12 +207,14 @@ async function main() {
       return {
         platform: window.__app.info.platform,
         sendCap: !!window.__app.info.capabilities.send,
+        snFiles: !!(window.Capacitor && window.Capacitor.isPluginAvailable && window.Capacitor.isPluginAvailable('SnFiles')),
         inLibrary: !window.__app.active && !!document.querySelector('.library'),
       };
     `);
     console.log('Boot state:', boot);
     assert.strictEqual(boot.platform, 'android');
     assert.strictEqual(boot.sendCap, true);
+    assert.strictEqual(boot.snFiles, true, 'native SnFiles plugin must be registered');
     assert.strictEqual(boot.inLibrary, true);
 
     notebookRel = await session.evalJs(`
@@ -169,7 +240,7 @@ async function main() {
         pointerId: 1,
         pointerType: 'pen',
         isPrimary: true,
-        button: type === 'pointerup' ? 0 : 0,
+        button: 0,
         buttons,
         pressure: 0.6,
         clientX: x,
@@ -184,6 +255,9 @@ async function main() {
     `);
     console.log('Strokes drawn & flushed:', strokeCount);
     assert.strictEqual(strokeCount, 1);
+  } catch (err) {
+    await session.dumpDiagnostics();
+    throw err;
   } finally {
     session.close();
   }
@@ -193,6 +267,7 @@ async function main() {
   console.log('On-device library folder:\n' + onDisk);
   assert.ok(onDisk.includes('notebook.json'), 'notebook.json must exist in files/library/<rel>');
   assert.ok(onDisk.includes('pages'), 'pages/ folder must exist in files/library/<rel>');
+  assert.ok(!/\.sn-[0-9a-f]+\.tmp/.test(onDisk), 'no leftover .sn-*.tmp files after flush');
 
   console.log('Force-stopping and relaunching StudyNotes...');
   adb('shell', 'am', 'force-stop', APP_ID);
@@ -222,6 +297,9 @@ async function main() {
       return window.__app.active === null;
     `), 10000);
     console.log('Hardware back button closed notebook -> Library OK');
+  } catch (err) {
+    await session.dumpDiagnostics();
+    throw err;
   } finally {
     session.close();
   }
@@ -231,5 +309,6 @@ async function main() {
 
 main().catch((err) => {
   console.error('Android emulator smoke test FAILED:', err);
+  dumpLogcat();
   process.exit(1);
 });

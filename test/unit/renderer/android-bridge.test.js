@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCapacitorPlatform } = require('../../../src/platform/capacitor');
-const { createFakeCapacitorFilesystem } = require('../platform/fake-capacitor-fs');
+const { createFakeCapacitorFilesystem, createFakeSnFiles } = require('../platform/fake-capacitor-fs');
 const { androidCapabilities, webCapabilities } = require('../../../src/shared/capabilities');
 
 async function loadBridge() {
@@ -24,11 +24,26 @@ test('androidCapabilities enables send on top of webCapabilities', () => {
   assert.equal(android.chooseLibraryFolder, false);
 });
 
-test('createCapacitorShareHandler writes PDF to Directory.Cache and opens native share sheet', async () => {
-  const { createCapacitorShareHandler, safeExportFilename } = await loadBridge();
+test('safeExportFilename reuses safeName: byte-safe, no split emoji, handles device names', async () => {
+  const { safeExportFilename } = await loadBridge();
   assert.equal(safeExportFilename('Lecture: 1/2?'), 'Lecture 1 2.pdf');
   assert.equal(safeExportFilename('Notes.pdf'), 'Notes.pdf');
+  assert.equal(safeExportFilename('CON'), '_CON.pdf');
+  assert.equal(safeExportFilename(''), 'Notebook.pdf');
 
+  // 70 four-byte emojis = 280 UTF-8 bytes: must truncate cleanly <= 255 bytes
+  // without splitting any UTF-16 surrogate pair.
+  const longEmoji = '📘'.repeat(70);
+  const safe = safeExportFilename(longEmoji);
+  assert.ok(safe.endsWith('.pdf'));
+  assert.ok(Buffer.byteLength(safe, 'utf8') <= 255, `byte length ${Buffer.byteLength(safe, 'utf8')} <= 255`);
+  assert.ok(safe.length <= 120, `char length ${safe.length} <= 120`);
+  // No unpaired surrogate code units
+  assert.equal(/[\uD800-\uDFFF]/.test(safe.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), false);
+});
+
+test('createCapacitorShareHandler clears old cache/export files before writing and shares PDF', async () => {
+  const { createCapacitorShareHandler } = await loadBridge();
   const fakeFs = createFakeCapacitorFilesystem();
   const calls = [];
   const fakeShare = {
@@ -44,22 +59,22 @@ test('createCapacitorShareHandler writes PDF to Directory.Cache and opens native
     Directory: { Cache: 'CACHE' },
   });
 
-  const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]); // %PDF-1.7
-  const res = await sharePdf({ bytes: pdfBytes, filename: 'Linear Algebra: Ch 1.pdf', title: 'Linear Algebra' });
-
-  assert.equal(res.method, 'share');
-  assert.equal(res.canceled, false);
-  assert.equal(res.file, 'Linear Algebra Ch 1.pdf');
+  const pdfBytes1 = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+  const res1 = await sharePdf({ bytes: pdfBytes1, filename: 'Linear Algebra: Ch 1.pdf', title: 'Linear Algebra' });
+  assert.equal(res1.method, 'share');
+  assert.equal(res1.canceled, false);
+  assert.equal(res1.file, 'Linear Algebra Ch 1.pdf');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].title, 'Linear Algebra');
   assert.deepEqual(calls[0].files, ['file:///data/CACHE/export/Linear Algebra Ch 1.pdf']);
 
-  // Verify the file actually landed in Directory.Cache with exact bytes
+  // Second export must delete the stale first PDF from cache/export before writing.
+  const pdfBytes2 = new Uint8Array([37, 80, 68, 70, 45, 50]);
+  const res2 = await sharePdf({ bytes: pdfBytes2, filename: 'Calculus.pdf', title: 'Calculus' });
+  assert.equal(res2.file, 'Calculus.pdf');
   const cacheBucket = fakeFs._roots.get('CACHE');
-  assert.ok(cacheBucket);
-  const saved = cacheBucket.files.get('export/Linear Algebra Ch 1.pdf');
-  assert.ok(saved);
-  assert.deepEqual([...saved.data], [...pdfBytes]);
+  assert.deepEqual([...cacheBucket.files.keys()], ['export/Calculus.pdf']);
+  assert.deepEqual([...cacheBucket.files.get('export/Calculus.pdf').data], [...pdfBytes2]);
 });
 
 test('createCapacitorShareHandler treats user cancellation without throwing', async () => {
@@ -74,7 +89,64 @@ test('createCapacitorShareHandler treats user cancellation without throwing', as
   assert.equal(res.canceled, true);
 });
 
-test('handleBackButton follows menu -> modal -> panel -> close notebook -> parent folder -> exit', async () => {
+test('installLifecycleFlush flushes open editors and pending settings on pause and visibilitychange(hidden)', async () => {
+  const { installLifecycleFlush } = await loadBridge();
+  const log = [];
+  let settingsPending = true;
+
+  const app = {
+    editors: [
+      { editor: { async flush() { log.push('ed1'); } } },
+      { editor: { async flush() { log.push('ed2'); } } },
+    ],
+    saveSettings: {
+      isPending: () => settingsPending,
+      async flush() { settingsPending = false; log.push('settings'); },
+    },
+  };
+
+  const capListeners = new Map();
+  const fakeCapApp = {
+    async addListener(ev, fn) {
+      capListeners.set(ev, fn);
+      return { remove() { capListeners.delete(ev); } };
+    },
+  };
+  const docListeners = new Map();
+  let visState = 'visible';
+  const fakeDoc = {
+    get visibilityState() { return visState; },
+    addEventListener(ev, fn) { docListeners.set(ev, fn); },
+    removeEventListener(ev) { docListeners.delete(ev); },
+  };
+
+  const dispose = await installLifecycleFlush({ App: fakeCapApp, doc: fakeDoc, getApp: () => app });
+  try {
+    // pause flushes editors + pending settings
+    capListeners.get('pause')();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(log, ['ed1', 'ed2', 'settings']);
+
+    // visibilitychange while visible does nothing
+    log.length = 0;
+    visState = 'visible';
+    docListeners.get('visibilitychange')();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(log, []);
+
+    // visibilitychange to hidden flushes editors (and skips non-pending settings)
+    visState = 'hidden';
+    docListeners.get('visibilitychange')();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(log, ['ed1', 'ed2']);
+  } finally {
+    await dispose();
+  }
+  assert.equal(capListeners.size, 0);
+  assert.equal(docListeners.size, 0);
+});
+
+test('handleBackButton follows menu -> modal -> panel -> edit -> selection -> notebook -> search -> folder -> flush & exit', async () => {
   const { handleBackButton } = await loadBridge();
   const log = [];
 
@@ -84,12 +156,15 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
   let hasMorePop = true;
   let searchOpen = true;
   let aiOpen = true;
+  let hasTextEdit = true;
+  let hasSel = true;
   let activeNotebook = true;
   let libSearch = 'quantum';
   let libFolder = 'Physics/Mechanics';
+  let settingsPending = true;
 
   const makeDoc = () => ({
-    querySelectorAll(sel) { return sel === '.modal-backdrop' && hasModal ? [{}] : []; },
+    querySelectorAll(sel) { return sel === '.modal-backdrop' && hasModal ? [{ dataset: {} }] : []; },
     querySelector(sel) {
       if (sel === '.stk-panel' && hasSticker) return {};
       if (sel === '.bar-more-pop.open' && hasMorePop) {
@@ -105,7 +180,6 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
     },
   });
 
-  // Polyfill KeyboardEvent for pure Node test environment
   const prevKE = globalThis.KeyboardEvent;
   globalThis.KeyboardEvent = class FakeKeyboardEvent {
     constructor(type, init = {}) { this.type = type; this.key = init.key; }
@@ -113,12 +187,24 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
 
   try {
     const app = {
+      opening: new Set(),
+      editors: [{ editor: { async flush() { log.push('flush-ed'); } } }],
+      saveSettings: {
+        isPending: () => settingsPending,
+        async flush() { settingsPending = false; log.push('flush-settings'); },
+      },
       get active() {
         if (!activeNotebook) return null;
         return {
           el: { classList: { contains: (c) => c === 'searching' && searchOpen } },
           searchPanel: { close: () => { searchOpen = false; log.push('search-panel'); } },
           aiPanel: { get el() { return aiOpen ? {} : null; }, close: () => { aiOpen = false; log.push('ai-panel'); } },
+          get textEdit() { return hasTextEdit ? { id: 't1' } : null; },
+          finishEditing() { hasTextEdit = false; log.push('finish-edit'); },
+          tools: {
+            get sel() { return hasSel ? { pageId: 'p1' } : null; },
+            clearSelection() { hasSel = false; log.push('clear-sel'); },
+          },
         };
       },
       async closeEditor() { activeNotebook = false; log.push('close-notebook'); },
@@ -136,6 +222,7 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
       checkMenuOpen: () => menuOpen,
       dismissMenu: () => { menuOpen = false; log.push('menu'); },
       exitApp: () => { log.push('exit'); },
+      retryDelayMs: 0,
     });
 
     assert.equal(await step(), 'menu');
@@ -144,11 +231,13 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
     assert.equal(await step(), 'panel'); // more popover
     assert.equal(await step(), 'panel'); // editor search panel
     assert.equal(await step(), 'panel'); // editor ai panel
+    assert.equal(await step(), 'edit'); // finish text edit before closing notebook
+    assert.equal(await step(), 'selection'); // clear selection before closing notebook
     assert.equal(await step(), 'notebook'); // close open notebook
     assert.equal(await step(), 'search'); // clear library search
     assert.equal(await step(), 'folder'); // Physics/Mechanics -> Physics
     assert.equal(await step(), 'folder'); // Physics -> ''
-    assert.equal(await step(), 'exit'); // root library -> exitApp
+    assert.equal(await step(), 'exit'); // root library -> flush -> exitApp
 
     assert.deepEqual(log, [
       'menu',
@@ -157,10 +246,14 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
       'more-pop',
       'search-panel',
       'ai-panel',
+      'finish-edit',
+      'clear-sel',
       'close-notebook',
       'clear-lib-search',
       'folder:Physics',
       'folder:',
+      'flush-ed',
+      'flush-settings',
       'exit',
     ]);
   } finally {
@@ -169,17 +262,81 @@ test('handleBackButton follows menu -> modal -> panel -> close notebook -> paren
   }
 });
 
-test('createLocalApi + Capacitor platform persists notebooks on Filesystem and shares PDFs', async () => {
+test('handleBackButton: agreement modal does not trap user, loading blocks exit, failed flush asks before exiting', async () => {
+  const { handleBackButton } = await loadBridge();
+
+  // 1. Non-dismissible first-run agreement dialog (data-no-escape="1") exits cleanly instead of trapping.
+  let exited = 0;
+  const agreeDoc = {
+    querySelectorAll: (sel) => (sel === '.modal-backdrop' ? [{ dataset: { noEscape: '1' } }] : []),
+    querySelector: () => null,
+  };
+  const rAgree = await handleBackButton({
+    app: { editors: [], opening: new Set() },
+    doc: agreeDoc,
+    exitApp: () => { exited++; },
+    retryDelayMs: 0,
+  });
+  assert.equal(rAgree, 'exit');
+  assert.equal(exited, 1);
+
+  // 2. While "Opening…" at library root, back must NOT exit.
+  const openingApp = { editors: [], opening: new Set(['Physics']), active: null, library: { folder: '' } };
+  const emptyDoc = { querySelectorAll: () => [], querySelector: () => null };
+  const rLoad = await handleBackButton({
+    app: openingApp,
+    doc: emptyDoc,
+    exitApp: () => { exited++; },
+    retryDelayMs: 0,
+  });
+  assert.equal(rLoad, 'loading');
+  assert.equal(exited, 1);
+
+  // 3. Flush failure at library root asks confirmExit: cancel keeps app open, confirm exits.
+  let flushAttempts = 0;
+  const failingApp = {
+    editors: [{ editor: { async flush() { flushAttempts++; throw new Error('disk full'); } } }],
+    opening: new Set(),
+    active: null,
+    library: { folder: '' },
+  };
+  let seenErr = null;
+  const rCancel = await handleBackButton({
+    app: failingApp,
+    doc: emptyDoc,
+    confirmExit: async (err) => { seenErr = err; return false; },
+    exitApp: () => { exited++; },
+    retryDelayMs: 0,
+  });
+  assert.equal(rCancel, 'exit-canceled');
+  assert.equal(exited, 1);
+  assert.equal(flushAttempts, 2); // initial + 1 retry
+  assert.match(seenErr.message, /disk full/);
+
+  const rDiscard = await handleBackButton({
+    app: failingApp,
+    doc: emptyDoc,
+    confirmExit: async () => true,
+    exitApp: () => { exited++; },
+    retryDelayMs: 0,
+  });
+  assert.equal(rDiscard, 'exit');
+  assert.equal(exited, 2);
+});
+
+test('createLocalApi + Capacitor platform persists notebooks, shares PDFs, and enforces 100 MiB import cap', async () => {
   const { createCapacitorShareHandler } = await loadBridge();
   const { createLocalApi } = await loadApiLocal();
   const fakeFs = createFakeCapacitorFilesystem();
+  const snFiles = createFakeSnFiles(fakeFs);
   const shared = [];
   const fakeShare = { async share(opts) { shared.push(opts); return {}; } };
 
-  const platform = createCapacitorPlatform({ Filesystem: fakeFs, directory: 'DATA', rootDir: 'library' });
-  const statePlatform = createCapacitorPlatform({ Filesystem: fakeFs, directory: 'DATA', rootDir: 'state' });
+  const platform = createCapacitorPlatform({ Filesystem: fakeFs, SnFiles: snFiles, directory: 'DATA', rootDir: 'library' });
+  const statePlatform = createCapacitorPlatform({ Filesystem: fakeFs, SnFiles: snFiles, directory: 'DATA', rootDir: 'state' });
   const sharePdf = createCapacitorShareHandler({ Filesystem: fakeFs, Share: fakeShare });
 
+  let nextPick = [];
   const { api, dispose } = await createLocalApi({
     platform,
     stateFs: statePlatform.fs,
@@ -187,6 +344,7 @@ test('createLocalApi + Capacitor platform persists notebooks on Filesystem and s
     libraryLabel: 'On-device storage',
     capabilities: androidCapabilities(),
     sharePdf,
+    pickFiles: async () => nextPick,
   });
 
   try {
@@ -198,7 +356,6 @@ test('createLocalApi + Capacitor platform persists notebooks on Filesystem and s
     const rel = await api.createNotebook('', { title: 'Physics' });
     await api.writePage(rel, 'p1', { strokes: [{ id: 's1', tool: 'pen', color: '#000', width: 2, pts: [[10, 10], [50, 50]] }] });
 
-    // Verify desktop-compatible folder structure under DATA/library/
     const dataBucket = fakeFs._roots.get('DATA');
     assert.ok(dataBucket.files.has(`library/${rel}/notebook.json`));
     assert.ok(dataBucket.files.has(`library/${rel}/pages/p1.json`));
@@ -213,6 +370,11 @@ test('createLocalApi + Capacitor platform persists notebooks on Filesystem and s
     assert.equal(sendRes.method, 'share');
     assert.equal(shared.length, 2);
     assert.match(shared[1].files[0], /^file:\/\/\/data\/CACHE\/export\/Physics/);
+
+    // Import size cap rejects PDFs over 100 MiB with a clear message.
+    nextPick = [{ name: 'HugeTextbook.pdf', bytes: new Uint8Array(100 * 1024 * 1024 + 1) }];
+    await assert.rejects(api.importDialog(''), /HugeTextbook\.pdf.*100 MiB/);
+    await assert.rejects(api.addSourceDialog(rel), /HugeTextbook\.pdf.*100 MiB/);
   } finally {
     dispose();
   }
