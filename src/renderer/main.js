@@ -230,6 +230,13 @@ class App {
     await this.library.load('');
 
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // a chat text selection must not keep Ctrl+C / Ctrl+A once the user works on the page again
+    window.addEventListener('pointerdown', (e) => {
+      const s = window.getSelection && window.getSelection();
+      if (!s || s.isCollapsed || e.target?.closest?.('.ai-panel, .menu')) return;
+      const n = s.anchorNode;
+      if ((n && (n.nodeType === 1 ? n : n.parentElement))?.closest?.('.ai-panel')) s.removeAllRanges();
+    }, true);
     window.addEventListener('keyup', (e) => {
       if (e.key === ' ' && this.active) { this.active.tools.spaceHeld = false; this.active.el.classList.remove('space-pan'); }
     });
@@ -639,6 +646,10 @@ class App {
     const t = e.target;
     const typing = t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
     if (typing || !this.active) return;
+    // Let native copy work when the user has selected text inside the AI panel.
+    const sel = window.getSelection && window.getSelection();
+    const inAi = (n) => !!(n && (n.nodeType === 1 ? n : n.parentElement)?.closest?.('.ai-panel'));
+    if (ctrl && (k === 'c' || k === 'a') && sel && !sel.isCollapsed && sel.toString() && (inAi(sel.anchorNode) || inAi(sel.focusNode))) return;
     if (e.key === ' ' && !ctrl && !e.altKey) {
       e.preventDefault();
       this.active.tools.spaceHeld = true;

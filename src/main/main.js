@@ -477,15 +477,37 @@ handle('clip:write', async ({ png, rect, text, html }) => {
   return !!bytes;
 });
 
-handle('clip:files', async () => {
+handle('clip:files', async (opts) => {
+  const withBytes = !!(opts && opts.bytes);
   let files = [];
   try { files = await clipboardFilePaths(); } catch { /* nothing usable */ }
+  const readCapped = async (f, max) => {
+    const st = await fsp.stat(f).catch(() => null);
+    if (!st || !st.isFile()) return { error: 'unreadable' };
+    if (st.size > max) return { error: 'tooLarge' };
+    const bytes = await fsp.readFile(f).catch(() => null);
+    return bytes ? { bytes } : { error: 'unreadable' };
+  };
   const out = [];
-  for (const f of files) {
-    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f)) out.push({ kind: 'image', path: f, name: path.basename(f), bytes: await fsp.readFile(f).catch(() => null) });
-    else if (/\.pdf$/i.test(f)) out.push({ kind: 'pdf', path: f, name: path.basename(f) });
+  // with bytes (chat attachments): capped per kind; too large / unsupported files are listed without bytes
+  const add = async (f, kind, max) => {
+    const name = path.basename(f);
+    const r = await readCapped(f, max);
+    if (r.bytes) out.push({ kind, path: f, name, bytes: r.bytes });
+    else if (withBytes) out.push({ kind, path: f, name, [r.error]: true });
+  };
+  // the chat takes at most 20 files per paste; the rest are listed as skipped
+  for (const [i, f] of files.entries()) {
+    if (withBytes && i >= 20) { out.push({ kind: 'other', path: f, name: path.basename(f), skipped: true }); continue; }
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f)) await add(f, 'image', withBytes ? 40e6 : Infinity);
+    else if (/\.pdf$/i.test(f)) {
+      if (withBytes) await add(f, 'pdf', 30e6);
+      else out.push({ kind: 'pdf', path: f, name: path.basename(f) });
+    } else if (withBytes && /\.(txt|md|csv|json|tex)$/i.test(f)) await add(f, 'text', 2e6);
+    else if (withBytes && /\.(m4a|mp3|wav|ogg|opus|webm|flac|aac)$/i.test(f)) await add(f, 'audio', 500e6);
+    else if (withBytes) out.push({ kind: 'other', path: f, name: path.basename(f) });
   }
-  return out.filter((x) => x.kind !== 'image' || x.bytes);
+  return out;
 });
 handle('file:read', (file) => {
   if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(file)) throw new Error('Not an image');

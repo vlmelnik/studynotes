@@ -21,6 +21,12 @@ process.stdin.on('end', async () => {
   const session = opt('--resume') || 'sess-1';
   out({ type: 'system', subtype: 'init', session_id: session, model: opt('--model') || 'default' });
   if (/not signed in test/.test(prompt)) { out({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login', session_id: session }); return; }
+  if (/slow stop test/.test(prompt)) {
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'working slowly...' }] } });
+    await new Promise((r) => setTimeout(r, 15000));
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: session, total_cost_usd: 0 });
+    return;
+  }
   const cfg = JSON.parse(fs.readFileSync(opt('--mcp-config'), 'utf8')).mcpServers.studynotes;
   const srv = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'inherit'] });
   let buf = '';
