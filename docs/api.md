@@ -190,7 +190,7 @@ Each method registers a listener and returns nothing. They are plain
 | `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
 | `speechDownload` | `model`, `progressId` | status | Downloads a model once with Pro (progress through `onSpeechProgress`). | desktop-only |
 | `speechRemove` | `model` | – | Deletes a downloaded model. | desktop-only |
-| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ model, language }`, `progressId` | text | Transcribes on this computer with Pro (Whisper). | needed |
+| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ model, language, languages, previous, detail }`, `progressId` | text, or `{ text, language }` with `detail` | Transcribes on this computer with Pro (Whisper). | needed |
 | `onSpeechProgress` | `(id, fraction, file)` | – | Download progress. | desktop-only |
 | `stickerPack` | link or name | `{ name, title, stickers: [{ file, emoji, kind, w, h }] }` | A Telegram sticker pack through the StudyNotes worker; kept in userData/stickers. | needed |
 | `stickerPicture` | file id | `{ bytes, mime }` | One sticker picture (kept after the first download). | needed |

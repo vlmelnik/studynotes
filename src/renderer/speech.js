@@ -1,11 +1,12 @@
 // Audio for the chat: decoded here (Chromium reads mp3, wav, m4a, ogg, webm …)
 // to 16 kHz mono and turned into text on this computer (src/main/speech.js).
+import { dictationLanguages } from '../shared/speech-models.js';
+
 const listeners = new Map();
 if (window.api && window.api.onSpeechProgress) window.api.onSpeechProgress((id, f, file) => { const cb = listeners.get(id); if (cb) cb(f, file); });
 
 export function speechSettings(settings) {
-  const lang = { de: 'german', ru: 'russian' }[settings.lang] || 'english';
-  return { enabled: false, model: 'base', language: lang, ...(settings.speech || {}) };
+  return { enabled: false, model: 'base', ...(settings.speech || {}) };
 }
 
 export async function decodeAudio(bytes) {
@@ -27,7 +28,9 @@ export function withProgress(fn, progress) {
   return fn(id).finally(() => listeners.delete(id));
 }
 
-export async function transcribe(bytes, cfg, progress) {
+/** → { text, language }: the language that was used */
+export async function transcribe(bytes, settings, progress) {
   const samples = await decodeAudio(bytes);
-  return withProgress((id) => window.api.speechTranscribe(samples, { model: cfg.model, language: cfg.language }, id), progress);
+  const opts = { model: speechSettings(settings).model, languages: dictationLanguages(settings), detail: true };
+  return withProgress((id) => window.api.speechTranscribe(samples, opts, id), progress);
 }

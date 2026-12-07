@@ -368,8 +368,8 @@ export class AiPanel {
     this.files.push(file);
     this.drawFiles();
     try {
-      const text = await transcribe(new Uint8Array(await f.arrayBuffer()), cfg, (p) => { file.busy = p; this.drawFiles(); });
-      file.bytes = new TextEncoder().encode(`Transcript of the recording "${f.name}" (${cfg.language}, made on this computer):\n${text}`);
+      const { text, language } = await transcribe(new Uint8Array(await f.arrayBuffer()), this.settings, (p) => { file.busy = p; this.drawFiles(); });
+      file.bytes = new TextEncoder().encode(`Transcript of the recording "${f.name}" (${language ? language + ', ' : ''}made on this computer):\n${text}`);
       file.busy = null;
     } catch (err) {
       this.files = this.files.filter((x) => x !== file);

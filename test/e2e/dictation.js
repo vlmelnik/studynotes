@@ -42,10 +42,11 @@ function wav(file) {
   check('English-only model disables the language picker', await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).isDisabled());
   await chooseDropdown(win, win.locator('.mic-pop').getByRole('button', { name: 'Speech model', exact: true }), 'base');
   check('switching back to multilingual re-enables the language picker', !(await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).isDisabled()));
+  check('the language is "Automatic" unless picked by hand', /Automatic/.test(await win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }).textContent()));
   await chooseDropdown(win, win.locator('.mic-pop').getByRole('button', { name: 'Language of the recordings', exact: true }), 'russian');
   await win.locator('.mic-pop').getByRole('button', { name: /Start/ }).click();
   await win.waitForFunction(() => document.querySelector('.tb-right .mic-btn.on'), null, { timeout: 10000 });
-  check('settings remembered: speech to text on, Russian', await ed(() => window.__app.settings.speech.enabled && window.__app.settings.speech.language === 'russian'));
+  check('settings remembered: speech to text on, Russian', await ed(() => window.__app.settings.speech.enabled && window.__app.settings.speech.fixedLanguage === 'russian'));
 
   // ---- phrases arrive in a new text box on the next free line ----
   await win.waitForFunction(() => {

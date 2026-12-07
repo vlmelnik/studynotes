@@ -49,6 +49,75 @@ const MODELS = {
 
 const LANGUAGES = ['german', 'english', 'russian', 'french', 'spanish', 'italian', 'ukrainian', 'polish', 'turkish'];
 
+const LANGUAGE_NAMES = { german: 'German', english: 'English', russian: 'Russian', french: 'French', spanish: 'Spanish', italian: 'Italian', ukrainian: 'Ukrainian', polish: 'Polish', turkish: 'Turkish' };
+// the codes in Whisper's <|xx|> language tokens
+const WHISPER_CODES = { german: 'de', english: 'en', russian: 'ru', french: 'fr', spanish: 'es', italian: 'it', ukrainian: 'uk', polish: 'pl', turkish: 'tr' };
+// the user's languages unless settings.speech.languages lists others (the same
+// three the app reads in scans and spells)
+const DEFAULT_LANGUAGES = ['russian', 'german', 'english'];
+// how much (in logits) the language of the phrase before counts
+const STICKY = 1;
+const STICKY_SHORT = 2.5; // under 3 s the detection is unsure
+
+function userLanguages(settings) {
+  const list = (settings.speech?.languages || []).filter((l) => LANGUAGES.includes(l));
+  return list.length ? list : DEFAULT_LANGUAGES;
+}
+
+/**
+ * 'auto' or the language picked by hand (speech.fixedLanguage). The older
+ * speech.language counts unless it is what older versions stored on their own
+ * for this app language.
+ */
+function languageChoice(settings) {
+  const { fixedLanguage, language } = settings.speech || {};
+  if (fixedLanguage === 'auto' || LANGUAGES.includes(fixedLanguage)) return fixedLanguage;
+  const silentDefault = { de: 'german', ru: 'russian' }[settings.lang] || 'english';
+  return LANGUAGES.includes(language) && language !== silentDefault ? language : 'auto';
+}
+
+/** The languages a recording may be in; more than one means detect. */
+function dictationLanguages(settings) {
+  const choice = languageChoice(settings);
+  return choice === 'auto' ? userLanguages(settings) : [choice];
+}
+
+/** scores: { language: logit } of Whisper's language tokens → the language among `allowed`. */
+function pickLanguage(scores, allowed, previous, seconds = Infinity) {
+  let best = allowed.includes(previous) ? previous : allowed[0];
+  let top = -Infinity;
+  for (const l of allowed) {
+    const score = (scores[l] ?? -Infinity) + (l === previous ? (seconds < 3 ? STICKY_SHORT : STICKY) : 0);
+    if (score > top) { best = l; top = score; }
+  }
+  return best;
+}
+
+// What Whisper writes into silence or noise: subtitle credits and sign-offs.
+// Each pattern has to cover a whole sentence.
+const HALLUCINATIONS = [
+  /^untertitel(ung)?$/i,
+  /^untertitel(ung)?( \p{L}+){0,3} amara\.org[- ]community$/iu,
+  /^untertitel(ung)?( im auftrag)? des (zdf|wdr|swr|ndr|mdr|br|orf)\b.{0,30}$/i,
+  /^[Uu]ntertitel(ung)?( von)? \p{Lu}\p{L}+ \p{Lu}\p{L}+(, \d{4})?$/u,
+  /^[Ss]ubtitles( by( the)? [Aa]mara\.org [Cc]ommunity| by \p{Lu}\S+( \p{Lu}\S+)?)?$/u,
+  /^(thanks|thank you)( (so|very) much)? for watching$/i,
+  /^субтитры( (сделал|создавал|делал|подготовил|подогнал|добавил)[аи]?:? \S+( \S+)?)?$/i,
+  /^субтитры( \p{L}+){0,2} amara\.org$/iu,
+  /^редактор субтитров .{1,30}( корректор .{1,30})?$/i,
+  /^продолжение следует$/i,
+];
+
+/** Is this "recognised" text (almost) entirely nothing? Real sentences that mention subtitles are not. */
+function isNoise(text) {
+  const trim = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  const whole = String(text || '').trim();
+  // nothing but tags like "(Musik) [Applause]", with at most punctuation between them
+  if (/^(?:[^\p{L}\p{N}([]*(?:\([^()]*\)|\[[^[\]]*\]))+[^\p{L}\p{N}([]*$/u.test(whole) || !trim(whole)) return true;
+  const known = (s) => HALLUCINATIONS.some((re) => re.test(s));
+  return known(trim(whole)) || whole.split(/(?<=[.!?…])\s+/).map(trim).filter(Boolean).every(known);
+}
+
 const DTYPE_SUFFIX = {
   fp32: '',
   fp16: '_fp16',
@@ -110,6 +179,12 @@ module.exports = {
   DEFAULT_MODEL,
   MODELS,
   LANGUAGES,
+  LANGUAGE_NAMES,
+  WHISPER_CODES,
+  languageChoice,
+  dictationLanguages,
+  pickLanguage,
+  isNoise,
   dtypeSuffix,
   requiredOnnxFiles,
   resolveLanguage,
