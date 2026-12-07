@@ -2,18 +2,29 @@
 // Desktop platform adapter: Node fs.promises + crypto under one library root.
 // Behaviour is defined in ./types.js and checked by test/unit/platform/contract.js.
 
-const { promises: fsp, createReadStream } = require('fs');
+const fsNode = require('fs');
+const { promises: fsp, createReadStream, createWriteStream } = fsNode;
+const { pipeline } = require('stream/promises');
 const path = require('path');
 const crypto = require('crypto');
 const paths = require('../shared/paths');
 
 // Windows sync clients and antivirus scanners briefly lock files. A rename
-// gets eight attempts, with lock failures waiting 50, 100, ... 400 ms.
+// gets eight attempts, with lock failures waiting 50, 100, ... 350 ms.
 const LOCK_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 const LOCK_ATTEMPTS = 8;
 const LOCK_DELAY_MS = 50;
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/** The original failure, with a cleanup failure appended (kept on .cleanupError). */
+function withCleanupError(err, cleanupErr) {
+  if (!cleanupErr || cleanupErr === err || err?.cleanupError === cleanupErr) return err;
+  const combined = new Error(`${err?.message || err}; ${cleanupErr.message}`, { cause: err });
+  if (err?.code) combined.code = err.code;
+  combined.cleanupError = cleanupErr;
+  return combined;
+}
 
 function fsError(code, message) {
   const err = new Error(`${code}: ${message}`);
@@ -21,19 +32,22 @@ function fsError(code, message) {
   return err;
 }
 
-async function renameRetry(from, to) {
+async function retryOnLock(operation, attempts) {
   let lastErr;
-  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      await fsp.rename(from, to);
-      return;
+      return await operation();
     } catch (err) {
       lastErr = err;
-      if (!LOCK_CODES.includes(err.code)) break;
+      if (!LOCK_CODES.includes(err.code) || attempt + 1 === attempts) break;
       await sleep(LOCK_DELAY_MS * (attempt + 1));
     }
   }
   throw lastErr;
+}
+
+function renameRetry(from, to) {
+  return retryOnLock(() => fsp.rename(from, to), LOCK_ATTEMPTS);
 }
 
 // A Buffer would let callers use Buffer-only methods that do not exist on
@@ -64,12 +78,25 @@ async function md5File(file) {
 }
 
 // Fill a temp file next to the target, then rename it over the target.
+const creatingParents = new Map();
 async function replaceVia(target, fill) {
-  await fsp.mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${randomHex(8)}.tmp`;
+  const dir = path.dirname(target);
+  let parent = creatingParents.get(dir);
+  if (!parent) {
+    // Parallel copies into one folder share the in-flight mkdir.
+    parent = fsp.mkdir(dir, { recursive: true }).finally(() => creatingParents.delete(dir));
+    creatingParents.set(dir, parent);
+  }
+  await parent;
+  const tmp = path.join(dir, `.sn-${randomHex(8)}.tmp`);
   try {
-    await fill(tmp);
+    const res = await fill(tmp);
     await renameRetry(tmp, target);
+    // On POSIX, rename(tmp, target) is a no-op when both are hard links to
+    // the same inode, leaving tmp behind.
+    if (res === 'linked' && process.platform !== 'win32') {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+    }
   } catch (err) {
     await fsp.rm(tmp, { force: true }).catch(() => {});
     throw err;
@@ -98,6 +125,117 @@ async function installDownload(tmp, target) {
     if (err.code !== 'EXDEV') throw err;
     await replaceVia(target, (sibling) => fsp.copyFile(tmp, sibling));
   }
+}
+
+// Each fs this module made -> its path resolver, so importFrom can hard-link
+// or copy between two roots without reading the file into memory.
+const resolvers = new WeakMap();
+
+// .studynotes archives (yazl / yauzl). `abs` maps this platform's paths;
+// targets and sources are absolute file paths outside the library.
+function createZip(abs, absTarget) {
+  return {
+    create(target) {
+      const yazl = require('yazl');
+      const zip = new yazl.ZipFile();
+      const tmp = target + '.part';
+      const out = createWriteStream(tmp);
+      const closed = new Promise((resolve) => out.once('close', resolve));
+      const inputs = new Map();
+      let cleanup;
+      function abort(err) {
+        if (!cleanup) {
+          cleanup = Promise.all([closed, ...inputs.values()])
+            .then(() => retryOnLock(() => fsp.rm(tmp, { force: true }), 3))
+            .catch((cause) => { throw new Error(`Could not remove temporary archive '${tmp}': ${cause.message}`, { cause }); });
+          for (const input of inputs.keys()) input.destroy();
+          zip.outputStream.destroy(err);
+          out.destroy();
+        }
+        return cleanup;
+      }
+      zip.on('error', (err) => { abort(err).catch(() => {}); });
+      const done = pipeline(zip.outputStream, out).catch(async (err) => {
+        await abort().catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
+        throw err;
+      });
+      done.catch(() => {}); // The walk can still be adding files when the stream fails.
+      return {
+        async addFile(p, name, { compress = true } = {}) {
+          try {
+            const file = abs(p);
+            const stat = await fsp.stat(file);
+            if (!stat.isFile()) throw fsError('EISDIR', `not a file: '${p}'`);
+            if (cleanup) return done;
+            const { size, mtime, mode } = stat;
+            zip.addReadStreamLazy(name, { compress, size, mtime, mode }, (callback) => {
+              if (cleanup) return;
+              const input = fsNode.createReadStream(file);
+              inputs.set(input, new Promise((resolve) => input.once('close', () => {
+                inputs.delete(input);
+                resolve();
+              })));
+              input.once('error', (err) => zip.emit('error', err));
+              callback(null, input);
+            });
+          } catch (err) {
+            await abort(err).catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
+            throw err;
+          }
+        },
+        addBytes(bytes, name) { zip.addBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), name); },
+        async finish() {
+          try {
+            zip.end();
+            await done;
+            const { size: bytes } = await fsp.stat(tmp);
+            await renameRetry(tmp, target);
+            return { bytes };
+          } catch (err) {
+            await abort().catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
+            throw err;
+          }
+        },
+        abort,
+      };
+    },
+
+    async open(source) {
+      const yauzl = require('yauzl');
+      const zip = await new Promise((resolve, reject) => yauzl.open(source, { lazyEntries: true, autoClose: false }, (e, z) => (e ? reject(e) : resolve(z))));
+      const stream = (entry) => new Promise((resolve, reject) => zip.openReadStream(entry, (e, s) => (e ? reject(e) : resolve(s))));
+      let raw;
+      try {
+        raw = await new Promise((resolve, reject) => {
+          const list = [];
+          zip.on('entry', (e) => { list.push(e); zip.readEntry(); });
+          zip.on('end', () => resolve(list));
+          zip.on('error', reject);
+          zip.readEntry();
+        });
+      } catch (err) {
+        zip.close();
+        throw err;
+      }
+      const handles = new WeakMap();
+      const entries = raw.map((e) => { const h = { name: e.fileName }; handles.set(h, e); return h; });
+      return {
+        entries,
+        async read(entry) {
+          const chunks = [];
+          for await (const c of await stream(handles.get(entry))) chunks.push(c);
+          return plainBytes(Buffer.concat(chunks));
+        },
+        async extract(entry, p) {
+          const target = absTarget(p, 'extract');
+          await fsp.mkdir(path.dirname(target), { recursive: true });
+          const rs = await stream(handles.get(entry));
+          await pipeline(rs, createWriteStream(target));
+        },
+        close() { zip.close(); },
+      };
+    },
+  };
 }
 
 /**
@@ -149,31 +287,32 @@ function createNodePlatform(rootDir) {
       await atomicWrite(a, data);
     },
 
-    async list(dir, { directoryStats = true } = {}) {
+    async list(dir, { directoryStats = true, stats = true, strict = false, filter } = {}) {
       const a = abs(dir);
       let entries;
       try {
         entries = await fsp.readdir(a, { withFileTypes: true });
       } catch (err) {
-        if (err.code === 'ENOENT') return [];
+        if (!strict && err.code === 'ENOENT') return [];
         throw err;
       }
-      const out = [];
-      for (const e of entries) {
+      const out = await Promise.all(entries.map(async (e) => {
         // Like the existing library and sync code: symlinks and other special
         // entries are not followed.
-        if (!e.isFile() && !e.isDirectory()) continue;
-        if (e.isDirectory() && !directoryStats) {
-          out.push({ name: e.name, dir: true, size: 0, mtimeMs: 0 });
-          continue;
-        }
+        const dir = e.isDirectory();
+        if ((!dir && !e.isFile()) || (filter && !filter(e.name, dir))) return null;
+        if (!stats || (dir && !directoryStats)) return { name: e.name, dir, size: 0, mtimeMs: 0 };
+        const entryPath = path.join(a, e.name);
         let st;
-        // (removed meanwhile, or locked / not readable – e.g. a sync placeholder: left out, like the old readdir-only listing did)
-        try { st = await statAbs(path.join(a, e.name)); } catch (err) { if (['EACCES', 'EPERM', 'EBUSY'].includes(err.code)) continue; throw err; }
-        if (!st) continue;
-        out.push({ name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs });
-      }
-      return out.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+        try {
+          st = await (strict ? fsp.stat(entryPath) : statAbs(entryPath));
+        } catch (err) {
+          if (!strict && LOCK_CODES.includes(err.code)) return null;
+          throw err;
+        }
+        return st ? { name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtimeMs: st.mtimeMs } : null;
+      }));
+      return out.filter(Boolean).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
     },
 
     async stat(p) {
@@ -191,25 +330,37 @@ function createNodePlatform(rootDir) {
       await fsp.mkdir(absTarget(p, 'mkdir'));
     },
 
-    async rename(from, to) {
+    async rename(from, to, { directory = false } = {}) {
       const a = absTarget(from, 'rename');
       const b = absTarget(to, 'rename');
-      const src = await statAbs(a);
+      const sameParent = path.dirname(a) === path.dirname(b);
+      // Windows refuses to rename a directory over another directory, but it
+      // replaces a FILE silently: take the fast path only when nothing is there.
+      if (directory && sameParent && process.platform === 'win32' && a.toLowerCase() !== b.toLowerCase() &&
+          !(await fsp.lstat(b).catch(() => null))) {
+        try {
+          await fsp.rename(a, b);
+          return;
+        } catch { /* Check the paths and retry transient errors below. */ }
+      }
+      const [src, dst] = await Promise.all([statAbs(a), a === b ? null : statAbs(b)]);
       if (!src) throw fsError('ENOENT', `no such file or directory, rename '${from}'`);
       if (a === b) return;
       if (paths.isInside(from, to)) throw fsError('EINVAL', `cannot move '${from}' into itself`);
       // Check up front so desktop and memory agree (POSIX would let a folder
       // replace an empty folder, Windows would not).
-      const dst = await statAbs(b);
       if (dst && (src.isDirectory() || dst.isDirectory())) {
         throw fsError(dst.isDirectory() ? 'EISDIR' : 'EEXIST', `rename '${from}' -> '${to}': target exists`);
       }
-      await fsp.mkdir(path.dirname(b), { recursive: true });
+      if (!sameParent) await fsp.mkdir(path.dirname(b), { recursive: true });
       await renameRetry(a, b);
     },
 
-    async remove(p) {
-      await fsp.rm(absTarget(p, 'remove'), { recursive: true, force: true });
+    async remove(p, { retry = false } = {}) {
+      const target = absTarget(p, 'remove');
+      const remove = () => fsp.rm(target, { recursive: true, force: true });
+      if (retry) await retryOnLock(remove, 3);
+      else await remove();
     },
 
     async removeFile(p) {
@@ -239,7 +390,30 @@ function createNodePlatform(rootDir) {
       if (dst && dst.isDirectory()) throw fsError('EISDIR', `copy '${from}' -> '${to}': target is a folder`);
       await replaceVia(b, (tmp) => fsp.copyFile(a, tmp));
     },
+
+    async importFrom(source, from, to, { link = false } = {}) {
+      const b = absTarget(to, 'importFrom');
+      const resolve = resolvers.get(source);
+      if (!resolve) {
+        const data = await source.readFile(from);
+        await replaceVia(b, (tmp) => fsp.writeFile(tmp, data));
+        return;
+      }
+      const a = resolve(from);
+      await replaceVia(b, async (tmp) => {
+        if (link) {
+          try { await fsp.link(a, tmp); return 'linked'; } catch (err) {
+            if (err.code === 'ENOENT') throw err;
+            /* other drive / FAT: copy */
+          }
+        }
+        await fsp.copyFile(a, tmp);
+      });
+    },
   };
+  resolvers.set(fs, abs);
+
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
 
   return {
     fs,
@@ -251,6 +425,8 @@ function createNodePlatform(rootDir) {
     uuid: () => crypto.randomUUID(),
     randomHex,
     now: () => Date.now(),
+    features: { hardLinks: true, caseInsensitive },
+    zip: createZip(abs, absTarget),
   };
 }
 

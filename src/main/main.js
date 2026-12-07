@@ -1126,13 +1126,7 @@ handle('app:startupReport', () => { const r = startupReport; startupReport = nul
 handle('backup:snapshotNow', () => snapshotNow());
 handle('backup:list', (rel) => localBackup.listSnapshots({ backupDir: backupDir(), root: library.root, rel }));
 handle('backup:openFolder', async () => { await fsp.mkdir(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
-handle('backup:restore', async (rel, stamp) => {
-  // Restored as a copy next to the notebook – never overwrites anything.
-  const src = await localBackup.snapshotDir({ backupDir: backupDir(), root: library.root, rel, stamp });
-  const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-  const nb = JSON.parse(await fsp.readFile(path.join(src, 'notebook.json'), 'utf8'));
-  return library.importNotebookCopy(src, parentRel, `${nb.title || 'Notebook'} (backup ${stamp.slice(0, 10)} ${stamp.slice(11, 13)}-00)`);
-});
+handle('backup:restore', (rel, stamp) => localBackup.restoreSnapshot({ lib: library, backupDir: backupDir(), rel, stamp }));
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
