@@ -2,7 +2,7 @@
 // the selected text boxes, or let the AI change them. Shows before sending
 // what goes out; the AI answers with an edit plan (src/shared/ai-plan.js)
 // that is checked and previewed, and applied as one undo step.
-import { dropdown, h, toast } from './ui.js';
+import { dropdown, h, showMenu, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { buildContext, buildRequest, estimateTokens } from '../shared/ai-context.js';
@@ -14,6 +14,19 @@ import { speechSettings, transcribe } from './speech.js';
 import { micButton } from './dictation.js';
 
 const newChat = () => ({ id: 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), title: '', sessionId: null, messages: [] });
+
+function copyPlain(text) {
+  return (window.api && window.api.copyText
+    ? window.api.copyText(text)
+    : Promise.reject()).catch(() => navigator.clipboard?.writeText(text).catch(() => {}));
+}
+
+function messageText(m) {
+  if (m.role === 'user') return String(m.text || '').trim();
+  const parts = (m.parts || []).filter((p) => !p.tool && p.text).map((p) => p.text);
+  if (m.error) parts.push(m.error);
+  return parts.join('\n\n').trim();
+}
 
 // saved without the screen elements and the "working" state
 function saveChat(chat) {
@@ -209,29 +222,100 @@ export class AiPanel {
 
   chatMain(body) {
     this.msgs = h('div', { class: 'chat-msgs', role: 'log', 'aria-live': 'polite' });
+    this.msgs.addEventListener('contextmenu', (e) => {
+      const sel = window.getSelection && window.getSelection();
+      const text = sel && !sel.isCollapsed ? sel.toString() : '';
+      const nodeEl = (n) => (n && (n.nodeType === 1 ? n : n.parentElement));
+      if (!text || (!this.msgs.contains(nodeEl(sel.anchorNode)) && !this.msgs.contains(nodeEl(sel.focusNode)))) return;
+      e.preventDefault();
+      showMenu([{
+        label: 'Copy',
+        icon: 'copy',
+        shortcut: 'Ctrl+C',
+        onClick: () => { copyPlain(text); toast(tr('Copied'), { timeout: 900 }); },
+      }], e.clientX, e.clientY);
+    });
     for (const m of this.chat.messages) this.msgs.append(this.bubble(m));
     if (!this.chat.messages.length) this.msgs.append(h('div', { class: 'chat-hello' }, h('span', { html: icon('ai', 28) }),
       h('p', {}, 'Ask Claude about this notebook or tell it what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".'),
       h('small', { class: 'hint wrap' }, 'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.'),
-      h('small', { class: 'hint wrap' }, 'Attach pictures, PDFs, text files or recordings with the paper clip, by dragging them here or with Ctrl+V.')));
-    this.input = h('textarea', { class: 'ai-prompt chat-input', rows: 2, placeholder: tr(`Message ${this.engineName}…`), 'aria-label': tr('Message Claude'),
+      h('small', { class: 'hint wrap' }, 'Attach pictures, PDFs, text files or recordings with +, by dragging them here or with Ctrl+V.')));
+    this.input = h('textarea', {
+      class: 'chat-input',
+      rows: 2,
+      placeholder: tr(`Message ${this.engineName}…`),
+      'aria-label': tr('Message Claude'),
+      oninput: () => this.syncComposer(),
       onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.sendChat(); } },
-      onpaste: (e) => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); this.addFiles(f); } } });
+      onpaste: (e) => {
+        const f = e.clipboardData && e.clipboardData.files;
+        if (f && f.length) { e.preventDefault(); this.addFiles(f); return; }
+        const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (!text) this.pasteClipboardFiles();
+      },
+    });
     const picker = h('input', { type: 'file', multiple: true, hidden: true, accept: 'image/*,audio/*,.pdf,.txt,.md,.csv,.json,.tex,.m4a,.mp3,.wav,.ogg,.webm,.opus', onchange: (e) => { this.addFiles(e.target.files); e.target.value = ''; } });
     this.fileChips = h('div', { class: 'chat-files' });
-    this.sendBtn = h('button', { class: 'btn primary', onclick: () => (this.running ? this.stopChat() : this.sendChat()) }, this.running ? 'Stop' : 'Send');
-    body.append(this.msgs, this.fileChips,
-      h('div', { class: 'chat-compose' }, picker,
-        h('button', { class: 'icon-btn chat-attach', title: 'Attach files', 'aria-label': 'Attach files', html: icon('attach', 18), onclick: () => picker.click() }),
-        micButton(this.editor.app, { className: 'icon-btn chat-mic', target: () => ({ insert: (text) => {
-          const v = this.input.value;
-          this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
-          this.input.scrollTop = this.input.scrollHeight;
-        } }) }),
-        this.input, this.sendBtn));
+    this.sendBtn = h('button', { type: 'button', class: 'chat-send', onclick: () => (this.running ? this.stopChat() : this.sendChat()) });
+    const attach = h('button', { type: 'button', class: 'icon-btn chat-attach', title: 'Attach files', 'aria-label': 'Attach files', html: icon('plus', 18), onclick: () => picker.click() });
+    const mic = micButton(this.editor.app, { className: 'icon-btn chat-mic', target: () => ({ insert: (text) => {
+      const v = this.input.value;
+      this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
+      this.syncComposer();
+      this.input.scrollTop = this.input.scrollHeight;
+    } }) });
+    const composer = h('div', { class: 'chat-composer' }, picker, this.fileChips, this.input,
+      h('div', { class: 'chat-composer-row' }, attach, mic, this.sendBtn));
+    composer.addEventListener('click', (e) => {
+      if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
+    });
+    body.append(this.msgs, composer);
     this.drawFiles();
+    this.syncComposer();
     this.msgs.scrollTop = this.msgs.scrollHeight;
     this.input.focus();
+  }
+
+  syncComposer() {
+    if (this.input) {
+      this.input.style.height = 'auto';
+      const max = 240;
+      const sh = this.input.scrollHeight;
+      this.input.style.height = Math.max(44, Math.min(sh, max)) + 'px';
+      this.input.style.overflowY = sh > max ? 'auto' : 'hidden';
+    }
+    this.updateSendBtn();
+  }
+
+  updateSendBtn() {
+    if (!this.sendBtn || !this.sendBtn.isConnected) return;
+    if (this.running) {
+      this.sendBtn.classList.add('stop');
+      this.sendBtn.disabled = false;
+      this.sendBtn.innerHTML = icon('stop', 14);
+      this.sendBtn.title = tr('Stop');
+      this.sendBtn.setAttribute('aria-label', tr('Stop'));
+    } else {
+      const canSend = !!(this.input && this.input.value.trim()) || !!(this.files && this.files.length);
+      this.sendBtn.classList.remove('stop');
+      this.sendBtn.disabled = !canSend;
+      this.sendBtn.innerHTML = icon('arrowUp', 16);
+      this.sendBtn.title = tr('Send');
+      this.sendBtn.setAttribute('aria-label', tr('Send'));
+    }
+  }
+
+  async pasteClipboardFiles() {
+    if (!window.api || !window.api.clipboardFiles) return;
+    const copied = await window.api.clipboardFiles({ bytes: true }).catch(() => []);
+    const files = (copied || []).filter((f) => f && f.bytes).map((f) => {
+      const ext = (f.name || '').split('.').pop().toLowerCase();
+      const mime = f.kind === 'pdf' ? 'application/pdf'
+        : f.kind === 'text' ? (ext === 'json' ? 'application/json' : 'text/plain')
+        : ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }[ext] || 'image/png');
+      return new File([f.bytes], f.name || `file.${ext || 'bin'}`, { type: mime });
+    });
+    if (files.length) await this.addFiles(files);
   }
 
   // ---------- attachments ----------
@@ -289,6 +373,7 @@ export class AiPanel {
       f.busy != null ? h('span', { class: 'chat-file-busy' }, h('span', { class: 'spinner small' }), f.busy > 0 && f.busy < 1 ? `${Math.round(f.busy * 100)}%` : tr('Transcribing…')) : null,
       h('button', { class: 'icon-btn', title: tr('Remove'), 'aria-label': `${tr('Remove')} ${f.name}`, html: icon('close', 11), onclick: () => { this.files = this.files.filter((x) => x !== f); this.drawFiles(); } }))));
     this.fileChips.hidden = !this.files.length;
+    this.updateSendBtn();
   }
 
   bubble(m) {
@@ -304,8 +389,33 @@ export class AiPanel {
       if (m.error) el.append(h('div', { class: 'ai-error' }, m.error));
       if (m.pending) el.append(h('div', { class: 'ai-wait' }, h('div', { class: 'spinner small' }), h('span', {}, `${this.engineName} is working…`)));
     }
-    m.el = el;
-    return el;
+    const text = messageText(m);
+    let copyBtn = null;
+    if (text) {
+      let timer = null;
+      copyBtn = h('button', {
+        type: 'button',
+        class: 'icon-btn chat-copy',
+        title: 'Copy',
+        'aria-label': 'Copy message',
+        html: icon('copy', 15),
+        onclick: () => {
+          copyPlain(text);
+          copyBtn.innerHTML = icon('check', 15);
+          copyBtn.classList.add('copied');
+          toast(tr('Copied'), { timeout: 900 });
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            copyBtn.innerHTML = icon('copy', 15);
+            copyBtn.classList.remove('copied');
+          }, 1200);
+        },
+      });
+    }
+    const row = h('div', { class: `chat-row ${m.role}` },
+      m.role === 'user' ? [copyBtn, el] : [el, copyBtn]);
+    m.el = row;
+    return row;
   }
 
   redraw(m) { const old = m.el; const nu = this.bubble(m); if (old && old.parentNode) old.replaceWith(nu); if (this.msgs) this.msgs.scrollTop = this.msgs.scrollHeight; }
@@ -331,6 +441,7 @@ export class AiPanel {
     this.input.value = '';
     this.files = [];
     this.drawFiles();
+    this.syncComposer();
     if (this.msgs.querySelector('.chat-hello')) this.msgs.replaceChildren();
     const chat = this.chat;
     if (!chat.title) chat.title = (text || files[0].name).replace(/\s+/g, ' ').slice(0, 80);
@@ -342,7 +453,7 @@ export class AiPanel {
     this.msgs.scrollTop = this.msgs.scrollHeight;
     const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     this.running = id;
-    this.sendBtn.textContent = tr('Stop');
+    this.updateSendBtn();
     chatHandlers.set(id, (ev) => {
       if (ev.kind === 'session') chat.sessionId = ev.sessionId;
       else if (ev.kind === 'text') reply.parts.push({ text: ev.text });
@@ -354,7 +465,7 @@ export class AiPanel {
         if (ev.error) reply.error = ev.error;
         else if (!reply.parts.some((x) => x.text)) reply.parts.push({ text: tr('(done)') });
         this.running = null;
-        if (this.sendBtn && this.sendBtn.isConnected) this.sendBtn.textContent = tr('Send');
+        this.updateSendBtn();
         saveChat(chat);
       }
       if (this.el && this.chat === chat && this.chatView === 'chat') this.redraw(reply);

@@ -639,6 +639,10 @@ class App {
     const t = e.target;
     const typing = t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
     if (typing || !this.active) return;
+    // Let native copy work when the user has selected text inside the AI panel.
+    const sel = window.getSelection && window.getSelection();
+    const inAi = (n) => !!(n && (n.nodeType === 1 ? n : n.parentElement)?.closest?.('.ai-panel'));
+    if (ctrl && (k === 'c' || k === 'a') && sel && !sel.isCollapsed && sel.toString() && (inAi(sel.anchorNode) || inAi(sel.focusNode))) return;
     if (e.key === ' ' && !ctrl && !e.altKey) {
       e.preventDefault();
       this.active.tools.spaceHeld = true;

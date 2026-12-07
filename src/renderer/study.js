@@ -38,7 +38,10 @@ export async function studyPaused(app, st) {
   const pics = st.fresh.filter((it) => it.image);
   await panel.addFiles(await Promise.all(pics.map(async (it) => new File([new Uint8Array(await window.api.studyImage(it.image.hash))], fileName(it), { type: 'image/png' }))));
   const text = st.fresh.filter((it) => !it.image).map((it) => (it.kind === 'note' ? `(${tr('my note')}) ` : '') + String(it.text || '').trim()).filter(Boolean).join('\n\n');
-  if (text) panel.input.value = (panel.input.value ? panel.input.value.replace(/\s*$/, '\n\n') : '') + text.split('\n').map((l) => '> ' + l).join('\n') + '\n\n';
+  if (text) {
+    panel.input.value = (panel.input.value ? panel.input.value.replace(/\s*$/, '\n\n') : '') + text.split('\n').map((l) => '> ' + l).join('\n') + '\n\n';
+    panel.syncComposer?.();
+  }
   toast(`${st.fresh.length} ${tr('items are in the chat – {key} resumes').replace('{key}', binding(app.settings.keys, 'study'))}`);
 }
 

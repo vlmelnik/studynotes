@@ -477,15 +477,33 @@ handle('clip:write', async ({ png, rect, text, html }) => {
   return !!bytes;
 });
 
-handle('clip:files', async () => {
+handle('clip:files', async (opts) => {
+  const withBytes = !!(opts && opts.bytes);
   let files = [];
   try { files = await clipboardFilePaths(); } catch { /* nothing usable */ }
+  const readCapped = async (f, max) => {
+    const st = await fsp.stat(f).catch(() => null);
+    if (!st || !st.isFile() || st.size > max) return null;
+    return fsp.readFile(f).catch(() => null);
+  };
   const out = [];
   for (const f of files) {
-    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f)) out.push({ kind: 'image', path: f, name: path.basename(f), bytes: await fsp.readFile(f).catch(() => null) });
-    else if (/\.pdf$/i.test(f)) out.push({ kind: 'pdf', path: f, name: path.basename(f) });
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f)) {
+      const bytes = await readCapped(f, 40e6);
+      if (bytes) out.push({ kind: 'image', path: f, name: path.basename(f), bytes });
+    } else if (/\.pdf$/i.test(f)) {
+      if (withBytes) {
+        const bytes = await readCapped(f, 30e6);
+        if (bytes) out.push({ kind: 'pdf', path: f, name: path.basename(f), bytes });
+      } else {
+        out.push({ kind: 'pdf', path: f, name: path.basename(f) });
+      }
+    } else if (withBytes && /\.(txt|md|csv|json|tex)$/i.test(f)) {
+      const bytes = await readCapped(f, 2e6);
+      if (bytes) out.push({ kind: 'text', path: f, name: path.basename(f), bytes });
+    }
   }
-  return out.filter((x) => x.kind !== 'image' || x.bytes);
+  return out;
 });
 handle('file:read', (file) => {
   if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(file)) throw new Error('Not an image');
