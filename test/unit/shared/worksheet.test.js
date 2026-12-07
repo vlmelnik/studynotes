@@ -126,6 +126,30 @@ test('staggered boxes keep their own overhanging header and the shared question 
   assert.deepEqual(areas.map((a) => [a.label, a.question]), [['Unipolar:', question], ['Bipolar:', question]]);
 });
 
+test('a single box under an unnumbered prompt ending in a colon keeps it as the question', async () => {
+  const { areas } = await draw((p) => {
+    p.drawText('Sketch the circuit:', { x: 40, y: 460, size: 12 });
+    rect(p, 40, 390, 400, 55);
+  });
+  assert.deepEqual(areas.map((a) => [a.label, a.question]), [['', 'Sketch the circuit:']]);
+});
+
+test('a column header set in two styles stays one label', async () => {
+  const { areas } = await draw(async (p) => {
+    const bold = await p.doc.embedFont('Helvetica-Bold');
+    p.drawText('Compare the two cases.', { x: 40, y: 475, size: 12 });
+    p.drawText('Low', { x: 40, y: 440, size: 12 });
+    p.drawText('voltage:', { x: 67, y: 440, size: 12, font: bold });
+    p.drawText('High', { x: 270, y: 440, size: 12 });
+    p.drawText('voltage:', { x: 299, y: 440, size: 12, font: bold });
+    rect(p, 40, 370, 175, 55);
+    rect(p, 270, 370, 175, 55);
+  });
+  assert.deepEqual(areas.map((a) => [a.label, a.question]), [
+    ['Low voltage:', 'Compare the two cases.'], ['High voltage:', 'Compare the two cases.'],
+  ]);
+});
+
 test('a thick border leaves the clear space below available', async () => {
   const { areas, marks } = await draw((p) => {
     rect(p, 40, 414, 120, 45, { borderWidth: 14 });
