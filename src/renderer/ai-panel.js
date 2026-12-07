@@ -316,6 +316,8 @@ export class AiPanel {
     const copied = await window.api.clipboardFiles({ bytes: true }).catch(() => []);
     for (const f of copied || []) {
       if (f && f.tooLarge) toast(`"${f.name}" ${tr('is too large')}`, { error: true });
+      else if (f && f.unreadable) toast(`${tr('Cannot read')} "${f.name}"`, { error: true });
+      else if (f && f.skipped) toast(`"${f.name}": ${tr('at most 20 files at once')}`, { error: true });
       else if (f && f.kind === 'other') toast(`${tr('Cannot attach')} "${f.name}": ${tr('only pictures, PDFs, text files and recordings')}`, { error: true });
     }
     const files = (copied || []).filter((f) => f && f.bytes).map((f) => {

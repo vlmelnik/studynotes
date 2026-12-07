@@ -131,10 +131,11 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     try { await clipboard.writeText('sn-clip-probe'); return (await clipboard.readText()) === 'sn-clip-probe'; } catch { return false; }
   });
   if (clipWorks) await writeClip('');
+  await win.evaluate((v) => { window.__realClip = v; }, clipWorks);
   const selectedText = await win.evaluate(() => {
     window.__testApi.clear();
     window.__copyEvents = [];
-    window.__onCopy = (e) => window.__copyEvents.push({ sel: window.getSelection().toString(), prevented: e.defaultPrevented });
+    window.__onCopy = (e) => { window.__copyEvents.push({ sel: window.getSelection().toString(), prevented: e.defaultPrevented }); if (!window.__realClip) e.preventDefault(); };
     document.addEventListener('copy', window.__onCopy);
     const el = document.querySelector('.chat-msg.assistant .chat-text.md b');
     document.activeElement?.blur?.();
@@ -147,7 +148,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   });
   await win.keyboard.press('Control+c');
   await win.waitForTimeout(150);
-  const ctrlCCopied = await readClip();
+  const ctrlCCopied = clipWorks ? await readClip() : '';
   const copyMeta = await win.evaluate(() => {
     document.removeEventListener('copy', window.__onCopy);
     return { events: window.__copyEvents, editorCopy: window.__testApi.calls().includes('clip:write') };
@@ -221,8 +222,11 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(r);
   });
-  await ed(() => window.__app.active.setTool('select'));
-  const [px, py] = await at(ed, 40, 40);
+  // page 2 is in view and has the placed picture for Ctrl+A to select
+  await ed(() => { const e = window.__app.active; e.tools.clearSelection(); e.viewer.view(1).el.scrollIntoView({ block: 'start' }); e.setTool('select'); });
+  await win.waitForTimeout(300);
+  const [px, py] = await at(ed, 40, 40, 1);
+  const onPage = await ed(([x, y]) => window.__app.active.viewer.hit(x, y)?.index === 1 && !!document.elementFromPoint(x, y)?.closest('.viewer'), [px, py]);
   await win.mouse.click(px, py);
   await win.evaluate(() => window.__testApi.clear());
   await win.keyboard.press('Control+a');
@@ -234,7 +238,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     wrote: window.__testApi.calls().includes('clip:write'),
   }));
   check('after clicking the page, Ctrl+A / Ctrl+C work on the page again, not on the old chat selection',
-    pageCopy.chatSel === 0 && pageSel && pageCopy.wrote, JSON.stringify({ ...pageCopy, pageSel }));
+    onPage && pageCopy.chatSel === 0 && pageSel && pageCopy.wrote, JSON.stringify({ ...pageCopy, pageSel, onPage }));
   await win.evaluate(() => window.__testApi.unstub('clip:write'));
   await ed(() => window.__app.active.tools.clearSelection());
   if (!clipWorks) await win.evaluate(() => window.__testApi.unstub('clip:text'));
