@@ -100,8 +100,8 @@ class Speech {
 // <|startoftranscript|> and read the logits of the language tokens
 // (this costs one encoder pass more than the transcription itself)
 async function languageScores(asr, samples) {
-  const { decoder_start_token_id: start, lang_to_id: ids } = asr.model.generation_config;
-  if (!ids) return {};
+  const { decoder_start_token_id: start, lang_to_id: ids } = asr.model?.generation_config || {};
+  if (start == null || !ids) return {};
   const { input_features } = await asr.processor(samples.subarray(0, 30 * 16000));
   let logits = null;
   await asr.model.generate({

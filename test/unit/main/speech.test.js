@@ -113,10 +113,13 @@ test('speech: a language listed twice is one language and needs no detection', a
   assert.strictEqual(asr.detections, 0);
 });
 
-test('speech: a model without language tokens still transcribes, in the first allowed language', async () => {
-  const asr = fakeAsr({ decoder_start_token_id: 0 });
-  const s = await withAsr('base', asr);
-  assert.deepStrictEqual(await s.transcribe(new Float32Array(16000), { languages: ['german', 'english'], detail: true }), { text: 'hello', language: 'german' });
+test('speech: a model without language tokens or generation_config still transcribes, in the first allowed language', async () => {
+  for (const cfg of [{ decoder_start_token_id: 0 }, { lang_to_id: IDS.lang_to_id }, undefined]) {
+    const asr = fakeAsr(cfg);
+    const s = await withAsr('base', asr);
+    assert.deepStrictEqual(await s.transcribe(new Float32Array(16000), { languages: ['german', 'english'], detail: true }), { text: 'hello', language: 'german' });
+    assert.strictEqual(asr.detections, 0);
+  }
 });
 
 test('speech: the English-only model skips detection and is given no language or task', async () => {
