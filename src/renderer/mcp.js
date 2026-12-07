@@ -3,8 +3,10 @@
 // notebooks too; writing opens the notebook and goes through the editor, so
 // the change is visible at once and Ctrl+Z undoes it.
 import { toast, confirmDialog } from './ui.js';
-import { checkBlocks, layoutNotes, notesStyle } from '../shared/notes-layout.js';
-import { FONTS, DEFAULT_FONT } from '../shared/fonts.js';
+import { ANSWER_BLOCKS, checkBlocks, contentBoxes, layoutAnswer, layoutNotes, notesStyle } from '../shared/notes-layout.js';
+import { answerColor, areaFilled, areaId } from '../shared/pdf-worksheet.js';
+import { fontCss, setBoxHtml } from './editor-objects.js';
+import { PdfDoc } from './pdfdoc.js';
 import { notebookText, freeSpot, findNotebook } from '../shared/mcp-tools.js';
 import { plainToHtml } from '../shared/richtext.js';
 import { checkPlan, applyPlan, describePlan } from '../shared/ai-plan.js';
@@ -17,8 +19,7 @@ const PAPERS = new Set(['blank', 'lined', 'grid', 'dots']);
 let canvas;
 function measureText(text, r) {
   canvas ||= document.createElement('canvas').getContext('2d');
-  const f = FONTS[r.ff] || FONTS[DEFAULT_FONT];
-  canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px "${f.css}", "Segoe UI", sans-serif`;
+  canvas.font = `${r.i ? 'italic ' : ''}${r.b ? '700' : '400'} ${r.fs || 15}px ${fontCss(r.ff)}`;
   return canvas.measureText(text).width;
 }
 
@@ -73,6 +74,106 @@ export class McpTools {
     return i;
   }
 
+  async readWithWorksheets(rel, notebook, ed, pageData, textIndex, options) {
+    const docs = new Map(), worksheets = {};
+    const getPdf = (src) => {
+      const file = notebook.sources?.[src]?.file || (src === 'main' ? 'source.pdf' : null);
+      if (file && !docs.has(src)) docs.set(src, PdfDoc.open(rel, file));
+      return docs.get(src);
+    };
+    try {
+      // PDF imports only get persistent page IDs on first open. Read them
+      // without opening an editor or changing the notebook.
+      if (notebook.needsInit && !notebook.pages.length) {
+        const pdf = await getPdf('main')?.catch(() => null);
+        if (pdf) notebook.pages = Array.from({ length: pdf.numPages }, (_, i) => ({ id: i + 1, kind: 'pdf', pdfPage: i + 1 }));
+      }
+      const range = notebookText(notebook, pageData, textIndex, options);
+      const pages = notebook.pages.slice(range.from - 1, range.to);
+      for (const p of pages) {
+        if (p.kind !== 'pdf') continue;
+        try {
+          if (ed) worksheets[p.id] = await ed.worksheet(p);
+          else {
+            const pdf = await getPdf(p.src || 'main');
+            worksheets[p.id] = await pdf?.worksheet(p.pdfPage, p.rot || 0);
+          }
+        } catch { /* PDF source unavailable: the indexed text can still be read. */ }
+      }
+      if (ed) for (const p of pages) pageData[p.id] = ed.pageData(p.id);
+      return notebookText(notebook, pageData, textIndex, { ...options, worksheets });
+    } finally {
+      for (const job of docs.values()) job.then((doc) => doc.destroy()).catch(() => {});
+    }
+  }
+
+  async fillAnswers(a) {
+    if (!Array.isArray(a.answers) || !a.answers.length || a.answers.length > 80) throw new Error('Send between 1 and 80 answers.');
+    const nb = await this.notebookFor(a.notebook);
+    const ed = await this.editorFor(nb.path);
+    const index = this.pageIndex(ed, a.page);
+    const page = ed.pages[index];
+    if (page.kind !== 'pdf') throw new Error('fill_answers requires a PDF worksheet page.');
+    if (ed.readOnly) throw new Error('This notebook is read-only.');
+    const worksheet = await ed.worksheet(page);
+    if (!worksheet) throw new Error('Could not read the PDF worksheet.');
+    await document.fonts?.ready;
+    if (ed.destroyed || ed.pages[index] !== page) throw new Error('The page changed. Call read_notebook and try again.');
+    if (!this.app.hasPro() || !this.enabled) throw new Error('Claude access is unavailable in StudyNotes.');
+    ed.finishEditing();
+    const before = ed.pageData(page.id);
+    const texts = before.texts.slice();
+    let z = texts.reduce((max, t) => Math.max(max, t.z || 0), 0);
+    const style = notesStyle(this.app.settings.notesStyle, ed.doc.nb.notesStyle);
+    const byId = new Map(worksheet.areas.map((area, i) => [areaId(index + 1, i), area]));
+    const probe = document.createElement('div');
+    probe.className = 'textbox';
+    Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', whiteSpace: 'nowrap', width: 'max-content' });
+    document.body.append(probe);
+    const math = new Map();
+    const measureMath = (html, { fs, ff }) => {
+      const key = fs + ':' + html;
+      if (!math.has(key)) {
+        Object.assign(probe.style, { fontSize: fs + 'px', fontFamily: fontCss(ff) });
+        setBoxHtml(probe, { html, fs, c: '#000000' });
+        const { width, height } = probe.getBoundingClientRect();
+        math.set(key, { width, height });
+      }
+      return math.get(key);
+    };
+    const results = [];
+    try {
+      for (const answer of a.answers) {
+        const area = typeof answer?.area === 'string' ? answer.area : '';
+        const box = byId.get(area);
+        const data = { ...before, texts };
+        const fail = (reason) => results.push({ area, ok: false, fits_chars: 0, reason });
+        if (!box || box.kind !== 'box') { fail('Use an answer box id from read_notebook.'); continue; }
+        if (areaFilled(box, data)) { fail('The area is already filled.'); continue; }
+        if (JSON.stringify(answer.blocks ?? null).length > 20000) { fail('The answer is too long.'); continue; }
+        const { blocks, problems } = checkBlocks(answer.blocks, ANSWER_BLOCKS);
+        if (problems.length) { fail(problems.join('; ')); continue; }
+        if (answer.color !== undefined && (typeof answer.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(answer.color))) { fail('Use a #RRGGBB colour.'); continue; }
+        const r = layoutAnswer(box, blocks, {
+          fs: style.fs, ff: style.ff, color: answerColor(answer.color ?? this.app.settings.answerColor),
+          measure: measureText, measureMath, newId: uid, pageHeight: page.h, marks: worksheet.marks,
+          obstacles: [...contentBoxes(data), ...worksheet.areas.filter((area) => area !== box)],
+        });
+        if (r.texts.length) {
+          for (const t of r.texts) texts.push({ ...t, z: ++z });
+          results.push({ area, ok: true, size_used: r.size_used });
+        } else results.push({ area, ok: false, fits_chars: r.fits_chars });
+      }
+    } finally { probe.remove(); }
+    if (texts.length > before.texts.length) {
+      if (!ed.commitPlan({ pages: ed.pages, changes: [{ pageId: page.id, before, after: { ...before, texts } }] })) {
+        throw new Error('This notebook is read-only.');
+      }
+      ed.viewer.scrollToPage(index);
+    }
+    return results;
+  }
+
   // ---------- tools ----------
   async run(name, a) {
     if (!this.enabled) throw new Error('Claude access is switched off in StudyNotes (Settings → Add-ons).');
@@ -93,13 +194,14 @@ export class McpTools {
           textIndex = ed.doc.textIndexes || {};
         } else {
           const raw = await window.api.readNotebook(nb.path);
-          notebook = { title: raw.title || nb.title, pages: raw.pages || [] };
+          notebook = { title: raw.title || nb.title, pages: raw.pages || [], sources: raw.sources, needsInit: raw.hasPdf && raw.needsInit };
           pageData = (await window.api.readPages(nb.path)) || {};
           textIndex = {};
           const srcs = new Set(['main', ...Object.keys(raw.sources || {})]);
           for (const src of srcs) textIndex[src] = await window.api.readText(nb.path, src).catch(() => null);
         }
-        const r = notebookText(notebook, pageData, textIndex, { from: a.from || 1, to: a.to || Infinity });
+        const options = { from: a.from || 1, to: a.to || Infinity, maxPages: 40 };
+        const r = await this.readWithWorksheets(nb.path, notebook, ed, pageData, textIndex, options);
         const noIndex = notebook.pages.some((p) => p.kind === 'pdf' && !(textIndex[p.src || 'main'] && textIndex[p.src || 'main'].pages));
         return r.text + (noIndex ? '\n(Some PDF pages have no text yet: their text is read when the notebook is opened in StudyNotes.)\n' : '');
       }
@@ -118,6 +220,7 @@ export class McpTools {
         const ed = await this.editorFor(nb.path);
         const index = this.pageIndex(ed, a.page);
         const page = ed.pages[index];
+        if (page.kind === 'pdf') throw new Error('This tool only writes on paper pages. Use fill_answers for PDF answer boxes or write_notes for notes on a new page.');
         if (page.kind === 'board') throw new Error('Adding text to boards is not supported yet.');
         const text = String(a.text).replace(/\r/g, '').trim();
         if (!text) throw new Error('The text is empty.');
@@ -219,6 +322,7 @@ export class McpTools {
         ed.commitPlan({ pages: ed.pages, changes });
         return `Cleared page ${names} of "${nb.title}" (one undo step).`;
       }
+      case 'fill_answers': return this.fillAnswers(a);
       case 'bookmark_page': {
         const nb = await this.notebookFor(a.notebook);
         const ed = await this.editorFor(nb.path);

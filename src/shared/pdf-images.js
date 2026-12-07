@@ -54,4 +54,4 @@ function imageRects(fnArray, argsArray, OPS, viewportTransform, { minSide = 4 } 
   return out;
 }
 
-module.exports = { imageRects };
+module.exports = { imageRects, mul };

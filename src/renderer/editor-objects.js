@@ -51,7 +51,7 @@ function scaleLookBy(t, s) {
   if (Array.isArray(t.cg)) t.cg = t.cg.map(([u, c]) => [r2(u * s), c]);
 }
 
-function fontCss(ff) { return `"${(FONTS[ff] || FONTS[DEFAULT_FONT]).css}", "Segoe UI", sans-serif`; }
+export function fontCss(ff) { return `"${(FONTS[ff] || FONTS[DEFAULT_FONT]).css}", "Segoe UI", sans-serif`; }
 
 // ---------- HTML sanitising (to <b> <i> <u> <br> <div> only) ----------
 const BLOCK = new Set(['div', 'p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'blockquote', 'pre', 'section', 'article', 'header', 'footer', 'ul', 'ol', 'table', 'dt', 'dd']);
@@ -288,7 +288,7 @@ function mimeFromName(name) {
 }
 
 // Text box markup with the extensions' inline elements shown (docs/EXTENSIONS.md).
-function setBoxHtml(el, t) {
+export function setBoxHtml(el, t) {
   if (t.html) { el.innerHTML = safeHtml(t.html); if (t.html.includes('data-x')) extensions.renderInline(el, { color: t.c, fontSize: t.fs }); }
   else el.textContent = t.text;
 }

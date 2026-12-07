@@ -23,6 +23,7 @@ import { PenFilter } from '../shared/pen-filter.js';
 import { SpeedPressure } from '../shared/speed-pressure.js';
 import { LINE_H } from '../shared/util.js';
 import { pinchStart, pinchStep } from '../shared/pinch.js';
+import { answerColor, areaFilled } from '../shared/pdf-worksheet.js';
 
 const HOLD_MS = 550;
 let idCounter = 0;
@@ -1750,15 +1751,25 @@ export class Tools {
   }
 
   // ---------- text ----------
-  placeText(hit, x, y) {
+  async placeText(hit, x, y) {
     // Text tool on a table: type into that cell.
     const cell = this.cellAt(x, y);
     const obj = cell && this.objectAt(hit.page.id, hit.x, hit.y);
     if (cell && obj && obj.kind === 'item') return this.editor.editCell(hit.page.id, obj.id, +cell.dataset.r, +cell.dataset.c);
-    return this.createText(hit);
+    const { page } = hit;
+    if (page.kind !== 'pdf') return this.createText(hit);
+    const tap = {};
+    this.worksheetTap = tap;
+    const worksheet = await this.editor.worksheet(page).catch(() => null);
+    if (this.worksheetTap !== tap || this.tool !== 'text' || this.editor.destroyed || this.editor.textEdit
+      || this.editor.app.active !== this.editor || this.editor.pages[hit.index] !== page) return;
+    const data = this.editor.pageData(page.id);
+    const area = worksheet?.areas.find((a) => a.kind === 'box' && hit.x > a.x0 && hit.x < a.x1
+      && hit.y > a.y0 && hit.y < a.y1 && !areaFilled(a, data));
+    return this.createText(hit, area?.inside);
   }
 
-  createText(hit) {
+  createText(hit, inside) {
     const ts = this.state.text;
     const fs = ts.size;
     const page = hit.page;
@@ -1767,6 +1778,10 @@ export class Tools {
       id: uid(), x: round2(hit.x), y: round2(hit.y - fs * 0.65), w: round2(fs), aw: true, fs, c: this.state.pen.color, text: '',
       ff: ts.ff || 'carlito', b: !!ts.b, i: !!ts.i, u: !!ts.u, ...(ts.al && ts.al !== 'left' ? { al: ts.al } : {}),
     };
+    if (inside) Object.assign(t, {
+      x: round2(inside.x0), y: round2(inside.y0), w: round2(inside.x1 - inside.x0), aw: false,
+      fs: Math.min(fs, Math.floor((inside.y1 - inside.y0) / LINE_H)), c: answerColor(this.editor.app.settings.answerColor),
+    });
     this.editor.addText(page.id, t);
   }
 }
