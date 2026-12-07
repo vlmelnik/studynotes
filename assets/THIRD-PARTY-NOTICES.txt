@@ -356,7 +356,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ------------------------------------------------------------------------
-onnxruntime-node  –  MIT
+ONNX Runtime (onnxruntime-node; onnxruntime-web in the web build)  –  MIT
 https://github.com/microsoft/onnxruntime
 ------------------------------------------------------------------------
 

@@ -13,7 +13,7 @@ const parts = [
   ['perfect-freehand', 'MIT', nm('perfect-freehand/LICENSE'), 'https://github.com/steveruizok/perfect-freehand'],
   ['KaTeX (formulas, with its fonts)', 'MIT', nm('katex/LICENSE'), 'https://github.com/KaTeX/KaTeX'],
   ['MathLive (editing formulas)', 'MIT', nm('mathlive/LICENSE.txt'), 'https://github.com/arnog/mathlive'],
-  ['onnxruntime-node', 'MIT', lic('onnxruntime-LICENSE'), 'https://github.com/microsoft/onnxruntime'],
+  ['ONNX Runtime (onnxruntime-node; onnxruntime-web in the web build)', 'MIT', lic('onnxruntime-LICENSE'), 'https://github.com/microsoft/onnxruntime'],
   ['Tesseract.js', 'Apache-2.0', nm('tesseract.js/LICENSE.md'), 'https://github.com/naptha/tesseract.js'],
   ['Tesseract OCR engine (tesseract.js-core)', 'Apache-2.0', nm('tesseract.js-core/LICENSE'), 'https://github.com/tesseract-ocr/tesseract – language data (tessdata_best, Apache-2.0) is included'],
   ['nspell', 'MIT', nm('nspell/license'), 'https://github.com/wooorm/nspell'],

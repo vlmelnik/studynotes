@@ -5,6 +5,7 @@
 
 import { installWebApi } from './api-local.js';
 import { NO_LOCKS_MESSAGE } from './idb-platform.js';
+import capabilitiesMod from '../shared/capabilities.js';
 
 const version = typeof __STUDYNOTES_VERSION__ === 'string' ? __STUDYNOTES_VERSION__ : '0.0.0';
 const proOpen = typeof __STUDYNOTES_PRO_OPEN__ === 'boolean' ? __STUDYNOTES_PRO_OPEN__ : false;
@@ -42,7 +43,7 @@ function showReadOnlyBanner() {
   host.prepend(bar);
 }
 
-installWebApi({ version, proOpen, googleClientId })
+installWebApi({ version, proOpen, googleClientId, capabilities: capabilitiesMod.webCapabilities() })
   .then((res) => {
     if (res && res.readOnly && !res.api) {
       showAnotherTabNotice();

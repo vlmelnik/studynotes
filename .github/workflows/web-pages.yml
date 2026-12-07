@@ -11,8 +11,10 @@ on:
       - 'assets/fonts/**'
       - 'assets/dict/**'
       - 'assets/ocr/**'
+      - 'assets/models/**'
       - 'assets/DejaVuSans.ttf'
       - 'assets/icon-256.png'
+      - 'assets/THIRD-PARTY-NOTICES.txt'
       - '.github/workflows/web-pages.yml'
 
 permissions:

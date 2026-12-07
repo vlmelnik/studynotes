@@ -371,7 +371,9 @@ let toastHost;
 const keyed = new Map();
 export function toast(message, { error = false, timeout = 3200, action, key } = {}) {
   if (!toastHost) { toastHost = h('div', { class: 'toast-host' }); document.body.append(toastHost); }
-  const leave = (t) => setTimeout(() => { t.classList.add('out'); if (key && keyed.get(key) === t) keyed.delete(key); setTimeout(() => t.remove(), 300); }, timeout);
+  const leave = (t) => (timeout > 0 && Number.isFinite(timeout))
+    ? setTimeout(() => { t.classList.add('out'); if (key && keyed.get(key) === t) keyed.delete(key); setTimeout(() => t.remove(), 300); }, timeout)
+    : null;
   const old = key && keyed.get(key);
   if (old && old.isConnected && !old.classList.contains('out')) {
     old.firstChild.textContent = message;

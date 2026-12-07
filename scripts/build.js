@@ -102,7 +102,10 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
 
   const entry = web ? path.join(root, 'src', 'renderer', 'web-entry.js') : path.join(root, 'src', 'renderer', 'main.js');
   const entryPoints = { app: entry };
-  if (web) entryPoints['spell-worker'] = path.join(root, 'src', 'renderer', 'spell-worker.js');
+  if (web) {
+    entryPoints['spell-worker'] = path.join(root, 'src', 'renderer', 'spell-worker.js');
+    entryPoints['bg-worker'] = path.join(root, 'src', 'renderer', 'bg-worker.js');
+  }
   await esbuild.build({
     entryPoints,
     plugins: [extensionsPlugin],
@@ -138,7 +141,16 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   if (web) {
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
     fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
+    fs.copyFileSync(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), path.join(dist, 'THIRD-PARTY-NOTICES.txt'));
     await buildWebOcr(dist, { minify });
+    // Background removal (src/renderer/bg-worker.js): the desktop's model and
+    // onnxruntime-web's single WebAssembly binary (SIMD, CPU backend).
+    const { BG_MODEL } = require(path.join(root, 'src', 'shared', 'bg-mask.js'));
+    fs.mkdirSync(path.join(dist, 'models'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'assets', 'models', BG_MODEL.file), path.join(dist, 'models', BG_MODEL.file));
+    fs.copyFileSync(path.join(root, 'assets', 'models', 'NOTICE.txt'), path.join(dist, 'models', 'NOTICE.txt'));
+    fs.mkdirSync(path.join(dist, 'ort'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm'), path.join(dist, 'ort', 'ort-wasm-simd-threaded.wasm'));
   }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));
   fs.copyFileSync(path.join(root, 'assets', 'icon-256.png'), path.join(dist, 'icon.png'));

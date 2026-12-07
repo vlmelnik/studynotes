@@ -87,3 +87,36 @@ Setup in Google Cloud, the same-project requirement and open points:
 
 For Capacitor, GIS pop-ups do not work in the WebView: a native sign-in
 plugin must provide the same token provider interface.
+
+## 2026-12-06 — Background removal in the web build (5f)
+
+The math around the ISNet model (input tensor, mask post-processing,
+compositing, PNG container) is in `src/shared/bg-mask.js`. The desktop keeps
+onnxruntime-node in a worker thread. The web build runs onnxruntime-web in a
+browser worker (`src/renderer/bg-worker.js`). It loads
+`dist-web/models/isnet-general-use-int8.onnx`, checks its size and SHA-256,
+and passes the checked bytes to the session. Both runtimes use the same session
+options. On the test picture in `npm run test:web`, the web and desktop masks
+are identical.
+
+Decisions:
+- onnxruntime-web is listed explicitly at the version already locked through
+  `@huggingface/transformers`, so no new package is installed. The ORT project
+  publishes both onnxruntime-web and onnxruntime-node under the MIT licence.
+- The web build uses only the WebAssembly CPU backend (`onnxruntime-web/wasm`,
+  one 14 MB `.wasm`). WebGPU would need the 27 MB JSEP/asyncify binary in
+  addition, and its arithmetic would differ from the desktop.
+- Single-threaded: ORT's thread pool needs cross-origin isolation (COOP/COEP)
+  and would start the worker bundle again as its helper threads.
+- No CSP change: WebAssembly is compiled inside the worker. A same-origin
+  worker script gets its CSP from its own response headers, not from the page.
+  A host that sends a CSP header for worker scripts must allow
+  `'wasm-unsafe-eval'` there.
+
+Speed (desktop PC, one 1024×1024 inference): native onnxruntime-node about
+2 s; onnxruntime-web WASM about 26 s single-threaded, about 8 s with
+4 threads (measured in Node). The first request in the page also fetches and
+checks the 45 MB model, so it took about 30 s in total. This is usable but
+slow, and a phone will be slower. Next steps: enable threads under
+cross-origin isolation in the Android WebView, or use the native
+onnxruntime-android if that is still too slow.
