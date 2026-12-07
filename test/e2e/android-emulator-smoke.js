@@ -481,12 +481,13 @@ async function main() {
       fire('pointerdown', x0, y0, 1);
       for (let i = 1; i <= 6; i++) fire('pointermove', x0 + i * 18, y0 + i * 8, 1);
       fire('pointerup', x0 + 6 * 18, y0 + 6 * 8, 0);
-      // Do NOT call ed.flush(): KEYCODE_HOME must flush via pause/visibilitychange.
+      // Do NOT call ed.flush(), and stop the normal autosave timer: only the
+      // pause/visibilitychange flush after KEYCODE_HOME may write this stroke.
+      if (ed.saveSoon && ed.saveSoon.cancel) ed.saveSoon.cancel();
       return {
         before,
         after: (ed.pageData(pid).strokes || []).length,
         dirtyCount: ed.dirtyPages.size,
-        pending: !!(ed.saveSoon && ed.saveSoon.isPending && ed.saveSoon.isPending()),
       };
     `);
     // Send KEYCODE_HOME right away so pause/visibilitychange flushes the pending stroke.
@@ -494,7 +495,7 @@ async function main() {
     console.log('Stroke 2 drawn (unflushed) & KEYCODE_HOME sent:', beforeHome);
     assert.strictEqual(beforeHome.before, 1);
     assert.strictEqual(beforeHome.after, 2);
-    assert.ok(beforeHome.dirtyCount >= 1 && beforeHome.pending, 'stroke 2 should still be dirty/pending when KEYCODE_HOME is sent');
+    assert.ok(beforeHome.dirtyCount >= 1, 'stroke 2 should still be unsaved when KEYCODE_HOME is sent');
   } catch (err) {
     await session.dumpDiagnostics();
     throw err;

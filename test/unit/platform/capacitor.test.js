@@ -15,6 +15,12 @@ contract('capacitor (with SnFiles)', async () => {
   return { platform: createCapacitorPlatform({ Filesystem: fake, SnFiles: createFakeSnFiles(fake) }) };
 });
 
+// the same contract through the chunked write path (temp file + append + atomic rename)
+contract('capacitor (with SnFiles, tiny write chunks)', async () => {
+  const fake = createFakeCapacitorFilesystem();
+  return { platform: createCapacitorPlatform({ Filesystem: fake, SnFiles: createFakeSnFiles(fake), writeChunkBytes: 6 }) };
+});
+
 test('capacitor: refuses to start when native SnFiles plugin is missing', () => {
   const fake = createFakeCapacitorFilesystem();
   assert.throws(
