@@ -399,16 +399,29 @@ async function main() {
   }
 
   // Verify desktop-compatible library files on Android's app-private filesystem.
-  const onDiskNb = adb('shell', 'run-as', APP_ID, 'ls', '-la', shellQuote(`files/library/${notebookRel}`));
+  // A save may still be in flight right after opening (its temp file exists for a moment):
+  // a temp file only counts as leftover when it is still there once the app has gone quiet.
+  const listQuiet = async (rel, label) => {
+    let out = '';
+    try {
+      await waitFor(`no .sn-*.tmp left in ${label}`, () => {
+        out = adb('shell', 'run-as', APP_ID, 'ls', '-la', shellQuote(`files/library/${rel}`));
+        return !/\.sn-[0-9a-f]+\.tmp/.test(out);
+      }, 10000, 500);
+    } catch (err) {
+      console.log(`${label} folder:\n` + out);
+      throw err;
+    }
+    return out;
+  };
+  const onDiskNb = await listQuiet(notebookRel, 'stroke notebook');
   console.log('On-device stroke notebook folder:\n' + onDiskNb);
   assert.ok(onDiskNb.includes('notebook.json'), 'notebook.json must exist in files/library/<rel>');
   assert.ok(onDiskNb.includes('pages'), 'pages/ folder must exist in files/library/<rel>');
-  assert.ok(!/\.sn-[0-9a-f]+\.tmp/.test(onDiskNb), 'no leftover .sn-*.tmp files in stroke notebook');
 
-  const onDiskPdf = adb('shell', 'run-as', APP_ID, 'ls', '-la', shellQuote(`files/library/${pdfRel}`));
+  const onDiskPdf = await listQuiet(pdfRel, 'PDF notebook');
   console.log('On-device PDF notebook folder:\n' + onDiskPdf);
   assert.ok(onDiskPdf.includes('source.pdf'), 'source.pdf must exist on device');
-  assert.ok(!/\.sn-[0-9a-f]+\.tmp/.test(onDiskPdf), 'no leftover .sn-*.tmp files in PDF notebook');
   const pdfDiskSize = Number(adb('shell', 'run-as', APP_ID, 'stat', '-c', '%s', shellQuote(`files/library/${pdfRel}/source.pdf`)).trim());
   console.log('On-device source.pdf bytes:', pdfDiskSize);
   assert.ok(pdfDiskSize > LARGE_PDF_MIN_BYTES, `source.pdf on disk must exceed 768 KiB, got ${pdfDiskSize}`);
