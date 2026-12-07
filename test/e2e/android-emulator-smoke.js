@@ -179,15 +179,20 @@ async function waitForAppReady(evalJs) {
     return !!(window.__app && window.__app.info && window.__app.library && window.api);
   `), 45000);
 
-  // Dismiss the first-run agreement dialog if present.
-  await evalJs(`
+  // Dismiss the first-run agreement dialog if present and wait for it to save & close.
+  const hadModal = await evalJs(`
     const dlg = document.querySelector('.modal-backdrop');
     if (dlg) {
       const btn = dlg.querySelector('.btn-primary');
-      if (btn) btn.click();
+      if (btn) { btn.click(); return true; }
     }
+    return false;
   `);
-  await sleep(300);
+  if (hadModal) {
+    await waitFor('agreement modal closed', () => evalJs(`
+      return !document.querySelector('.modal-backdrop');
+    `), 15000);
+  }
 }
 
 async function main() {
@@ -263,7 +268,9 @@ async function main() {
   }
 
   // Verify desktop-compatible library files on Android's app-private filesystem.
-  const onDisk = adb('shell', 'run-as', APP_ID, 'ls', '-la', `files/library/${notebookRel}`);
+  // adb shell joins arguments for /system/bin/sh, so quote paths with spaces.
+  const quotedDir = `'files/library/${notebookRel.replace(/'/g, `'\\''`)}'`;
+  const onDisk = adb('shell', 'run-as', APP_ID, 'ls', '-la', quotedDir);
   console.log('On-device library folder:\n' + onDisk);
   assert.ok(onDisk.includes('notebook.json'), 'notebook.json must exist in files/library/<rel>');
   assert.ok(onDisk.includes('pages'), 'pages/ folder must exist in files/library/<rel>');
