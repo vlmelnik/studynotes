@@ -327,3 +327,37 @@ test('node: strict list rejects ENOENT when directory or entry disappears during
   assert.deepStrictEqual(await platform.fs.list('d'), []);
   await assert.rejects(platform.fs.list('d', { strict: true }), { code: 'ENOENT' });
 });
+
+test('node: moving a directory never replaces an existing file', async (t) => {
+  const { platform, cleanup } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('from/notebook.json', 'data');
+  await platform.fs.writeAtomic('taken', 'keep me');
+  await assert.rejects(platform.fs.rename('from', 'taken', { directory: true }));
+  assert.strictEqual(await platform.fs.readText('taken'), 'keep me');
+  assert.strictEqual(await platform.fs.readText('from/notebook.json'), 'data');
+});
+
+test('node: a zip failure keeps its own error when the .part cannot be removed', async (t) => {
+  const { platform, cleanup, root } = await makePlatform();
+  t.after(cleanup);
+  await platform.fs.writeAtomic('nb/notebook.json', '{"title":"T"}');
+  const target = path.join(root, '..', 'locked-' + path.basename(root) + '.studynotes');
+  t.after(() => fs.promises.rm(target, { force: true }));
+  t.after(() => fs.promises.rm(target + '.part', { force: true }));
+  const rename = t.mock.method(fs.promises, 'rename', async () => { throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); });
+  const origRm = fs.promises.rm;
+  const rm = t.mock.method(fs.promises, 'rm', async (p, o) => {
+    if (String(p).endsWith('.part')) throw Object.assign(new Error('rm-locked'), { code: 'EBUSY' });
+    return origRm(p, o);
+  });
+  const zip = platform.zip.create(target);
+  await zip.addFile('nb/notebook.json', 'library/nb/notebook.json');
+  const err = await zip.finish().then(() => null, (e) => e);
+  rename.mock.restore();
+  rm.mock.restore();
+  assert.ok(err, 'finish must fail');
+  assert.strictEqual(err.code, 'EXDEV');
+  assert.match(err.message, /cross-device/);
+  assert.match(err.message, /rm-locked/);
+});

@@ -40,7 +40,7 @@
  *   Replaces the file in one step: a reader sees the old or the new content,
  *   never a half-written file, also after a crash. Strings are written as
  *   UTF-8. Creates missing parent folders. Concurrent writes to one path:
- *   one complete content wins. While a write runs, a `<name>.<…>.tmp` file
+ *   one complete content wins. While a write runs, a `.sn-<hex>.tmp` file
  *   may be visible next to the target (the sync code already ignores *.tmp).
  * @property {(dir: string, opts?: {directoryStats?: boolean, stats?: boolean, strict?: boolean, filter?: (name: string, dir: boolean) => boolean}) => Promise<PlatformEntry[]>} list
  *   Direct children sorted by name (plain code-unit order). A missing folder

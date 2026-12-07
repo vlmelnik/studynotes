@@ -17,6 +17,15 @@ const LOCK_DELAY_MS = 50;
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+/** The original failure, with a cleanup failure appended (kept on .cleanupError). */
+function withCleanupError(err, cleanupErr) {
+  if (!cleanupErr || cleanupErr === err || err?.cleanupError === cleanupErr) return err;
+  const combined = new Error(`${err?.message || err}; ${cleanupErr.message}`, { cause: err });
+  if (err?.code) combined.code = err.code;
+  combined.cleanupError = cleanupErr;
+  return combined;
+}
+
 function fsError(code, message) {
   const err = new Error(`${code}: ${message}`);
   err.code = code;
@@ -147,7 +156,7 @@ function createZip(abs, absTarget) {
       }
       zip.on('error', (err) => { abort(err).catch(() => {}); });
       const done = pipeline(zip.outputStream, out).catch(async (err) => {
-        await abort();
+        await abort().catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
         throw err;
       });
       done.catch(() => {}); // The walk can still be adding files when the stream fails.
@@ -170,7 +179,7 @@ function createZip(abs, absTarget) {
               callback(null, input);
             });
           } catch (err) {
-            await abort(err);
+            await abort(err).catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
             throw err;
           }
         },
@@ -183,7 +192,7 @@ function createZip(abs, absTarget) {
             await renameRetry(tmp, target);
             return { bytes };
           } catch (err) {
-            await abort();
+            await abort().catch((cleanupErr) => { throw withCleanupError(err, cleanupErr); });
             throw err;
           }
         },
@@ -325,8 +334,10 @@ function createNodePlatform(rootDir) {
       const a = absTarget(from, 'rename');
       const b = absTarget(to, 'rename');
       const sameParent = path.dirname(a) === path.dirname(b);
-      // Windows cannot rename a directory over an existing entry.
-      if (directory && sameParent && process.platform === 'win32' && a.toLowerCase() !== b.toLowerCase()) {
+      // Windows refuses to rename a directory over another directory, but it
+      // replaces a FILE silently: take the fast path only when nothing is there.
+      if (directory && sameParent && process.platform === 'win32' && a.toLowerCase() !== b.toLowerCase() &&
+          !(await fsp.lstat(b).catch(() => null))) {
         try {
           await fsp.rename(a, b);
           return;

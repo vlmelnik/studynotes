@@ -61,7 +61,8 @@ async function zipFolder(platform, dir, prefix, target, appVersion, onProgress) 
     return { files, bytes };
   } catch (err) {
     await zip.abort().catch((cleanupErr) => {
-      if (cleanupErr === err) throw err;
+      // the writer may already have joined this cleanup failure to err
+      if (cleanupErr === err || err?.cleanupError === cleanupErr) throw err;
       throw new Error(`${err.message}; ${cleanupErr.message}`, { cause: err });
     });
     throw err;
