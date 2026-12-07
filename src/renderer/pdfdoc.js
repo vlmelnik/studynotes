@@ -5,7 +5,7 @@ import * as pdfjs from 'pdfjs-dist/build/pdf.mjs';
 import { libUrl } from './lib-url.js';
 import { extensions } from './extensions.js';
 import { imageRects } from '../shared/pdf-images.js';
-import { detectWorksheet } from '../shared/pdf-worksheet.js';
+import { cachedWorksheet, detectWorksheet } from '../shared/pdf-worksheet.js';
 
 const appAsset = (p) => (typeof URL === 'function' && typeof document !== 'undefined' && document.baseURI
   ? new URL(p, document.baseURI).href
@@ -215,17 +215,11 @@ export class PdfDoc {
   }
 
   worksheet(n, rotate = 0) {
-    const key = `${n}:${rotate}`;
-    if (!this.worksheets.has(key)) {
-      const job = this.getPage(n).then(async (page) => {
-        const [ops, text] = await Promise.all([page.getOperatorList(), page.getTextContent()]);
-        return detectWorksheet(ops, text, pdfjs.OPS, page.getViewport({ scale: 1, rotation: 0 }), page.rotate + rotate);
-      }).catch((err) => { this.worksheets.delete(key); throw err; });
-      this.worksheets.set(key, job);
-      // Large notebooks only need nearby or recently read worksheet pages.
-      if (this.worksheets.size > 48) this.worksheets.delete(this.worksheets.keys().next().value);
-    }
-    return this.worksheets.get(key);
+    return cachedWorksheet(this.worksheets, `${n}:${rotate}`, async () => {
+      const page = await this.getPage(n);
+      const [ops, text] = await Promise.all([page.getOperatorList(), page.getTextContent()]);
+      return detectWorksheet(ops, text, pdfjs.OPS, page.getViewport({ scale: 1, rotation: (page.rotate + rotate) % 360 }));
+    });
   }
 
   async pageText(n) {

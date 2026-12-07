@@ -75,7 +75,7 @@ export class McpTools {
   }
 
   async readWithWorksheets(rel, notebook, ed, pageData, textIndex, options) {
-    const docs = new Map(), worksheets = {};
+    const docs = new Map();
     const getPdf = (src) => {
       const file = notebook.sources?.[src]?.file || (src === 'main' ? 'source.pdf' : null);
       if (file && !docs.has(src)) docs.set(src, PdfDoc.open(rel, file));
@@ -88,20 +88,20 @@ export class McpTools {
         const pdf = await getPdf('main')?.catch(() => null);
         if (pdf) notebook.pages = Array.from({ length: pdf.numPages }, (_, i) => ({ id: i + 1, kind: 'pdf', pdfPage: i + 1 }));
       }
-      const range = notebookText(notebook, pageData, textIndex, options);
-      const pages = notebook.pages.slice(range.from - 1, range.to);
-      for (const p of pages) {
-        if (p.kind !== 'pdf') continue;
-        try {
-          if (ed) worksheets[p.id] = await ed.worksheet(p);
-          else {
+      return await notebookText(notebook, pageData, textIndex, {
+        ...options,
+        loadWorksheet: async (p) => {
+          try {
+            if (ed) {
+              const worksheet = await ed.worksheet(p);
+              pageData[p.id] = ed.pageData(p.id);
+              return worksheet;
+            }
             const pdf = await getPdf(p.src || 'main');
-            worksheets[p.id] = await pdf?.worksheet(p.pdfPage, p.rot || 0);
-          }
-        } catch { /* PDF source unavailable: the indexed text can still be read. */ }
-      }
-      if (ed) for (const p of pages) pageData[p.id] = ed.pageData(p.id);
-      return notebookText(notebook, pageData, textIndex, { ...options, worksheets });
+            return await pdf?.worksheet(p.pdfPage, p.rot || 0);
+          } catch { return null; } // Indexed text can still be read if a PDF source is unavailable.
+        },
+      });
     } finally {
       for (const job of docs.values()) job.then((doc) => doc.destroy()).catch(() => {});
     }
@@ -170,6 +170,7 @@ export class McpTools {
         throw new Error('This notebook is read-only.');
       }
       ed.viewer.scrollToPage(index);
+      toast('Worksheet answers added');
     }
     return results;
   }

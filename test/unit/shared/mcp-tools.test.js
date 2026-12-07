@@ -27,14 +27,29 @@ test('page text: PDF text of the right source, boxes top to bottom, tables', () 
   assert.strictEqual(pageText(nb.pages[0], undefined, { pages: { 1: 'old style index' } }), 'old style index');
 });
 
-test('notebook text: headings, bookmarks, ranges and the size limit', () => {
-  const all = notebookText(nb, data, text);
+test('notebook text: headings, bookmarks, ranges and the size limit', async () => {
+  const all = await notebookText(nb, data, text);
   assert.ok(all.text.includes('## Page 1 (bookmarked)') && all.text.includes('## Page 3') && !all.more);
   assert.ok(all.text.includes('duty cycle\n\n[t:t1] first note\n\n[t:t2] second note'), all.text);
-  const two = notebookText(nb, data, text, { from: 2, to: 2 });
+  const two = await notebookText(nb, data, text, { from: 2, to: 2 });
   assert.ok(!two.text.includes('## Page 1') && two.text.includes('## Page 2') && two.to === 2);
-  const small = notebookText(nb, data, text, { max: 120 });
+  const small = await notebookText(nb, data, text, { max: 120 });
   assert.ok(small.more && small.to >= 1 && small.text.includes('from=' + (small.to + 1)));
+});
+
+test('a worksheet that uses the remaining character budget stops further detection', async () => {
+  const called = [];
+  const result = await notebookText(nb, {}, null, {
+    max: 200,
+    loadWorksheet: async (p) => {
+      called.push(p.id);
+      return { areas: [{ kind: 'box', label: '(a)', question: 'Question '.repeat(30) }] };
+    },
+  });
+  assert.deepStrictEqual(called, ['a']);
+  assert.match(result.text, /p1:a1/);
+  assert.equal(result.to, 1);
+  assert.equal(result.more, true);
 });
 
 test('free spot: below the lowest object, null when the page is full', () => {

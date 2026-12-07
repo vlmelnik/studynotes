@@ -203,6 +203,13 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     app.active.aiPanel.close();
     app.showSettings('pen');
   });
+  const locked = await ed(() => {
+    const app = window.__app;
+    return app.mcp.run('fill_answers', {
+      notebook: app.active.rel, page: 1, answers: [{ area: 'p1:a3', blocks: [{ type: 'paragraph', text: 'Locked' }] }],
+    }).then(() => '', (err) => err.message);
+  });
+  check('fill_answers is refused on Free', /StudyNotes Pro/.test(locked), locked);
   const color = win.getByLabel('Answer colour');
   check('answer colour defaults to black', await color.inputValue() === '#000000');
   await color.fill('#225588');
@@ -211,20 +218,42 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     const e = window.__app.active;
     e.viewer.scrollToPage(0);
     e.setTool('text');
+    const worksheet = e.worksheet;
+    e.worksheet = (p) => new Promise((resolve) => {
+      e.releaseWorksheet = () => { e.worksheet = worksheet; resolve(worksheet.call(e, p)); };
+    });
     const r = e.viewer.pageClientRect(0);
     return { x: r.left + 330 * e.viewer.zoom, y: r.top + 240 * e.viewer.zoom };
   });
   await win.mouse.click(click.x, click.y);
   await win.waitForFunction(() => document.activeElement?.classList.contains('textbox'));
-  await win.keyboard.insertText('Manual answer');
+  await win.keyboard.insertText('Manual ');
+  await ed(() => window.__app.active.releaseWorksheet());
+  await win.waitForFunction(() => {
+    const e = window.__app.active;
+    const t = e.pageData(e.pages[0].id).texts.find((t) => t.id === e.textEdit?.id);
+    return t?.aw === false && document.activeElement?.dataset.id === t.id;
+  });
+  await win.keyboard.insertText('answer');
   const manual = await ed(() => {
     const e = window.__app.active;
-    e.finishEditing();
+    e.finishEditing(true);
     return e.pageData(e.pages[0].id).texts.at(-1);
   });
   check('clicking the empty right box types there with the configured colour on Free',
     manual.text === 'Manual answer' && manual.c === '#225588' && !manual.aw && manual.x === 266
       && manual.w === 190 && manual.y >= 220 && manual.y + manual.h <= 263, JSON.stringify(manual));
+
+  const existing = win.locator(`.textbox[data-id="${manual.id}"]`);
+  await existing.click();
+  await win.keyboard.press('End');
+  await win.keyboard.insertText(' edited');
+  const edited = await ed(() => {
+    const e = window.__app.active;
+    e.finishEditing(true);
+    return e.pageData(e.pages[0].id).texts.map((t) => t.text);
+  });
+  check('clicking existing worksheet text edits the same box', JSON.stringify(edited) === JSON.stringify(['Manual answer edited']), JSON.stringify(edited));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });

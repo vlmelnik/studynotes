@@ -166,7 +166,7 @@ function pageText(page, data, textIndex) {
  * The text of pages from..to (1-based) as one string, cut at `max` characters
  * (whole pages only, at least one): { text, from, to, pages, more }.
  */
-function notebookText(notebook, pageData, textIndex, { from = 1, to = Infinity, max = 60000, maxPages = Infinity, worksheets = {} } = {}) {
+async function notebookText(notebook, pageData, textIndex, { from = 1, to = Infinity, max = 60000, maxPages = Infinity, loadWorksheet } = {}) {
   const pages = notebook.pages || [];
   const first = Math.max(1, Math.floor(from));
   const last = Math.min(pages.length, Math.floor(to));
@@ -179,12 +179,16 @@ function notebookText(notebook, pageData, textIndex, { from = 1, to = Infinity, 
     const pdf = pageText(p, { texts: [], items: [] }, textIndex);
     const boxes = (d.texts || []).filter((t) => t.text && t.text.trim()).sort((a, b) => a.y - b.y || a.x - b.x).map((t) => `[t:${t.id}] ${t.text.trim()}`);
     const tables = pageText({ kind: 'paper' }, { texts: [], items: d.items || [] }, null);
-    const areas = worksheets[p.id]?.areas.map((a, i) => {
+    const heading = `\n## Page ${n}${p.bm ? ' (bookmarked)' : ''} [${pageSummary(p, d)}]\n`;
+    const parts = [pdf, ...boxes, tables].filter(Boolean);
+    if (end >= first && text.length + heading.length + parts.join('\n\n').length + 1 > max) break;
+    const worksheet = p.kind === 'pdf' && loadWorksheet ? await loadWorksheet(p) : null;
+    const areas = worksheet?.areas.map((a, i) => {
       const { kind, label, question } = a;
-      return '- ' + JSON.stringify({ id: areaId(n, i), kind, label, question, filled: areaFilled(a, d) });
+      return '- ' + JSON.stringify({ id: areaId(n, i), kind, label, question, filled: areaFilled(a, pageData[p.id] || d) });
     });
-    const body = [pdf, ...boxes, tables, areas?.length ? 'Worksheet areas:\n' + areas.join('\n') : ''].filter(Boolean).join('\n\n') || '(no text)';
-    const block = `\n## Page ${n}${p.bm ? ' (bookmarked)' : ''} [${pageSummary(p, d)}]\n${body}\n`;
+    if (areas?.length) parts.push('Worksheet areas:\n' + areas.join('\n'));
+    const block = heading + (parts.join('\n\n') || '(no text)') + '\n';
     if (text.length + block.length > max && end >= first) break;
     text += block;
     end = n;

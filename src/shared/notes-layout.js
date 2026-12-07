@@ -9,6 +9,7 @@
 const { paperGeometry } = require('./paper');
 const { parseRich, layoutRich, richToPlain } = require('./richtext');
 const { escHtml } = require('./util');
+const { round2 } = require('./geometry');
 
 const MATH = 'rich-paste:math';
 
@@ -375,10 +376,11 @@ function layoutNotes(blocks, start, ctx) {
 function layoutAnswer(area, blocks, { fs = 15, ff, color = '#000000', measure, measureMath, newId, pageHeight, marks, obstacles = [] }) {
   const { inside } = area;
   const w = Math.floor((inside.x1 - inside.x0) * 100) / 100;
-  const below = area.y1 + 4;
+  const below = area.y1 + 4 + (area.border || 0);
   let end = pageHeight - 4;
+  const edges = new Set(area.edges);
   for (const r of [...marks, ...obstacles]) {
-    if (r.x0 < inside.x1 && r.x1 > inside.x0 && r.y1 > below - 2) end = Math.min(end, r.y0 - 4);
+    if (!edges.has(r) && r.x0 < inside.x1 && r.x1 > inside.x0 && r.y1 > below - 2) end = Math.min(end, r.y0 - 4);
   }
   const body = blocks.flatMap((b) => {
     if (b.type === 'heading') return [`<b>${inlineHtml(b.text.replace(/\s*\n\s*/g, ' '))}</b>`];
@@ -397,7 +399,7 @@ function layoutAnswer(area, blocks, { fs = 15, ff, color = '#000000', measure, m
         const html = runsHtml(l.runs, base).trim() || '&nbsp;';
         const math = measureMath && l.runs.some((r) => r.ix) ? measureMath(html, base) : null;
         const height = math ? Math.max(lineHeight, math.height) : lineHeight;
-        return { html, height, fits: (math?.width ?? l.width) <= w, chars: l.runs.reduce((n, r) => n + [...r.t].length, 0) };
+        return { html, height, joinBefore: l.joinBefore, fits: (math?.width ?? l.width) <= w, chars: l.runs.reduce((n, r) => n + [...r.t].length, 0) };
       });
   };
   const fit = (lines, limit) => {
@@ -410,10 +412,10 @@ function layoutAnswer(area, blocks, { fs = 15, ff, color = '#000000', measure, m
     return count;
   };
   const box = (lines, y, size) => {
-    const html = lines.map((l) => l.html).join('<br>');
+    const html = lines.map((l, i) => (i ? (l.joinBefore === '\n' ? '<br>' : l.joinBefore) : '') + l.html).join('');
     return {
-      id: newId(), x: inside.x0, y, w, fs: size, ff, c: color, html, text: richToPlain(html), lay: 'f',
-      lines: lines.length, h: lines.reduce((h, l) => h + l.height, 0),
+      id: newId(), x: round2(inside.x0), y: round2(y), w, fs: size, ff, c: color, html, text: richToPlain(html), lay: 'f',
+      lines: lines.length, h: round2(lines.reduce((h, l) => h + l.height, 0)),
     };
   };
   let size = Math.max(9, Math.floor(fs));
