@@ -156,12 +156,21 @@ function dashes(points, dash, gap) {
  * Orthogonal wire from a to b. `da`, `db`: the direction each end's lead
  * points out of its symbol ([±1, 0], [0, ±1]) or null. The wire first steps
  * out `stub` along the lead, never doubles back over the part, and avoids the
- * `obstacles` (symbol boxes) when a free route with few bends exists.
+ * `obstacles` (symbol boxes) when a free route with few bends exists. With
+ * `bounds` (the area), leads step out only as far as there is room and
+ * routes that leave the area are taken only when nothing else exists.
  */
-function routeWire(a, da, b, db, { obstacles = [], stub = 6 } = {}) {
+function routeWire(a, da, b, db, { obstacles = [], stub = 6, bounds = null } = {}) {
   const near = (u, v) => Math.abs(u - v) < 0.01;
-  const p = da ? [a[0] + da[0] * stub, a[1] + da[1] * stub] : a;
-  const q = db ? [b[0] + db[0] * stub, b[1] + db[1] * stub] : b;
+  const room = (pt, d) => {
+    if (!bounds) return stub;
+    const space = d[0] > 0 ? bounds.x1 - pt[0] : d[0] < 0 ? pt[0] - bounds.x0 : d[1] > 0 ? bounds.y1 - pt[1] : pt[1] - bounds.y0;
+    return space > 0.5 ? Math.min(stub, space) : stub;
+  };
+  const step = (pt, d) => { const s = room(pt, d); return [pt[0] + d[0] * s, pt[1] + d[1] * s]; };
+  const p = da ? step(a, da) : a;
+  const q = db ? step(b, db) : b;
+  const out = (pt) => bounds && !(pt[0] >= bounds.x0 - 0.5 && pt[0] <= bounds.x1 + 0.5 && pt[1] >= bounds.y0 - 0.5 && pt[1] <= bounds.y1 + 0.5);
   const dirOf = (u, v) => [Math.sign(v[0] - u[0]), Math.sign(v[1] - u[1])];
   const tidy = (pts) => {
     const out = [];
@@ -184,7 +193,15 @@ function routeWire(a, da, b, db, { obstacles = [], stub = 6 } = {}) {
   const nearby = obstacles.filter((o) => meets(o, span))
     .sort((m, n) => Math.hypot(m.x0 + m.x1 - 2 * mid[0], m.y0 + m.y1 - 2 * mid[1]) - Math.hypot(n.x0 + n.x1 - 2 * mid[0], n.y0 + n.y1 - 2 * mid[1]))
     .slice(0, 10);
+  // Ends facing each other on one line need a corridor beside it (a U-route).
+  if (near(p[1], q[1])) ys.push(p[1] - stub, p[1] + stub);
+  if (near(p[0], q[0])) xs.push(p[0] - stub, p[0] + stub);
   for (const o of nearby) { xs.push(o.x0 - stub, o.x1 + stub); ys.push(o.y0 - stub, o.y1 + stub); }
+  // A corridor squeezed between a part and the area's edge, when the full one does not fit.
+  if (bounds) {
+    for (const v of xs.slice()) if (v < bounds.x0 || v > bounds.x1) xs.push(clamp(v, bounds.x0, bounds.x1));
+    for (const v of ys.slice()) if (v < bounds.y0 || v > bounds.y1) ys.push(clamp(v, bounds.y0, bounds.y1));
+  }
   const reach = { x0: Math.min(...xs, a[0], b[0]), x1: Math.max(...xs, a[0], b[0]), y0: Math.min(...ys, a[1], b[1]), y1: Math.max(...ys, a[1], b[1]) };
   obstacles = obstacles.filter((o) => meets(o, { x0: reach.x0 - 1, y0: reach.y0 - 1, x1: reach.x1 + 1, y1: reach.y1 + 1 }));
   const middles = [[p, q], [p, [xs[0], p[1]], [xs[0], q[1]], q], [p, [p[0], ys[0]], [q[0], ys[0]], q], [p, [q[0], p[1]], q], [p, [p[0], q[1]], q]];
@@ -209,7 +226,7 @@ function routeWire(a, da, b, db, { obstacles = [], stub = 6 } = {}) {
       length += Math.abs(route[i][0] - route[i - 1][0]) + Math.abs(route[i][1] - route[i - 1][1]);
       for (const o of obstacles) if (hits(route[i - 1], route[i], o)) crossings++;
     }
-    const score = crossings * 1e6 + (route.length - 2) * 1e3 + length;
+    const score = (route.some(out) ? 1e9 : 0) + crossings * 1e6 + (route.length - 2) * 1e3 + length;
     if (!best || score < best.score - 1e-6) best = { route, score };
   }
   return best ? best.route : tidy([a, p, [q[0], p[1]], q, b]);
@@ -403,7 +420,7 @@ function buildDrawing(items, { frame, color = '#000000', ff, measure, newId }) {
         const pts = [stops[0].at];
         for (let i = 1; i < stops.length; i++) {
           const a = stops[i - 1], b = stops[i];
-          pts.push(...routeWire(a.at, i === 1 ? a.dir : null, b.at, i === stops.length - 1 ? b.dir : null, { obstacles }).slice(1));
+          pts.push(...routeWire(a.at, i === 1 ? a.dir : null, b.at, i === stops.length - 1 ? b.dir : null, { obstacles, bounds: region }).slice(1));
         }
         if (!pts.every((p) => within(region, p))) throw new Error(outside);
         return { strokes: lineStrokes(pts, item.dashed), texts: [] };

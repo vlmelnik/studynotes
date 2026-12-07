@@ -291,6 +291,41 @@ test('wires leave a pin along its lead and go around symbols', () => {
   assert.ok(w4.every(([, y]) => y === 50));
 });
 
+test('wires near a tight box edge stay inside the box', () => {
+  const frame = drawFrame(page, box);
+  const { region } = frame;
+  const wires = (items) => {
+    const r = buildDrawing(items, { frame, newId: ids() });
+    assert.deepEqual(r.problems, []);
+    return r.strokes.slice(-items.filter((i) => i.type === 'wire').length).map(pointsOf);
+  };
+  const inBox = (w) => w.every(([x, y]) => x >= region.x0 && x <= region.x1 && y >= region.y0 && y <= region.y1);
+  // 1. The detour around R2 goes below, not above the box edge.
+  const [w1] = wires([
+    { type: 'symbol', symbol: 'resistor', id: 'R1', at: [0.2, 0.15] },
+    { type: 'symbol', symbol: 'resistor', id: 'R2', at: [0.5, 0.15] },
+    { type: 'symbol', symbol: 'resistor', id: 'R3', at: [0.8, 0.15] },
+    { type: 'wire', from: 'R1.2', to: 'R3.1' },
+  ]);
+  assert.ok(inBox(w1) && !crosses(w1, placeSymbol('resistor', frame.map([0.5, 0.15])).box), JSON.stringify(w1));
+  // 2. Pins 4.75 pt below the edge: the leads step out only as far as there is room.
+  const [w2] = wires([
+    { type: 'symbol', symbol: 'capacitor', id: 'C1', at: [0.4, 0.35], rotation: 90 },
+    { type: 'symbol', symbol: 'resistor', id: 'R1', at: [0.7, 0.35], rotation: 90 },
+    { type: 'wire', from: 'C1.1', to: 'R1.1' },
+  ]);
+  assert.ok(inBox(w2), JSON.stringify(w2));
+  assert.ok(w2[1][1] < w2[0][1], 'the wire still leaves upwards');
+});
+
+test('pins facing each other on one line get a U-route without obstacles', () => {
+  const w = routeWire([100, 50], [1, 0], [50, 50], [-1, 0]);
+  assert.ok(w.length >= 4, JSON.stringify(w));
+  assert.deepEqual(w[0], [100, 50]);
+  assert.deepEqual(w.at(-1), [50, 50]);
+  assert.ok(w[1][0] > 100 && w.at(-2)[0] < 50, 'leaves right, arrives from the left');
+});
+
 test('transformer windings face the core', () => {
   const [primary, secondary] = placeSymbol('transformer', [0, 0], { size: 10 }).paths;
   const xs = (p) => p.map(([x]) => x);

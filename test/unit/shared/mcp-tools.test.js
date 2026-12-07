@@ -18,6 +18,7 @@ const text = { main: { pages: { 1: 'Buck converter   \nduty cycle' } }, s1: { pa
 test('the tool list is complete and every tool has a schema', () => {
   assert.deepStrictEqual(TOOLS.map((t) => t.name), ['list_notebooks', 'read_notebook', 'search_notes', 'add_text', 'add_page', 'apply_edit_plan', 'write_notes', 'fill_answers', 'draw', 'clear_page', 'bookmark_page']);
   for (const t of TOOLS) assert.strictEqual(t.inputSchema.type, 'object');
+  for (const t of TOOLS) assert.doesNotMatch(t.description, /[a-z]\.[A-Z]/, `${t.name}: a sentence runs into the next`);
 });
 
 test('page text: PDF text of the right source, boxes top to bottom, tables', () => {
