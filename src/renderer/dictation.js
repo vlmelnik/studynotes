@@ -20,11 +20,11 @@ class Dictation {
 
   get on() { return !!this.session?.on; }
 
-  async start({ settings, pro, onText, onState = () => {} }) {
+  async start({ settings, pro, terms, onText, onState = () => {} }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
-    const session = this.session = { cfg, languages: dictationLanguages(settings), onText, onState, queue: Promise.resolve() };
+    const session = this.session = { cfg, languages: dictationLanguages(settings), terms, onText, onState, queue: Promise.resolve() };
     try {
       session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (session.discard) {
@@ -62,7 +62,7 @@ class Dictation {
       if (session.discard) return;
       onState({ busy: true });
       try {
-        const r = await window.api.speechTranscribe(samples, { model: cfg.model, languages: session.languages, previous: session.language, detail: true });
+        const r = await window.api.speechTranscribe(samples, { model: cfg.model, languages: session.languages, previous: session.language, terms: session.terms, detail: true });
         const text = r.text.trim();
         if (session.discard) return;
         if (isNoise(text)) session.cut.notSpeech(samples); // no words: learn the room's level
@@ -119,7 +119,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
     if (!t) return;
     try {
       const started = await dictation.start({
-        settings: app.settings, pro: app.hasPro(),
+        settings: app.settings, pro: app.hasPro(), terms: app.active?.dictationTerms(),
         onText: (text) => t.insert(text),
         onState: (st) => {
           if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); }

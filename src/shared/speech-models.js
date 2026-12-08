@@ -93,6 +93,25 @@ function pickLanguage(scores, allowed, previous, seconds = Infinity) {
   return best;
 }
 
+/**
+ * Words from the notebook as one line for Whisper's prompt, most important
+ * first: each once, with letters, at most 40 of them and 200 characters.
+ */
+function termPrompt(terms) {
+  const seen = new Set();
+  let line = '';
+  for (const term of Array.isArray(terms) ? terms : []) {
+    const word = typeof term === 'string' ? term.trim() : '';
+    if (!/\p{L}/u.test(word) || /<\||[\n\r]/.test(word) || seen.has(word.toLowerCase())) continue;
+    const next = line ? `${line}, ${word}` : word;
+    if (next.length > 200) continue;
+    seen.add(word.toLowerCase());
+    line = next;
+    if (seen.size === 40) break;
+  }
+  return line;
+}
+
 // What Whisper writes into silence or noise: subtitle credits and sign-offs.
 // Each pattern has to cover a whole sentence.
 const HALLUCINATIONS = [
@@ -184,6 +203,7 @@ module.exports = {
   languageChoice,
   dictationLanguages,
   pickLanguage,
+  termPrompt,
   isNoise,
   dtypeSuffix,
   requiredOnnxFiles,

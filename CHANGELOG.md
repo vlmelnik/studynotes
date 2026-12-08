@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dictation: with the automatic language, each phrase now arrives faster (about a third less time with the Base and Small models) with the same text, and the notebook's headings, bold words and table headings help to spell names and course terms.
+
 - Dictation: quiet speech is no longer thrown away, a phrase ends at a pause of about 1.2 s (so sentences stay whole), and the language is found automatically among Russian, German and English (or pick one in the microphone settings) instead of defaulting to English.
 
 - Web build: Google Drive sync with the same Drive folders as the desktop, when the build has a Google web client id (see docs/web-sync.md). Sign-in uses Google Identity Services; tokens stay in memory.

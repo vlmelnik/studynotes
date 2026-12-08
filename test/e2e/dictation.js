@@ -84,6 +84,23 @@ function wav(file) {
   await win.waitForFunction(() => !document.querySelector('.mic-btn.on'), null, { timeout: 10000 });
   check('the chat microphone writes into the message box', /^fake transcript: [\d.]+ s, russian/.test(await win.locator('.chat-input').inputValue()));
 
+  // ---- the notebook's headings and bold words go along as a spelling hint ----
+  await ed(() => {
+    const e = window.__app.active;
+    e.addText(e.pages[0].id, { id: 'terms', x: 60, y: 400, w: 300, fs: 14, c: '#1c1c1e', text: 'Hysterese of the trigger', html: '<b>Hysterese</b> of the trigger', ff: 'carlito' });
+    window.__app.active.aiPanel.input.value = '';
+  });
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('speech:transcribe');
+    ipcMain.handle('speech:transcribe', (_e, _samples, opts) => { globalThis.heardTerms = opts.terms; return { text: 'heard', language: 'russian' }; });
+  });
+  await win.locator('.chat-mic').click();
+  await win.waitForFunction(() => /heard/.test(document.querySelector('.chat-input').value), null, { timeout: 20000 });
+  await win.locator('.chat-mic').click();
+  await win.waitForFunction(() => !document.querySelector('.mic-btn.on'), null, { timeout: 10000 });
+  const heard = await app.evaluate(() => globalThis.heardTerms);
+  check('a phrase carries the notebook\'s stressed words, not its other text', JSON.stringify(heard) === '["Hysterese"]', JSON.stringify(heard));
+
   // ---- Settings → Add-ons → Speech to text: pick a stronger model and remove it ----
   await ed(() => window.__app.showSettings('addons'));
   const spCard = win.locator('.addon', { has: win.locator('.addon-title b', { hasText: /^Speech to text$/ }) });
