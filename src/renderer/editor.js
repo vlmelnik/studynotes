@@ -1473,8 +1473,7 @@ export class Editor {
     this.doc.nb.pages = arr;
     this.viewer.setPages(arr);
     this.sidebar.build();
-    this.nbDirty = true;
-    this.saveSoon();
+    this.markDirty(null);
     this.onPageChange(Math.min(this.viewer.currentIndex, arr.length - 1));
   }
 

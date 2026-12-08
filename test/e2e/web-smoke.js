@@ -777,7 +777,107 @@ if (process.argv[2] === '--chromium-driver') {
     }, lastRel);
     check('reload: leaving right after drawing saves every page without asking',
       askedType === 'none' && keptStrokes.join() === '1,1,1', JSON.stringify({ askedType, keptStrokes }));
-    await ed(async (r) => { await window.api.trash(r); await window.api.emptyTrash(); await window.__app.openNotebook((await window.api.list('')).notebooks[0].path); }, lastRel);
+
+    // ---------- 6c. Page operations and an open table cell survive an immediate reload ----------
+    // Runs `change` on the saved, open notebook and reloads in the same task.
+    const changeAndReload = async (change) => {
+      await ed(async (r) => {
+        await window.__app.openNotebook(r);
+        await window.__app.active.flush();
+      }, lastRel);
+      await Promise.all([page.waitForEvent('load'), ed(change)]);
+      await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+      return ed((r) => window.api.readNotebook(r), lastRel);
+    };
+    let stored = await changeAndReload(() => {
+      const e = window.__app.active;
+      e.insertPage(0, 'blank');
+      sessionStorage.setItem('afterPageOp', e.saveEl.dataset.state);
+      location.reload();
+    });
+    const afterPageOp = await ed(() => sessionStorage.getItem('afterPageOp'));
+    check('reload: a page added just before leaving is kept', stored.pages.length === 4, `${stored.pages.length} pages`);
+    check('save indicator: a page operation shows unsaved changes', afterPageOp === 'dirty', afterPageOp);
+
+    const [firstId, secondId] = stored.pages.map((p) => p.id);
+    stored = await changeAndReload(() => {
+      const e = window.__app.active;
+      e.toggleBookmark(0);
+      e.deletePage(1);
+      location.reload();
+    });
+    check('reload: a bookmark and a deleted page are kept',
+      stored.pages.length === 3 && stored.pages[0].id === firstId && !!stored.pages[0].bm && !stored.pages.some((p) => p.id === secondId),
+      JSON.stringify(stored.pages.map((p) => [p.id, p.bm || 0])));
+
+    await ed(async (r) => {
+      await window.__app.openNotebook(r);
+      const e = window.__app.active;
+      const table = e.makeTable([[{ t: '' }, { t: '' }]], { index: 0, x: 250, y: 250 });
+      e.tools.placeObjects(0, { items: [table] });
+      e.tools.clearSelection(true);
+    }, lastRel);
+    await page.waitForSelector('.item td[data-r="0"][data-c="0"]');
+    await changeAndReload(async () => {
+      const e = window.__app.active;
+      const pageId = e.pages[0].id;
+      e.editCell(pageId, e.pageData(pageId).items[0].id, 0, 0);
+      document.execCommand('insertText', false, 'Typed in a cell');
+      location.reload();
+    });
+    const cellText = await ed(async (r) => {
+      const nb = await window.api.readNotebook(r);
+      return (await window.api.readPages(r))[nb.pages[0].id]?.items?.[0]?.cells[0][0].t;
+    }, lastRel);
+    check('reload: text in a table cell still being edited is kept', cellText === 'Typed in a cell', JSON.stringify(cellText));
+
+    // ---------- 6d. The editor menu has no doubled or dangling dividers ----------
+    const menuShape = await ed(async (r) => {
+      await window.__app.openNotebook(r);
+      const e = window.__app.active;
+      e.moreMenu(e.el);
+      const shape = [...document.querySelector('.menu').children].map((el) => (el.classList.contains('menu-sep') ? '|' : '-')).join('');
+      document.body.click();
+      document.querySelector('.menu')?.remove();
+      return shape;
+    }, lastRel);
+    check('menu: no divider is doubled or at an end of the editor menu', menuShape.includes('|') && !/^\||\|\||\|$/.test(menuShape), menuShape);
+
+    // ---------- 6e. Real drop events import PDFs, into the library and into a notebook ----------
+    const dropPdf = await PDFDocument.create();
+    dropPdf.addPage([300, 400]);
+    const dropBytes = [...await dropPdf.save()];
+    const dropOn = (selector, name) => ed(({ selector, name, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name, { type: 'application/pdf' }));
+      const el = selector === 'viewer' ? window.__app.active.viewerHost : document.querySelector(selector);
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, { selector, name, bytes: dropBytes });
+    await dropOn('viewer', 'Dropped pages.pdf');
+    await page.locator('.modal-actions .btn-primary', { hasText: 'Insert' }).click({ timeout: 10000 }).catch(() => {});
+    const droppedIntoNotebook = await page.waitForFunction(() => window.__app.active.pages.length === 4, null, { timeout: 10000 })
+      .then(() => true, () => false);
+    check('drop: a PDF dropped on a notebook adds its page', droppedIntoNotebook);
+    await ed(async () => {
+      await window.__app.active.flush();
+      await window.__app.closeEditor(window.__app.active);
+    });
+    await dropOn('.library', 'Dropped notebook.pdf');
+    // An imported notebook opens; wait for it before removing its files.
+    const droppedIntoLibrary = await page.waitForFunction(() =>
+      /Dropped notebook/.test(window.__app.active?.rel) && window.__app.active.viewer.views.size > 0, null, { timeout: 10000 })
+      .then(() => true, () => false);
+    check('drop: a PDF dropped on the library becomes a notebook', droppedIntoLibrary);
+    if (droppedIntoLibrary) {
+      await page.waitForTimeout(1500);
+      await ed(async () => {
+        const { rel: dropped } = window.__app.active;
+        await window.__app.closeNotebooksUnder(dropped);
+        await window.api.trash(dropped);
+      });
+    }
+
+    await ed(async (r) => { await window.__app.closeNotebooksUnder(r); await window.api.trash(r); await window.api.emptyTrash(); await window.__app.openNotebook((await window.api.list('')).notebooks[0].path); }, lastRel);
     await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
 
     // ---------- 7. Multi-tab lock: second tab shows notice and never writes ----------

@@ -86,7 +86,12 @@ export function showMenu(items, x, y, anchor, opts = {}) {
   if (opts.dark || (anchor && onDark(anchor))) menu.classList.add('dark-menu');
   const build = (list, container) => {
     for (const it of list) {
-      if (it === 'sep') { container.append(h('div', { class: 'menu-sep' })); continue; }
+      if (it === 'sep') {
+        // Entries a platform lacks leave no doubled or leading divider behind.
+        const last = container.lastElementChild;
+        if (last && !last.classList.contains('menu-sep')) container.append(h('div', { class: 'menu-sep' }));
+        continue;
+      }
       if (it.header) { container.append(h('div', { class: 'menu-header' }, it.header)); continue; }
       const btn = h('button', {
         class: `menu-item${it.danger ? ' danger' : ''}${it.checked ? ' checked' : ''}${it.accent ? ' accent' : ''}`,
@@ -106,6 +111,7 @@ export function showMenu(items, x, y, anchor, opts = {}) {
       });
       container.append(btn);
     }
+    if (container.lastElementChild?.classList.contains('menu-sep')) container.lastElementChild.remove();
   };
   if (opts.search) {
     // a filter on top: items whose label does not match hide, and so do group headers left empty
