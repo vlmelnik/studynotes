@@ -83,7 +83,7 @@ class Speech {
    * samples: Float32Array (16 kHz mono) → text, or { text, language } with `detail`.
    * languages: what the recording may be in (more than one: detected, with a
    * lean towards `previous`); without it `language` is used.
-   * terms: words from the notebook, a spelling hint for detected phrases.
+   * terms: words from the notebook, a spelling hint for phrases up to 30 s.
    */
   async transcribe(samples, { model = DEFAULT_MODEL, language = 'german', languages, previous, terms, detail } = {}, progress = () => {}) {
     if (!(samples instanceof Float32Array) || !samples.length) throw new Error('No audio.');
@@ -94,8 +94,9 @@ class Speech {
     const asr = this.fake ? null : await this.load(model, progress);
     const seconds = samples.length / 16000;
     let text;
-    if (allowed.length > 1 && !this.fake && samples.length <= WINDOW && canSteer(asr.model?.generation_config)) {
-      ({ text, language: lang } = await onePass(asr, samples, allowed, previous, terms));
+    const onePassLangs = allowed.length > 1 ? allowed : (MODELS[model].multilingual && termPrompt(terms) ? [lang] : null);
+    if (onePassLangs && !this.fake && samples.length <= WINDOW && canSteer(asr.model?.generation_config)) {
+      ({ text, language: lang } = await onePass(asr, samples, onePassLangs, previous, terms));
     } else {
       if (allowed.length > 1) lang = pickLanguage(this.fake ? {} : await languageScores(asr, samples), allowed, previous, seconds);
       if (this.fake) text = `fake transcript: ${seconds.toFixed(1)} s, ${lang}, ${model}`;

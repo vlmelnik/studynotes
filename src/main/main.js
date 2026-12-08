@@ -1005,11 +1005,12 @@ handle('chat:send', (id, req) => {
   return true;
 });
 handle('chat:stop', (id) => { chatInst(chatEngine.get(id)).stop(id); chatEngine.delete(id); });
-// Speech to text on this computer (src/main/speech.js), for audio in the chat
-const { Speech } = require('./speech');
+// Speech to text on this computer (src/main/speech.js in its own process via
+// src/main/speech-proc.js), for dictation and audio in the chat
+const { SpeechClient } = require('./speech-proc');
 const { speechInfoPayload } = require('../shared/speech-models');
 let speech = null;
-const speechInst = () => (speech ||= new Speech(path.join(app.getPath('userData'), 'models', 'speech')));
+const speechInst = () => (speech ||= new SpeechClient(path.join(app.getPath('userData'), 'models', 'speech')));
 const speechProgress = (id) => (f, file) => { if (win && !win.isDestroyed()) win.webContents.send('speech:progress', id, f, file); };
 handle('speech:info', () => speechInfoPayload());
 handle('speech:status', (key) => speechInst().status(key));
@@ -1022,6 +1023,7 @@ handle('speech:transcribe', (samples, opts, id) => {
   if (!proState().pro) throw new Error('Dictation – part of StudyNotes Pro');
   return speechInst().transcribe(samples, opts, speechProgress(id));
 });
+app.on('will-quit', () => { if (speech) speech.stop(); });
 // Telegram sticker packs (src/main/stickers.js)
 const { Stickers } = require('./stickers');
 let stickerStore = null;
