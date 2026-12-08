@@ -100,7 +100,9 @@ test('exact eraser cuts at the eraser circle and records the cut for clipping', 
   const normal = g.eraseFromStroke(st, 50, 0, 50, 0, 5);
   const exact = g.eraseFromStroke(st, 50, 0, 50, 0, 5, true);
   const endX = (pc) => pc.p[pc.p.length - 3];
-  assert.ok(Math.abs(endX(exact[0]) - 45) < 0.01, String(endX(exact[0])));
+  // the line is split where the eraser covers its whole width (r - 1.5·half from the centre);
+  // the visible ink ends exactly at the circle through the recorded clip
+  assert.ok(Math.abs(endX(exact[0]) - 49.5) < 0.01, String(endX(exact[0])));
   assert.ok(endX(normal[0]) < 44, 'normal mode also removes half the line width');
   assert.deepStrictEqual(exact[0].k, [[50, 0, 50, 0, 5]]);
   assert.deepStrictEqual(exact[1].k, [[50, 0, 50, 0, 5]]);
@@ -118,6 +120,27 @@ test('exact eraser cuts at the eraser circle and records the cut for clipping', 
   // cuts far away are not carried along
   const far = g.eraseFromStroke({ ...st, p: exact[1].p, k: exact[1].k }, 95, 0, 95, 0, 2, true);
   assert.ok(far.every((pc) => !pc.k || pc.k.every((c) => c[0] !== 50 || pc.p[0] < 60)), JSON.stringify(far.map((pc) => [pc.p[0], pc.k])));
+});
+
+test('exact eraser narrower than the ink keeps the ink beside its path (wide marker)', () => {
+  const st = { ...stroke([[0, 0], [100, 0]]), s: 40, t: 'hl' };
+  // a small eraser dragged along the middle of a wide marker
+  let pieces = [st];
+  for (let x = 20; x < 80; x += 4) pieces = pieces.flatMap((pc) => g.eraseFromStroke({ ...st, ...pc }, x, 0, x + 4, 0, 6, true) || [pc]);
+  const distSeg = (x, y, c) => {
+    const [ax, ay, bx, by] = c, dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0;
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+  };
+  const inkAt = (x, y) => pieces.some((pc) => {
+    let near = false;
+    for (let i = 0; i + 3 < pc.p.length; i += 3) if (distSeg(x, y, [pc.p[i], pc.p[i + 1], pc.p[i + 3], pc.p[i + 4]]) <= 20) near = true;
+    return near && !(pc.k || []).some((c) => distSeg(x, y, c) <= c[4]);
+  });
+  assert.ok(inkAt(50, 15) && inkAt(50, -15), 'ink on both sides of the eraser path stays');
+  assert.ok(!inkAt(50, 0) && !inkAt(30, 2), 'ink under the eraser is gone');
+  assert.ok(inkAt(10, 0) && inkAt(90, 0), 'ink before and after stays');
+  assert.strictEqual(pieces.length, 1, 'not split into separate pieces (their round ends would overlap and darken a marker)');
 });
 
 test('eraser passing close by (inside the hit margin, not over the ink) changes nothing', () => {
