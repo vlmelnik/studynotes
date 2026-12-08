@@ -211,3 +211,41 @@ test('vad-client: flush waits for in-flight Silero scoring and emits the pending
   assert.equal(done.length, 1);
   assert.equal(done[0].length, 8192);
 });
+
+// Continuous loud speech: every sample must come out exactly once, whatever
+// happens to Silero mid-session (the audio it had not scored goes to the
+// energy cutter).
+async function samplesThroughFallback(score) {
+  const { createDictationCutter } = await loadVadClient();
+  const done = [];
+  const cut = createDictationCutter({ rate: R, vadClient: { prepare: () => Promise.resolve(true), score }, onDone: (p) => done.push(p) });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(cut.mode, 'silero');
+  const clip = makeTone(7, 0.05);
+  for (let i = 0; i < clip.length; i += 1000) cut.push(clip.subarray(i, Math.min(clip.length, i + 1000))); // odd block size
+  return { cut, done, clip };
+}
+
+test('vad-client: no audio is lost when Silero fails with chunks still queued', async () => {
+  let calls = 0;
+  const { cut, done, clip } = await samplesThroughFallback(async (samples) => {
+    if (++calls === 3) throw new Error('wasm crashed');
+    return new Float32Array(samples.length / 512).fill(0.9);
+  });
+  await cut.flush();
+  assert.equal(cut.mode, 'energy');
+  assert.equal(done.reduce((n, p) => n + p.length, 0), clip.length);
+});
+
+test('vad-client: no audio is lost when the Silero backlog cap switches to energy', async () => {
+  const held = [];
+  const { cut, done, clip } = await samplesThroughFallback((samples) => new Promise((resolve) => {
+    held.push(() => resolve(new Float32Array(samples.length / 512).fill(0.9)));
+  }));
+  assert.equal(cut.mode, 'energy', 'backlog cap reached');
+  held.forEach((release) => release());
+  await new Promise((r) => setTimeout(r, 10));
+  await cut.flush();
+  assert.equal(done.reduce((n, p) => n + p.length, 0), clip.length);
+});

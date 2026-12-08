@@ -148,7 +148,7 @@ export function createDictationCutter({
   onDone = () => {},
   onState = () => {},
 } = {}) {
-  const energy = energyPhrases({ rate });
+  let energy = energyPhrases({ rate });
   const silero = probPhrases({ rate });
   let mode = 'energy';
   let pendingSwitch = false;
@@ -158,6 +158,14 @@ export function createDictationCutter({
   let rest = new Float32Array(0);
   let chain = Promise.resolve();
   let inFlight = 0;
+  let unscored = []; // Silero-mode chunks not yet through silero.pushBlock, oldest first
+
+  function feedEnergy(frame) {
+    const r = energy.push(frame);
+    energySpeaking = r.speaking;
+    onState({ level: r.level, speaking: r.speaking });
+    for (const seg of r.done) onDone(seg);
+  }
 
   function activateSilero() {
     if (flushing || discarded || mode === 'silero') return;
@@ -167,13 +175,21 @@ export function createDictationCutter({
     mode = 'silero';
   }
 
-  function fallbackToEnergy() {
+  // The audio Silero has not scored yet goes to a fresh energy cutter (its
+  // old pre-roll is from before the switch), so no speech is lost.
+  function fallbackToEnergy(reason) {
     if (mode !== 'silero') return;
+    console.warn('Dictation: Silero VAD stopped, using the loudness cutter:', reason?.message || reason);
     mode = 'energy';
     pendingSwitch = false;
+    const left = [...unscored, rest];
+    unscored = [];
     rest = new Float32Array(0);
+    if (discarded) return;
     const partial = silero.flush();
-    if (partial && !discarded) onDone(partial);
+    if (partial) onDone(partial);
+    energy = energyPhrases({ rate });
+    for (const frame of left) if (frame.length) feedEnergy(frame);
   }
 
   if (vadClient && rate === RATE) {
@@ -183,8 +199,8 @@ export function createDictationCutter({
       if (flushing || discarded) return;
       if (energySpeaking) pendingSwitch = true;
       else activateSilero();
-    }).catch(() => {
-      // Stay on the energy fallback silently.
+    }).catch((err) => {
+      console.warn('Dictation: Silero VAD not available, using the loudness cutter:', err?.message || err);
     });
   }
 
@@ -194,10 +210,7 @@ export function createDictationCutter({
     push(frame) {
       if (flushing || discarded) return;
       if (mode === 'energy') {
-        const r = energy.push(frame);
-        energySpeaking = r.speaking;
-        onState({ level: r.level, speaking: r.speaking });
-        for (const seg of r.done) onDone(seg);
+        feedEnergy(frame);
         if (pendingSwitch && !energySpeaking) activateSilero();
         return;
       }
@@ -210,9 +223,9 @@ export function createDictationCutter({
       if (fullLen === 0) return;
 
       const chunk = all.slice(0, fullLen);
+      unscored.push(chunk);
       if (inFlight >= MAX_IN_FLIGHT) {
-        fallbackToEnergy();
-        this.push(chunk);
+        fallbackToEnergy('scoring fell behind');
         return;
       }
 
@@ -222,6 +235,8 @@ export function createDictationCutter({
           if (discarded || mode !== 'silero') return;
           const probs = await vadClient.score(chunk);
           if (discarded || mode !== 'silero') return;
+          if (!probs || probs.length < chunk.length / FRAME_SAMPLES) throw new Error('Silero VAD returned too few scores');
+          unscored.shift(); // this chunk (scoring runs in order)
           let speaking = false;
           for (let i = 0, k = 0; i < chunk.length; i += FRAME_SAMPLES, k++) {
             const r = silero.pushBlock(chunk.subarray(i, i + FRAME_SAMPLES), probs[k]);
@@ -229,8 +244,8 @@ export function createDictationCutter({
             for (const seg of r.done) onDone(seg);
           }
           onState({ speaking });
-        } catch {
-          fallbackToEnergy();
+        } catch (err) {
+          fallbackToEnergy(err);
         } finally {
           inFlight--;
         }
@@ -266,6 +281,7 @@ export function createDictationCutter({
       flushing = true;
       pendingSwitch = false;
       rest = new Float32Array(0);
+      unscored = [];
     },
   };
 }
