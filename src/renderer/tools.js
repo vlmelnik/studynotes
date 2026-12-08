@@ -661,7 +661,10 @@ export class Tools {
     this.notePen(ev);
     // filtered pen position (removes jitter, keeps curls – see pen-filter.js)
     const [fx, fy] = c.filter ? c.filter.push(ev.clientX, ev.clientY, ev.timeStamp) : [ev.clientX, ev.clientY];
-    if (c.filter) c.rawEnd = this.pagePoint(c, ev); // the string trails the pen a little: the line ends where the pen lifts
+    if (c.filter) {
+      c.rawEnd = this.pagePoint(c, ev); // the string trails the pen a little: the line ends where the pen lifts
+      (c.rawPts ||= []).push(c.rawEnd[0], c.rawEnd[1], 0.5); // unsmoothed, for scribble detection
+    }
     const [x, y] = this.pagePoint(c, { clientX: fx, clientY: fy });
     const ts = ev.timeStamp || performance.now();
     let pr;
@@ -775,7 +778,7 @@ export class Tools {
       st.p = [round2(a[0]), round2(a[1]), 0.5, round2(b[0]), round2(b[1]), 0.5];
     }
     // Scribble over ink to erase it (Settings → "Scribble to erase")
-    if (st.t === 'pen' && !st.sh && this.editor.settings.scribbleErase !== false && isScribble(st)) {
+    if (st.t === 'pen' && !st.sh && this.editor.settings.scribbleErase !== false && isScribble(c.rawPts ? { ...st, p: c.rawPts } : st)) {
       const data = this.editor.pageData(c.pageId);
       const p = st.p, r = Math.max(st.s, 2) / 2;
       // only ink the scribble really covers: touched, and its middle lies
