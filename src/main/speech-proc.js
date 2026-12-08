@@ -25,7 +25,11 @@ function attachSpeechPort(port, speech) {
 }
 
 class SpeechClient {
-  constructor(dir, { fork } = {}) {
+  // idleMs: an unused child ends after this (frees the loaded model, often
+  // hundreds of MB); the next request starts a new one in a few seconds
+  constructor(dir, { fork, idleMs = 10 * 60 * 1000 } = {}) {
+    this.idleMs = idleMs;
+    this.timer = null;
     this.dir = dir;
     this.fork = fork || ((mod, args, opts) => require('electron').utilityProcess.fork(mod, args, opts));
     this.proc = null;
@@ -50,18 +54,31 @@ class SpeechClient {
       if (!w || w.proc !== proc) return;
       if ('progress' in msg) { if (w.progress) w.progress(msg.progress, msg.file); return; }
       this.wait.delete(msg.id);
+      this._idle();
       if (msg.err != null) w.reject(new Error(msg.err));
       else w.resolve(msg.res);
     });
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       if (this.proc === proc) this.proc = null;
-      this._rejectFor(proc, new Error('Speech recognition stopped unexpectedly. Try again.'));
+      this._rejectFor(proc, new Error(`Speech recognition stopped unexpectedly (exit code ${code}). Try again.`));
     });
     this.proc = proc;
     return proc;
   }
 
+  _idle() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (this.wait.size || !this.proc) return;
+    this.timer = setTimeout(() => {
+      const proc = this.proc;
+      if (proc && !this.wait.size) { this.proc = null; try { proc.kill(); } catch { /* already gone */ } }
+    }, this.idleMs);
+    if (this.timer.unref) this.timer.unref();
+  }
+
   call(msg, progress) {
+    clearTimeout(this.timer);
     let proc;
     try { proc = this.ensure(); } catch (err) { return Promise.reject(err); }
     const id = ++this.seq;
@@ -71,6 +88,7 @@ class SpeechClient {
         proc.postMessage({ id, ...msg });
       } catch (err) {
         this.wait.delete(id);
+        this._idle();
         reject(err);
       }
     });
@@ -90,6 +108,7 @@ class SpeechClient {
   }
 
   stop() {
+    clearTimeout(this.timer);
     const proc = this.proc;
     this.proc = null;
     if (!proc) return;

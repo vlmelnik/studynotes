@@ -236,3 +236,26 @@ test('speech-proc: works end-to-end with Speech and a fake pipeline', async () =
     client.stop();
   }
 });
+
+test('speech-proc: ends an idle child (frees the model) and says why a child died', async () => {
+  const { fork, spawned } = makeHarness(() => ({ async status() { return { downloaded: false }; } }));
+  const client = new SpeechClient('dir', { fork, idleMs: 20 });
+  await client.status('base');
+  await new Promise((r) => setTimeout(r, 5));
+  await client.status('base'); // a request in time keeps it
+  assert.strictEqual(spawned.length, 1);
+  assert.ok(!spawned[0].parent.killed);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(spawned[0].parent.killed, 'idle child killed');
+  await client.status('base');
+  assert.strictEqual(spawned.length, 2, 'the next request starts a new one');
+
+  const hang = deferred();
+  spawned[1].speech.status = () => hang.promise;
+  const p = client.status('base');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(!spawned[1].parent.killed, 'not killed while a request runs');
+  spawned[1].parent.crash(3221225477);
+  await assert.rejects(p, /stopped unexpectedly \(exit code 3221225477\)/);
+  client.stop();
+});
