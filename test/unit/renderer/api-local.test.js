@@ -1031,6 +1031,14 @@ test('files dropped or pasted into the page are imported as notebooks and page s
     const src = await api.addSourceFile(rel, api.pathForFile(dropped));
     assert.equal(src.name, 'Handout.pdf');
     assert.match(src.file, /^sources\/[a-f0-9]+\.pdf$/);
+    // like the desktop: other files are skipped
+    const note = new File([Buffer.from('hello')], 'notes.txt', { type: 'text/plain' });
+    assert.deepEqual(await api.importFiles('', [api.pathForFile(note)]), []);
+    // a dropped file larger than the limit is refused before it is read into memory
+    let read = false;
+    const huge = { name: 'Huge.pdf', size: 1e12, arrayBuffer: async () => { read = true; return new ArrayBuffer(1); } };
+    await assert.rejects(api.addSourceFile(rel, huge));
+    assert.equal(read, false);
   } finally {
     dispose();
   }

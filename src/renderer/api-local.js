@@ -640,7 +640,8 @@ export async function createLocalApi({
       api.importFiles(parentRel, await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES })),
     // Picker entries, or the File objects of a drop or paste (see pathForFile).
     importFiles: async (parentRel, files) => {
-      const picked = files || [];
+      // like the desktop: only PDFs are imported, other files are skipped
+      const picked = (files || []).filter((f) => !f || !f.name || /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
       let knownTotal = 0;
       for (const f of picked) {
         if (!f) continue;
@@ -808,6 +809,8 @@ export async function createLocalApi({
       return api.addSourceFile(rel, picked && picked[0]);
     },
     addSourceFile: async (rel, first) => {
+      // a dropped file is not checked by the picker: refuse it before reading it into memory
+      if (first && typeof first.size === 'number' && first.size > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
       const bytes = await readPickedBytes(first);
       if (!bytes) return null;
       if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
