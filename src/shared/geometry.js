@@ -99,7 +99,11 @@ function resample(p, step) {
 function eraseFromStroke(st, ax, ay, bx, by, r, exact = false) {
   if (!strokeHit(st, ax, ay, bx, by, r)) return null;
   const half = (st.s || 1) / 2;
-  const lim = exact ? r : r + half * 0.5;
+  // Exact mode splits the line only where the eraser covers its whole width
+  // (with room for a chisel marker's corners); elsewhere the ink is only
+  // clipped. A narrow eraser across a wide marker so keeps the ink beside its
+  // path, and no piece ends overlap (darker spots on a marker).
+  const lim = exact ? r - half * 1.5 : r + half * 0.5;
   const cap = [ax, ay, bx, by, r];
   const p = st.p;
   const inside = (x, y) => distPointSeg(x, y, ax, ay, bx, by) <= lim;
