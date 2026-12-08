@@ -262,3 +262,37 @@ test('speech: no prompt where nobody seems to speak (Whisper would recite it or 
     assert.deepStrictEqual(asr.fed[1].slice(-4), START);
   }
 });
+
+test('speech: fixed language with notebook terms uses one pass, keeps the chosen language and applies the no-speech guard', async () => {
+  // Even if English has higher logits, the hand-picked language stays Russian
+  const asr = whisper({ en: 30, ru: 5 });
+  const s = await withAsr('base', asr);
+  const got = await s.transcribe(new Float32Array(SECOND * 5), { languages: ['russian'], terms: ['Hysterese', 'Gate-Spannung'], detail: true });
+  const said = asr.tokenizer.encode(' Hysterese, Gate-Spannung.');
+  const ruStart = [T.sot, T.ru, T.transcribe, T.notimestamps];
+  assert.deepStrictEqual(got, { text: 'Hallo Welt', language: 'russian' });
+  assert.deepStrictEqual([asr.generates, asr.encodes, asr.chunked.length], [1, 1, 0]);
+  assert.deepStrictEqual(asr.fed.slice(0, 2), [[T.sot], [T.prev, ...said, ...ruStart]]);
+
+  // Also works when passed via `language` without `languages`, and skips prompt on silence
+  const noisy = whisper({ de: 9 }, { noise: 30 });
+  const s2 = await withAsr('base', noisy);
+  assert.deepStrictEqual(await s2.transcribe(new Float32Array(SECOND * 30), { language: 'german', terms: ['Snubber'], detail: true }), { text: 'Hallo Welt', language: 'german' });
+  assert.strictEqual(noisy.fed[1][0], T.sot, 'no prompt on silence');
+  assert.deepStrictEqual(noisy.fed[1].slice(-4), START);
+});
+
+test('speech: fixed language without usable terms, over 30 s, or on an English-only model stays on the regular pipeline', async () => {
+  for (const [model, audio, opts] of [
+    ['base', new Float32Array(SECOND * 5), { languages: ['german'], terms: [] }],
+    ['base', new Float32Array(SECOND * 5), { languages: ['german'], terms: ['123', '<|de|>'] }],
+    ['base', new Float32Array(SECOND * 31), { languages: ['german'], terms: ['Hysterese'] }],
+    ['distil-small-en', new Float32Array(SECOND * 5), { languages: ['english'], terms: ['Hysterese'] }],
+  ]) {
+    const asr = whisper({ de: 9 });
+    const s = await withAsr(model, asr);
+    const got = await s.transcribe(audio, { model, ...opts, detail: true });
+    assert.strictEqual(got.text, 'chunked text');
+    assert.deepStrictEqual([asr.encodes, asr.chunked.length], [0, 1]);
+  }
+});
