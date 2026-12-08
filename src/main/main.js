@@ -81,7 +81,7 @@ const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.pdf': 'application/pdf',
   '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf',
-  '.wasm': 'application/wasm', '.icc': 'application/octet-stream', '.map': 'application/json',
+  '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.icc': 'application/octet-stream', '.map': 'application/json',
 };
 
 function resolveRequest(url) {

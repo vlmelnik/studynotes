@@ -8,7 +8,9 @@ import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { speechSettings, withProgress } from './speech.js';
 import { formatApproxSize, isNoise, languageChoice, dictationLanguages, LANGUAGE_NAMES } from '../shared/speech-models.js';
-import { phrases } from '../shared/vad.js';
+import { createDictationCutter, createVadClient } from './vad-client.js';
+
+const sharedVad = createVadClient();
 
 class Dictation {
   constructor() {
@@ -19,15 +21,26 @@ class Dictation {
   }
 
   get on() { return !!this.session?.on; }
+  get vadMode() { return this.session?.cut?.mode || null; }
 
   async start({ settings, pro, terms, onText, onState = () => {} }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
     const session = this.session = { cfg, languages: dictationLanguages(settings), terms, onText, onState, queue: Promise.resolve() };
+    // Start loading/resetting Silero VAD in parallel with microphone startup so
+    // it is usually ready before the first audio frame arrives; falls back to
+    // the energy cutter until ready or if loading fails.
+    const cut = session.cut = createDictationCutter({
+      rate: 16000,
+      vadClient: sharedVad,
+      onDone: (seg) => { if (!session.discard) this.transcribe(session, seg); },
+      onState: (st) => { if (!session.discard) onState(st); },
+    });
     try {
       session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (session.discard) {
+        cut.discard();
         for (const track of session.stream.getTracks()) track.stop();
         this.session = null;
         return false;
@@ -36,16 +49,14 @@ class Dictation {
       const src = session.ctx.createMediaStreamSource(session.stream);
       // (ScriptProcessor: no worklet file to load under the app's content policy)
       const proc = session.proc = session.ctx.createScriptProcessor(4096, 1, 1);
-      const cut = session.cut = phrases({ rate: 16000 });
       proc.onaudioprocess = (e) => {
         const frame = new Float32Array(e.inputBuffer.getChannelData(0));
-        const r = cut.push(frame);
-        onState({ level: r.level, speaking: r.speaking });
-        for (const seg of r.done) this.transcribe(session, seg);
+        cut.push(frame);
       };
       src.connect(proc);
       proc.connect(session.ctx.destination);
     } catch (err) {
+      cut.discard();
       for (const track of session.stream?.getTracks() || []) track.stop();
       await session.ctx?.close().catch(() => {});
       this.session = null;
@@ -81,15 +92,17 @@ class Dictation {
   async stop({ discard = false } = {}) {
     const session = this.session;
     if (!session) return;
-    if (discard) session.discard = true;
+    if (discard) {
+      session.discard = true;
+      session.cut?.discard();
+    }
     if (!session.on) return;
     session.on = false;
     session.proc.onaudioprocess = null;
     try { session.proc.disconnect(); } catch { /* gone */ }
     for (const track of session.stream.getTracks()) track.stop();
     if (!session.discard) {
-      const last = session.cut.flush();
-      if (last) this.transcribe(session, last);
+      await session.cut.flush();
     }
     await session.ctx.close().catch(() => {});
     try {
