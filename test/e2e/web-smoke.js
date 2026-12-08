@@ -739,9 +739,9 @@ if (process.argv[2] === '--chromium-driver') {
       JSON.stringify(after.imgInfo)
     );
 
-    // ---------- 6b. Reloading right after drawing does not lose the line ----------
+    // ---------- 6b. Reloading right after drawing does not lose anything ----------
     const lastRel = await ed(async () => {
-      const r = await window.api.createNotebook('', { title: 'Quick Reload', paper: 'blank', pageCount: 1 });
+      const r = await window.api.createNotebook('', { title: 'Quick Reload', paper: 'blank', pageCount: 3 });
       await window.__app.openNotebook(r);
       return r;
     });
@@ -753,18 +753,30 @@ if (process.argv[2] === '--chromium-driver') {
     await page.mouse.down();
     await page.mouse.move(qx + 120, qy + 40, { steps: 10 });
     await page.mouse.up();
-    const asked = page.waitForEvent('dialog', { timeout: 5000 }).then((d) => d.dismiss().then(() => d.type()), () => 'none');
-    await ed(() => setTimeout(() => location.reload(), 0));
-    const askedType = await asked;
-    await page.waitForTimeout(500);
-    await page.reload({ waitUntil: 'load' });
+    // Leave with a save running and two more pages not saved yet.
+    let askedType = 'none';
+    const onDialog = (d) => { askedType = d.type(); d.accept(); };
+    page.on('dialog', onDialog);
+    await Promise.all([
+      page.waitForEvent('load'),
+      ed(() => {
+        const e = window.__app.active;
+        e.save();
+        for (const p of e.pages.slice(1)) {
+          e.addStrokes(p.id, [{ id: `late-${p.id}`, tool: 'pen', color: '#000000', size: 2, p: [10, 10, 0.5, 50, 50, 0.5] }]);
+        }
+        location.reload();
+      }),
+    ]);
+    page.off('dialog', onDialog);
     await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
     const keptStrokes = await ed(async (r) => {
       const nb = await window.api.readNotebook(r);
-      return (await window.api.readPages(r))[nb.pages[0].id]?.strokes.length || 0;
+      const pages = await window.api.readPages(r);
+      return nb.pages.map((p) => pages[p.id]?.strokes.length || 0);
     }, lastRel);
-    check('reload: leaving right after drawing asks first and the line is saved',
-      askedType === 'beforeunload' && keptStrokes === 1, JSON.stringify({ askedType, keptStrokes }));
+    check('reload: leaving right after drawing saves every page without asking',
+      askedType === 'none' && keptStrokes.join() === '1,1,1', JSON.stringify({ askedType, keptStrokes }));
     await ed(async (r) => { await window.api.trash(r); await window.api.emptyTrash(); await window.__app.openNotebook((await window.api.list('')).notebooks[0].path); }, lastRel);
     await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
 

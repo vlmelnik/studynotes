@@ -1149,15 +1149,23 @@ export async function installWebApi(opts = {}) {
       globalThis.location.reload();
     }
   };
+  // Leaving the page: save what is still unsaved, then close the databases.
+  const onPageHide = () => {
+    platform.leave?.();
+    statePlatform?.leave?.();
+    Promise.resolve(opts.saveOnLeave?.())
+      .catch((err) => console.error('Could not save while leaving the page', err))
+      .then(cleanup);
+  };
   const dispose = () => {
     if (typeof globalThis.window.removeEventListener === 'function') {
-      globalThis.window.removeEventListener('pagehide', cleanup);
+      globalThis.window.removeEventListener('pagehide', onPageHide);
       globalThis.window.removeEventListener('pageshow', onPageShow);
     }
     cleanup();
   };
   if (typeof globalThis.window.addEventListener === 'function') {
-    globalThis.window.addEventListener('pagehide', cleanup, { once: true });
+    globalThis.window.addEventListener('pagehide', onPageHide, { once: true });
     globalThis.window.addEventListener('pageshow', onPageShow);
   }
   return { ...local, readOnly, readOnlyReason, platform, statePlatform, dispose };

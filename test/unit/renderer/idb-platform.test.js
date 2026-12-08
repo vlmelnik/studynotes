@@ -15,6 +15,7 @@ function createFakeIndexedDB() {
   let nextWriteFailure = null;
   let writeTxCount = 0;
   let lastWriteOpCount = 0;
+  let heldWrites = null; // write transactions waiting for releaseWrites()
 
   function makeReq(run) {
     const req = { result: undefined, error: null, onsuccess: null, onerror: null };
@@ -34,6 +35,16 @@ function createFakeIndexedDB() {
     failNextWrite(errOrFn) {
       nextWriteFailure = typeof errOrFn === 'function' ? errOrFn : () => errOrFn;
     },
+    // Write transactions are created but report nothing back until released,
+    // like those of a page that is already going away.
+    holdWrites() {
+      heldWrites = new Set();
+    },
+    releaseWrites() {
+      const waiting = heldWrites;
+      heldWrites = null;
+      for (const finish of waiting) finish();
+    },
     getWriteTxCount() {
       return writeTxCount;
     },
@@ -52,6 +63,7 @@ function createFakeIndexedDB() {
         databases.set(name, dbEntry);
         created = true;
       }
+      let dbClosed = false;
       const db = {
         objectStoreNames: { contains: (s) => dbEntry.stores.has(s) },
         createObjectStore(s) {
@@ -59,6 +71,7 @@ function createFakeIndexedDB() {
           return {};
         },
         transaction(names, mode = 'readonly') {
+          if (dbClosed) throw Object.assign(new Error('The database connection is closing.'), { name: 'InvalidStateError' });
           const storeList = Array.isArray(names) ? names : [names];
           const isWrite = mode === 'readwrite';
           if (isWrite) writeTxCount++;
@@ -87,6 +100,7 @@ function createFakeIndexedDB() {
           };
           const finishSoon = () => {
             queueMicrotask(() => {
+              if (isWrite && heldWrites) { heldWrites.add(finishSoon); return; }
               if (!completed && !aborted && pending === 0) {
                 completed = true;
                 if (failSpec && !failSpec.syncThrow) {
@@ -156,7 +170,7 @@ function createFakeIndexedDB() {
           finishSoon();
           return tx;
         },
-        close() {},
+        close() { dbClosed = true; },
       };
 
       const req = { result: db, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
@@ -643,4 +657,104 @@ contract('idb-platform', async () => {
     locks: createFakeLocks(),
   });
   return { platform, cleanup: () => platform.close() };
+});
+
+// Everything that can still run on a page that is going away has run.
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('idb-platform: after leave(), writes do not wait for commit events and close() comes after the queued ones', async () => {
+  const { openIndexedDbPlatform } = await loadIdbPlatform();
+  const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
+  const p1 = await openIndexedDbPlatform({ dbName: 'leave', indexedDB, locks });
+  indexedDB.resetWriteTxCount();
+  indexedDB.holdWrites();
+  const inFlight = p1.fs.writeAtomic('a.txt', '1');
+  const queued = p1.fs.writeAtomic('b.txt', '2');
+  await settle();
+  assert.equal(indexedDB.getWriteTxCount(), 1, 'normally one write at a time');
+
+  p1.leave();
+  const chain = inFlight.then(() => p1.fs.writeAtomic('c.txt', '3'));
+  const closing = chain.then(() => p1.close());
+  await Promise.all([queued, closing]);
+  assert.equal(indexedDB.getWriteTxCount(), 3);
+
+  indexedDB.releaseWrites();
+  const p2 = await openIndexedDbPlatform({ dbName: 'leave', indexedDB, locks });
+  assert.equal(p2.readOnly, false, 'the writer lock was released');
+  assert.deepEqual(await Promise.all(['a.txt', 'b.txt', 'c.txt'].map((f) => p2.fs.readText(f))), ['1', '2', '3']);
+  await p2.close();
+
+  // close() straight after leave(): what was already asked for is still written.
+  const p3 = await openIndexedDbPlatform({ dbName: 'leave', indexedDB, locks });
+  indexedDB.holdWrites();
+  const writes = [p3.fs.writeAtomic('d.txt', '4'), p3.fs.writeAtomic('e.txt', '5')];
+  p3.leave();
+  await Promise.all([...writes, p3.close()]);
+  await assert.rejects(p3.fs.writeAtomic('f.txt', '6'), { code: 'ECLOSED' });
+  indexedDB.releaseWrites();
+});
+
+test('installWebApi: an edit followed at once by a reload is saved, with a save in flight, and nothing is logged', async () => {
+  const { openIndexedDbPlatform } = await loadIdbPlatform();
+  const { installWebApi } = await import('../../../src/renderer/api-local.js');
+  const { flushAppWork } = await import('../../../src/renderer/android-bridge.js');
+  const indexedDB = createFakeIndexedDB();
+  const locks = createFakeLocks();
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  const prevError = console.error;
+  const logged = [];
+  globalThis.window = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  let installed;
+  try {
+    let app = null;
+    installed = await installWebApi({
+      indexedDB,
+      locks,
+      blobUrlApi: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
+      saveOnLeave: () => flushAppWork(app),
+    });
+    const { api } = installed;
+    const rel = await api.createNotebook('', { title: 'Leave', paper: 'blank', pageCount: 2 });
+    const nb = await api.readNotebook(rel);
+    const [one, two] = nb.pages.map((page) => page.id);
+    const drawing = (id) => ({ strokes: [{ id, tool: 'pen', color: '#000000', size: 2, p: [1, 1, 0.5, 9, 9, 0.5] }] });
+
+    console.error = (...a) => logged.push(a.map(String).join(' '));
+    indexedDB.resetWriteTxCount();
+    indexedDB.holdWrites();
+    const autosave = api.writePage(rel, one, drawing('first'));
+    // What Editor.flush() does: wait for the running save, then write the rest.
+    app = {
+      editors: [{ editor: { async flush() {
+        await autosave;
+        await api.writePage(rel, two, drawing('second'));
+        await api.writeNotebook(rel, { ...nb, title: 'Renamed just before leaving' });
+      } } }],
+    };
+    await settle();
+    listeners.get('pagehide')({ persisted: false });
+    await settle();
+    assert.equal(indexedDB.getWriteTxCount(), 3, 'every write started before the page is gone');
+    assert.deepEqual(logged, []);
+    await assert.rejects(installed.platform.fs.writeAtomic('late.txt', 'x'), { code: 'ECLOSED' }, 'the database is closed after the save');
+
+    indexedDB.releaseWrites();
+    const reloaded = await openIndexedDbPlatform({ indexedDB, locks });
+    const library = new Library(reloaded, '');
+    assert.equal((await library.readPage(rel, one)).strokes.length, 1);
+    assert.equal((await library.readPage(rel, two)).strokes.length, 1);
+    assert.equal((await library.readNotebook(rel)).title, 'Renamed just before leaving');
+    await reloaded.close();
+  } finally {
+    console.error = prevError;
+    if (installed) installed.dispose();
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });

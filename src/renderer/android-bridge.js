@@ -126,7 +126,8 @@ export function createCapacitorShareHandler({
 
 /**
  * Flush all open editors and any pending debounced settings write.
- * Rejects if any save fails so callers can retry or warn the user.
+ * Rejects if any save fails so callers can retry or warn the user, but only
+ * after the other saves have finished.
  */
 export async function flushAppWork(app) {
   if (!app) return;
@@ -145,16 +146,17 @@ export async function flushAppWork(app) {
       jobs.push(Promise.resolve(app.saveSettings.flush()));
     }
   }
-  if (jobs.length) await Promise.all(jobs);
+  const failed = (await Promise.allSettled(jobs)).find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 /**
  * Flush unsaved work whenever the app goes to background (@capacitor/app
  * `pause` on Android) or the document becomes hidden (`visibilitychange`).
  *
- * In a browser, closing or reloading the tab right after a change is too late
- * for that: the database closes with the page before the write starts. So
- * `beforeunload` saves at once and asks the browser to confirm leaving.
+ * In a browser, closing or reloading the tab right after a change is saved on
+ * `pagehide` (installWebApi's `saveOnLeave`). `beforeunload` starts that save
+ * early and asks to confirm leaving only when a save has already failed.
  */
 export async function installLifecycleFlush({
   App = null,
@@ -177,10 +179,10 @@ export async function installLifecycleFlush({
     doc.addEventListener('visibilitychange', onVis);
   }
   const onBeforeUnload = (e) => {
-    const unsaved = (getApp()?.editors || []).some(({ editor }) =>
-      ['dirty', 'saving', 'error'].includes(editor?.saveEl?.dataset.state));
-    if (!unsaved) return;
+    const states = (getApp()?.editors || []).map(({ editor }) => editor?.saveEl?.dataset.state);
+    if (!states.some((s) => ['dirty', 'saving', 'error'].includes(s))) return;
     runFlush();
+    if (!states.includes('error')) return;
     e.preventDefault();
     e.returnValue = '';
   };
