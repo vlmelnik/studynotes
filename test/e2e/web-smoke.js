@@ -379,6 +379,9 @@ if (process.argv[2] === '--chromium-driver') {
       await page.waitForSelector('.modal-backdrop', { state: 'detached', timeout: 10000 });
     }
     check('boot: web app loads in Chromium and accepts agreement', showedAgreement);
+    const fresh = await ed(() => ({ smoothInk: window.__app.settings.smoothInk, sidebarHidden: window.__app.settings.sidebarHidden }));
+    check('settings: a new user has smooth handwriting on and the page list shown on a wide screen',
+      fresh.smoothInk === true && fresh.sidebarHidden === false, JSON.stringify(fresh));
 
     const bootInfo = await ed(() => ({
       caps: window.__app.info.capabilities,
