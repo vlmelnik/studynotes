@@ -14,6 +14,9 @@ const CAPABILITY_KEYS = Object.freeze([
   'driveSync',
   'backups',
   'chooseLibraryFolder',
+  'reader',
+  'study',
+  'stickers',
 ]);
 
 /** Desktop capabilities: everything on, with windowsInk tied to Windows. */
@@ -29,6 +32,9 @@ function desktopCapabilities(platform) {
     driveSync: true,
     backups: true,
     chooseLibraryFolder: true,
+    reader: true,
+    study: true,
+    stickers: true,
   };
 }
 

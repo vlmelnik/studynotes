@@ -1166,6 +1166,25 @@ if (process.argv[2] === '--chromium-driver') {
       JSON.stringify(mountRollback)
     );
 
+    // ---------- 8e. Desktop-only tools are not offered ----------
+    await ed((r) => window.__app.openNotebook(r), rel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+    const offered = [];
+    for (const title of ['More', 'Insert picture, table']) {
+      await page.locator(`.topbar button[title*="${title}"]`).first().click();
+      offered.push(...await page.locator('.menu .menu-item').allTextContents());
+      await page.keyboard.press('Escape');
+    }
+    await page.keyboard.press('Control+e');
+    await page.waitForTimeout(200);
+    const dead = offered.filter((t) => /Reader:|PDF window|Study session|stickers/i.test(t));
+    const stickerButton = await page.locator('.topbar button[title="Stickers"]').count();
+    const rawError = await page.locator('.toast', { hasText: 'not supported' }).count();
+    check('desktop-only: no PDF window, study session or stickers in the browser',
+      offered.length > 5 && dead.length === 0 && stickerButton === 0 && rawError === 0,
+      JSON.stringify({ dead, stickerButton, rawError }));
+    await ed(() => window.__app.closeEditor(window.__app.active));
+
     // ---------- 8d. Phone width: every library button can be reached ----------
     await page.setViewportSize({ width: 390, height: 844 });
     await ed(() => window.__app.showLibrary());

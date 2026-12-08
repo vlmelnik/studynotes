@@ -669,7 +669,7 @@ export class Editor {
         iconButton('addPage', 'Add a page after this one (same style)', () => this.addPageSameStyle(), 'bar-btn'),
         h('button', { class: 'bar-btn split-arrow', title: 'Choose page style / position', html: icon('chevronDown', 14), onclick: (e) => this.addPageMenu(e.currentTarget) })), 4, 'Add a page…', 'addPage', () => this.addPageMenu(this.moreBtn), true),
       this.isBoard ? null : opt(this.micBtn, 1.5, 'Dictate', 'mic', () => this.micBtn.click(), true),
-      opt(this.stickerBtn, 1.4, 'Stickers', 'sticker', () => stickerPanel(this, this.moreBtn || this.stickerBtn), true),
+      this.app.hasCap('stickers') ? opt(this.stickerBtn, 1.4, 'Stickers', 'sticker', () => stickerPanel(this, this.moreBtn || this.stickerBtn), true) : null,
       this.isBoard ? null : opt(this.aiBtn = iconButton('ai', 'AI assistant', () => this.aiPanel.toggle(), 'bar-btn ai-btn'), 7, 'AI assistant', 'ai', () => this.aiPanel.toggle()),
       this.isBoard ? null : opt(iconButton('scanText', 'Make the text of this page editable (scans, photos, PDFs)', () => this.makePageEditable(this.viewer.currentIndex), 'bar-btn scan-text'), 2, 'Make text editable', 'scanText', () => this.makePageEditable(this.viewer.currentIndex), true),
       this.isBoard ? null : opt(iconButton('pageDelete', 'Delete this page (Ctrl+Z brings it back)', () => this.deletePage(this.viewer.currentIndex), 'bar-btn page-del'), 1, 'Delete this page', 'pageDelete', () => this.deletePage(this.viewer.currentIndex), true),
@@ -1290,8 +1290,8 @@ export class Editor {
       { label: 'Picture…', icon: 'image', onClick: () => this.insertPictureDialog() },
       { label: 'Table…', icon: 'table', onClick: () => this.insertTableDialog() },
       ...(this.app.hasCap('fillSign') ? [{ label: 'Signature…', icon: 'signature', onClick: () => signatureDialog(this) }] : []),
-      { label: 'Telegram stickers…', icon: 'sticker', onClick: () => stickerPanel(this, this.stickerBtn.isConnected && this.stickerBtn.offsetParent ? this.stickerBtn : anchor) },
-      { label: 'PDF window…', icon: 'pageLandscape', shortcut: binding(this.settings.keys, 'pdf'), onClick: () => openPdfWindow(this) },
+      ...(this.app.hasCap('stickers') ? [{ label: 'Telegram stickers…', icon: 'sticker', onClick: () => stickerPanel(this, this.stickerBtn.isConnected && this.stickerBtn.offsetParent ? this.stickerBtn : anchor) }] : []),
+      ...(this.app.hasCap('reader') ? [{ label: 'PDF window…', icon: 'pageLandscape', shortcut: binding(this.settings.keys, 'pdf'), onClick: () => openPdfWindow(this) }] : []),
       { label: 'Pages from a PDF…', icon: 'importPdf', onClick: () => this.insertPdfDialog() },
       'sep',
       { label: 'Paste (Ctrl+V)', icon: 'copy', onClick: () => this.pasteFromSystem() },
@@ -1434,7 +1434,7 @@ export class Editor {
       ...extensions.menuItems('view', Object.freeze({ notebook: this.rel, pageIndex: this.viewer.currentIndex }), this),
       'sep',
       ...(this.isBoard ? [] : readerMenuItems(this)),
-      ...(this.isBoard ? [] : [{ label: 'Study session…', icon: 'ai', shortcut: binding(s.keys, 'study'), onClick: () => startStudy(this) }]),
+      ...(this.isBoard || !this.app.hasCap('study') ? [] : [{ label: 'Study session…', icon: 'ai', shortcut: binding(s.keys, 'study'), onClick: () => startStudy(this) }]),
       'sep',
       { label: 'Keyboard shortcuts', icon: 'more', onClick: () => this.app.showShortcuts() },
       { label: 'Settings', icon: 'settings', onClick: () => this.app.showSettings() },
@@ -1640,8 +1640,8 @@ export class Editor {
     if (Object.hasOwn(toolBindings, command)) return this.setTool(command), true;
     if (!this.isBoard && command) {
       if (e.repeat) return true;
-      if (command === 'pdf') return openPdfWindow(this), true;
-      if (command === 'study') return startStudy(this), true;
+      if (command === 'pdf' && this.app.hasCap('reader')) return openPdfWindow(this), true;
+      if (command === 'study' && this.app.hasCap('study')) return startStudy(this), true;
       if (command === 'ai') return this.aiPanel.toggle(), true;
       if (command === 'liveInk') return this.liveInk.toggle(), true;
     }

@@ -36,7 +36,7 @@ export function shortcutTable(app, editable = false) {
   };
   const refresh = () => {
     table.replaceChildren(...Object.entries(commands)
-      .filter(([command]) => command !== 'liveInk' || app.hasCap('inkToText'))
+      .filter(([command]) => { const cap = { liveInk: 'inkToText', pdf: 'reader', study: 'study' }[command]; return !cap || app.hasCap(cap); })
       .map(([command, [def, label, special]]) => {
       const current = binding(app.settings.keys, command);
       const name = h('td', {}, label, special ? h('span', { class: 'shortcut-badge' }, 'StudyNotes') : null);
