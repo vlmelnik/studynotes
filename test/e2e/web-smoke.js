@@ -1166,6 +1166,28 @@ if (process.argv[2] === '--chromium-driver') {
       JSON.stringify(mountRollback)
     );
 
+    // ---------- 8d. Phone width: every library button can be reached ----------
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ed(() => window.__app.showLibrary());
+    await page.waitForTimeout(300);
+    const outside = await ed(() => [...document.querySelectorAll('.lib-actions > *')]
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.width < 1 || r.left < 0 || r.right > innerWidth; })
+      .map((el) => el.title || el.textContent || el.placeholder));
+    check('phone: no library button or field is off the screen', outside.length === 0, JSON.stringify(outside));
+    await ed((r) => window.__app.openNotebook(r), rel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+    await page.waitForTimeout(500);
+    const overlaps = await ed(() => {
+      const boxes = [...window.__app.active.topbar.querySelectorAll('button')]
+        .filter((b) => b.offsetParent && b.getBoundingClientRect().width > 0 && !b.classList.contains('split-arrow'))
+        .map((b) => ({ t: b.title, r: (b.closest('.split-btn') || b).getBoundingClientRect() }));
+      return boxes.flatMap((a, i) => boxes.slice(i + 1)
+        .filter((b) => Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 1)
+        .map((b) => `${a.t} / ${b.t}`));
+    });
+    check('phone: the toolbar scrolls sideways, no buttons on top of each other', overlaps.length === 0, JSON.stringify(overlaps));
+    await page.setViewportSize({ width: 1280, height: 860 });
+
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
 
