@@ -226,6 +226,13 @@ function beadOutline(st, factor = 1, live = false) {
     const b1 = bandPiece(ext(q[0], back(0, 1)), q[0]), b2 = bandPiece(q[n - 1], ext(q[n - 1], back(n - 1, -1)));
     if (b1) polys.push(b1);
     if (b2) polys.push(b2);
+    // The cap's direction differs a little from the last stretch's: fill the
+    // wedge between their edges, otherwise a thin slit shows at the end.
+    for (const [c, [ux, uy], e] of [[q[0], dir[0], ext(q[0], back(0, 1))], [q[n - 1], dir[n - 2], ext(q[n - 1], back(n - 1, -1))]]) {
+      const way = c === q[0] ? -1 : 1, L = Math.hypot(e[0] - c[0], e[1] - c[1]) || 1;
+      const vx = (way * (e[0] - c[0])) / L, vy = (way * (e[1] - c[1])) / L, r = c[2];
+      for (const s of [r, -r]) polys.push(ccw([[c[0], c[1]], [c[0] - uy * s, c[1] + ux * s], [c[0] - vy * s, c[1] + vx * s]]));
+    }
   }
   polys.multi = true;
   return polys;

@@ -77,3 +77,32 @@ test('notebooks drawn before speed width look as before (highlighter, marker and
     assert.ok(Math.abs(hi - lo) < 0.01, `old ${ps} keeps one width: ${hi} vs ${lo}`);
   }
 });
+
+test('the square end of a highlighter joins the line without a slit', () => {
+  const ink = require('../../../src/shared/ink');
+  const p = [];
+  for (let i = 0; i <= 40; i++) p.push(20 + i * 3, 40 + Math.sin(i / 8) * 5, 0.5);
+  const st = { t: 'hl', c: '#ff0', s: 30, p, np: 1 };
+  const inside = (poly, x, y) => {
+    if (poly.circle) return Math.hypot(x - poly.circle[0], y - poly.circle[1]) <= poly.circle[2];
+    let on = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) on = !on;
+    }
+    return on;
+  };
+  const outline = ink.getOutline(st);
+  const n = p.length;
+  // both ends: every point across the line, just either side of the end point, is inked
+  for (const [end, near] of [[0, 3], [n - 3, n - 6]]) {
+    const dx = p[end] - p[near], dy = p[end + 1] - p[near + 1], L = Math.hypot(dx, dy);
+    const ux = dx / L, uy = dy / L;
+    for (let across = -13.5; across <= 13.5; across += 0.5) {
+      for (const along of [-0.3, 0.3]) {
+        const x = p[end] + ux * along - uy * across, y = p[end + 1] + uy * along + ux * across;
+        assert.ok(outline.some((poly) => inside(poly, x, y)), `hole at end ${end}, across ${across}, along ${along}`);
+      }
+    }
+  }
+});
