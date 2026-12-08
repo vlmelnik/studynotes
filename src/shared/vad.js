@@ -12,7 +12,7 @@ const MAX_FLOOR = 0.02; // upper bound for the noise floor
 const PRE_ROLL = 8; // blocks (~0.25 s) kept before a phrase, so soft word onsets are not cut
 
 /**
- * phrases({ rate, pause, max, min }) → { push(frame) → { level, speaking, done: [Float32Array] }, notSpeech(phrase), flush() → Float32Array|null }
+ * phrases({ rate, pause, max, min }) → { push(frame) → { level, speaking, done: [Float32Array] }, notSpeech(phrase), partial() → { key, length, quiet, samples() }|null, flush() → Float32Array|null }
  * pause: seconds of quiet that end a phrase; max: longest phrase; min: shorter sounds are dropped.
  */
 function phrases({ rate = 16000, pause = PAUSE, max = MAX_PHRASE, min = 0.2 } = {}) {
@@ -92,6 +92,12 @@ function phrases({ rate = 16000, pause = PAUSE, max = MAX_PHRASE, min = 0.2 } = 
       if (!levels.length) return;
       levels.sort((a, b) => a - b);
       noise = Math.max(noise, Math.min(MAX_FLOOR, levels[Math.floor(levels.length * 0.1)]));
+    },
+    // The phrase being spoken (with its pre-roll), or null – for the text shown
+    // while speaking. samples() joins the audio only when it is asked for.
+    partial() {
+      const blocks = cur;
+      return blocks.length ? { key: blocks[0], length: len, quiet, samples: () => concat(blocks.map((b) => b.samples)) } : null;
     },
     flush() {
       if (cur.length && rest.length) cur.push({ samples: rest, level: rms(rest), loud: false });

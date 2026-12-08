@@ -84,19 +84,21 @@ class Speech {
    * languages: what the recording may be in (more than one: detected, with a
    * lean towards `previous`); without it `language` is used.
    * terms: words from the notebook, a spelling hint for phrases up to 30 s.
+   * live: a pass over a phrase still being spoken; aborted() stops it.
    */
-  async transcribe(samples, { model = DEFAULT_MODEL, language = 'german', languages, previous, terms, detail } = {}, progress = () => {}) {
+  async transcribe(samples, { model = DEFAULT_MODEL, language = 'german', languages, previous, terms, detail, live, aborted } = {}, progress = () => {}) {
     if (!(samples instanceof Float32Array) || !samples.length) throw new Error('No audio.');
     if (samples.length / 16000 > MAX_SECONDS) throw new Error('The recording is longer than 2 hours.');
     if (!MODELS[model]) throw new Error('Unknown model');
     const allowed = MODELS[model].multilingual && Array.isArray(languages) ? [...new Set(languages.filter((l) => LANGUAGES.includes(l)))] : [];
     let lang = resolveLanguage(model, allowed[0] || language);
     const asr = this.fake ? null : await this.load(model, progress);
+    if (aborted?.()) throw new Error('Stale live pass');
     const seconds = samples.length / 16000;
     let text;
-    const onePassLangs = allowed.length > 1 ? allowed : (MODELS[model].multilingual && termPrompt(terms) ? [lang] : null);
+    const onePassLangs = allowed.length > 1 ? allowed : (MODELS[model].multilingual && (live || termPrompt(terms)) ? [lang] : null);
     if (onePassLangs && !this.fake && samples.length <= WINDOW && canSteer(asr.model?.generation_config)) {
-      ({ text, language: lang } = await onePass(asr, samples, onePassLangs, previous, terms));
+      ({ text, language: lang } = await onePass(asr, samples, onePassLangs, previous, terms, aborted));
     } else {
       if (allowed.length > 1) lang = pickLanguage(this.fake ? {} : await languageScores(asr, samples), allowed, previous, seconds);
       if (this.fake) text = `fake transcript: ${seconds.toFixed(1)} s, ${lang}, ${model}`;
@@ -124,7 +126,7 @@ const canSteer = (c) => !!(c?.lang_to_id && c.task_to_id && c.decoder_start_toke
 // implemented) – except where Whisper hears no speech: there it would recite
 // them or repeat itself. generate() itself only sees <|startoftranscript|> and
 // the text, so the prompt cannot come out with it.
-async function onePass(asr, samples, allowed, previous, terms) {
+async function onePass(asr, samples, allowed, previous, terms, aborted) {
   const { Tensor } = require('@huggingface/transformers');
   const config = asr.model.generation_config;
   const start = config.decoder_start_token_id;
@@ -137,6 +139,7 @@ async function onePass(asr, samples, allowed, previous, terms) {
   let language;
   const model = Object.create(asr.model); // for this call only; the loaded model stays as it is
   model.forward = async (inputs) => {
+    if (aborted?.()) throw new Error('Stale live pass'); // called once per token
     if (language) return asr.model.forward(inputs);
     const alone = await asr.model.forward(inputs);
     const logits = alone.logits.slice(null, -1, null).to('float32')[0].data;

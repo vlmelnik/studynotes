@@ -1,6 +1,8 @@
 // Dictation: the microphone, cut into phrases at the pauses, each phrase
 // turned into text on this computer (Whisper, src/main/speech.js) while you
 // keep talking – text comes phrase by phrase, about a second after each pause.
+// Meanwhile the phrase being spoken can show as provisional words
+// (src/shared/live-dictation.js).
 // The popover under a mic button picks the language and the model and
 // downloads the model the first time.
 import { dropdown, h, toast } from './ui.js';
@@ -9,6 +11,9 @@ import { t as tr } from './i18n.js';
 import { speechSettings, withProgress } from './speech.js';
 import { formatApproxSize, isNoise, languageChoice, dictationLanguages, LANGUAGE_NAMES } from '../shared/speech-models.js';
 import { createDictationCutter, createVadClient } from './vad-client.js';
+import liveMod from '../shared/live-dictation.js';
+
+const { livePasses } = liveMod;
 
 const sharedVad = createVadClient();
 
@@ -23,18 +28,27 @@ class Dictation {
   get on() { return !!this.session?.on; }
   get vadMode() { return this.session?.cut?.mode || null; }
 
-  async start({ settings, pro, terms, onText, onState = () => {} }) {
+  // onLive(text): where the words of the phrase being spoken are shown; '' removes them.
+  async start({ settings, pro, terms, onText, onLive, onState = () => {} }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
     const session = this.session = { cfg, languages: dictationLanguages(settings), terms, onText, onState, queue: Promise.resolve() };
+    if (onLive && cfg.live !== false) {
+      session.live = livePasses({
+        show: onLive,
+        recognise: (samples, language) => window.api.speechTranscribe(samples, {
+          model: cfg.model, languages: language ? [language] : session.languages, previous: session.language, terms: session.terms, detail: true, live: true,
+        }),
+      });
+    }
     // Start loading/resetting Silero VAD in parallel with microphone startup so
     // it is usually ready before the first audio frame arrives; falls back to
     // the energy cutter until ready or if loading fails.
     const cut = session.cut = createDictationCutter({
       rate: 16000,
       vadClient: sharedVad,
-      onDone: (seg) => { if (!session.discard) this.transcribe(session, seg); },
+      onDone: (seg) => { if (!session.discard) this.transcribe(session, seg, session.live?.phraseEnd()); },
       onState: (st) => { if (!session.discard) onState(st); },
     });
     try {
@@ -52,6 +66,7 @@ class Dictation {
       proc.onaudioprocess = (e) => {
         const frame = new Float32Array(e.inputBuffer.getChannelData(0));
         cut.push(frame);
+        session.live?.next(cut.partial());
       };
       src.connect(proc);
       proc.connect(session.ctx.destination);
@@ -67,7 +82,8 @@ class Dictation {
     return true;
   }
 
-  transcribe(session, samples) {
+  // settle(): removes the provisional words once the final ones are in
+  transcribe(session, samples, settle) {
     const { cfg, onText, onState } = session;
     session.queue = session.queue.then(async () => {
       if (session.discard) return;
@@ -84,6 +100,7 @@ class Dictation {
       } catch (err) {
         if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
       } finally {
+        settle?.();
         if (!session.discard) onState({ busy: false });
       }
     });
@@ -95,6 +112,7 @@ class Dictation {
     if (discard) {
       session.discard = true;
       session.cut?.discard();
+      session.live?.cancel();
     }
     if (!session.on) return;
     session.on = false;
@@ -108,6 +126,7 @@ class Dictation {
     try {
       if (!session.discard) await session.queue;
     } finally {
+      session.live?.cancel();
       this.session = null;
       session.onState({ on: false, busy: false });
     }
@@ -118,7 +137,8 @@ export const dictation = new Dictation();
 
 /**
  * A mic button: a click starts dictation (after the setup popover the first
- * time); a click while dictating stops it. target() gives { insert(text) }.
+ * time); a click while dictating stops it. target() gives { insert(text) } and,
+ * where words can be shown while speaking, provisional(text).
  */
 export function micButton(app, { target, className = 'icon-btn', size = 18 } = {}) {
   const btn = h('button', { class: `${className} mic-btn`, title: tr('Dictate (speech to text)'), 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
@@ -134,6 +154,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
       const started = await dictation.start({
         settings: app.settings, pro: app.hasPro(), terms: app.active?.dictationTerms(),
         onText: (text) => t.insert(text),
+        onLive: t.provisional,
         onState: (st) => {
           if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); }
           if ('level' in st) btn.style.setProperty('--level', String(Math.min(1, st.level * 12)));
@@ -169,6 +190,7 @@ async function setup(app, anchor, force = false) {
     });
     const options = [['auto', 'Automatic'], ...info.languages.map((l) => [l, LANGUAGE_NAMES[l] || l])];
     const lang = dropdown('Language of the recordings', options, selectedLang, (v) => { selectedLang = v; });
+    const live = h('input', { type: 'checkbox', checked: sp.live !== false });
     const go = h('button', { class: 'btn btn-primary small' }, st.downloaded ? 'Start' : 'Download and start');
     const applyState = (cur) => {
       const meta = info.details && info.details[selectedModel];
@@ -189,6 +211,7 @@ async function setup(app, anchor, force = false) {
     go.onclick = async () => {
       sp.model = selectedModel; sp.enabled = true;
       sp.fixedLanguage = selectedLang;
+      sp.live = live.checked;
       if (selectedLang !== 'auto') sp.language = selectedLang; // also read by older versions
       app.saveSettings();
       const now = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
@@ -202,6 +225,7 @@ async function setup(app, anchor, force = false) {
       h('b', {}, 'Dictation'),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), lang),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), model),
+      h('label', { class: 'check' }, live, h('span', {}, 'Show text while speaking')),
       line, h('div', { class: 'row' }, go));
     document.body.append(pop);
     const pw = pop.offsetWidth, ph = pop.offsetHeight;

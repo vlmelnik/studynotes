@@ -259,3 +259,51 @@ test('speech-proc: ends an idle child (frees the model) and says why a child die
   await assert.rejects(p, /stopped unexpectedly \(exit code 3221225477\)/);
   client.stop();
 });
+
+// a recogniser whose transcriptions finish when the test says so
+function slowSpeech(runs) {
+  return () => ({
+    transcribe(samples, opts) {
+      const run = { opts, ...deferred() };
+      runs.push(run);
+      return run.promise;
+    },
+  });
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('speech-proc: a final transcription tells the running live pass to stop and does not wait for it', async () => {
+  const runs = [];
+  const { fork } = makeHarness(slowSpeech(runs));
+  const client = new SpeechClient('dir', { fork, idleMs: 0 });
+  const live = client.transcribe(new Float32Array(8), { live: true, detail: true });
+  await settle();
+  assert.strictEqual(runs[0].opts.aborted(), false);
+  const final = client.transcribe(new Float32Array(16), { detail: true });
+  await settle();
+  assert.strictEqual(runs.length, 2, 'the final pass is running at once');
+  assert.strictEqual(runs[0].opts.aborted(), true);
+  assert.strictEqual(runs[1].opts.aborted, undefined);
+  runs[0].reject(new Error('aborted'));
+  assert.deepStrictEqual(await live, { text: '', stale: true });
+  runs[1].resolve({ text: 'final', language: 'german' });
+  assert.deepStrictEqual(await final, { text: 'final', language: 'german' });
+  client.stop();
+});
+
+test('speech-proc: a live pass is dropped while another transcription runs; a real error still arrives', async () => {
+  const runs = [];
+  const { fork } = makeHarness(slowSpeech(runs));
+  const client = new SpeechClient('dir', { fork, idleMs: 0 });
+  const final = client.transcribe(new Float32Array(16), { detail: true });
+  await settle();
+  assert.deepStrictEqual(await client.transcribe(new Float32Array(8), { live: true, detail: true }), { text: '', stale: true });
+  assert.strictEqual(runs.length, 1);
+  runs[0].resolve({ text: 'final' });
+  await final;
+  const broken = client.transcribe(new Float32Array(8), { live: true, detail: true });
+  await settle();
+  runs[1].reject(new Error('Unknown model'));
+  await assert.rejects(broken, /Unknown model/);
+  client.stop();
+});

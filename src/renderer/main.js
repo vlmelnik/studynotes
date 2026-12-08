@@ -1056,6 +1056,8 @@ class App {
     const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
     const spModel = dropdown('Speech model', [], '', (v) => { sp.model = v; this.saveSettings(); spRefresh(); });
     const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.fixedLanguage = v; if (v !== 'auto') sp.language = v; this.saveSettings(); });
+    const spLive = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sp.live !== false, onchange: (e) => { sp.live = e.target.checked; this.saveSettings(); } }),
+      h('span', {}, 'Show text while speaking', h('small', {}, 'Dictated words appear in the text box as you talk and are corrected at each pause.')));
     const spBtn = h('button', { class: 'btn small', hidden: true }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
     const spOthers = h('div', { class: 'sp-others', hidden: true });
@@ -1131,7 +1133,7 @@ class App {
         settings: [
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), spModel),
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), spLang),
-          spLangNote,
+          spLangNote, spLive,
           h('div', { class: 'row wrap' }, spBtn, spDel), spLine, spOthers,
         ],
       }),

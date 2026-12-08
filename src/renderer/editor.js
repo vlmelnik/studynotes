@@ -24,6 +24,8 @@ import { fitToolbar } from '../shared/toolbar-fit.js';
 import { extensions } from './extensions.js';
 import { AiPanel } from './ai-panel.js';
 import { micButton } from './dictation.js';
+import { showProvisional } from './dictation-ghost.js';
+import liveMod from '../shared/live-dictation.js';
 import { notebookTerms } from '../shared/notebook-terms.js';
 import { stickerPanel } from './stickers.js';
 import { LiveInk } from './live-ink.js';
@@ -951,11 +953,13 @@ export class Editor {
       this.addText(page.id, t);
       ref = { pageId: page.id, id: t.id };
     }
+    const find = () => { const v = this.viewer.viewById(ref.pageId); return v && v.el.querySelector(`.textbox[data-id="${ref.id}"]`); };
     return {
+      provisional: (text) => { const el = find(); if (el) showProvisional(el, text); },
       insert: (text) => {
-        const find = () => { const v = this.viewer.viewById(ref.pageId); return v && v.el.querySelector(`.textbox[data-id="${ref.id}"]`); };
         let el = find();
         if (!el) return;
+        showProvisional(el, '');
         if (el.getAttribute('contenteditable') !== 'true' || document.activeElement !== el) {
           if (!this.textEdit || this.textEdit.id !== ref.id) this.editText(ref.pageId, ref.id);
           el = find();
@@ -963,8 +967,10 @@ export class Editor {
           const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
           const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
         }
-        const before = el.textContent || '';
-        document.execCommand('insertText', false, (before && !/\s$/.test(before) ? ' ' : '') + text);
+        // one undo step per phrase; what was typed since the last one is its own
+        this.checkpointTextEdit();
+        document.execCommand('insertText', false, liveMod.joinSpoken(el.textContent || '', text));
+        this.checkpointTextEdit();
       },
     };
   }

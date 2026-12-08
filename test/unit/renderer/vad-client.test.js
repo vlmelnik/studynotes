@@ -249,3 +249,20 @@ test('vad-client: no audio is lost when the Silero backlog cap switches to energ
   await cut.flush();
   assert.equal(done.reduce((n, p) => n + p.length, 0), clip.length);
 });
+
+test('vad-client: partial() reads the phrase of whichever cutter is at work', async () => {
+  const { createDictationCutter } = await loadVadClient();
+  const energy = createDictationCutter({ rate: R });
+  assert.equal(energy.partial(), null);
+  for (let i = 0; i < 8; i++) energy.push(makeTone(F / R));
+  assert.ok(energy.partial().length > R);
+  energy.discard();
+  assert.equal(energy.partial(), null);
+
+  const silero = createDictationCutter({ rate: R, vadClient: { prepare: async () => true, score: async (s) => new Float32Array(s.length / 512).fill(0.9) } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(silero.mode, 'silero');
+  for (let i = 0; i < 8; i++) silero.push(makeTone(F / R));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(silero.partial().length, 8 * F);
+});

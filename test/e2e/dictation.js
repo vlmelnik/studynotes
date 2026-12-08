@@ -1,7 +1,8 @@
 // Dictation with the microphone (a fake microphone that plays a tone with
 // pauses, and a fake speech model): the setup popover the first time, text
 // phrase by phrase into a new text box on the page or the box being edited,
-// and into the chat input; stop with a second click.
+// and into the chat input; stop with a second click. Then, with long phrases,
+// the text that shows while speaking: provisional until the pause, never saved.
 // usage: xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e/dictation.js
 const path = require('path');
 const fs = require('fs');
@@ -10,10 +11,10 @@ const { check, errors, finish } = require('./harness/report');
 const { launch } = require('./harness/app');
 const { chooseDropdown } = require('./harness/page');
 
-function wav(file) {
-  // 1.5 s speech-like formant voice, 1.5 s quiet (the fake microphone plays it in a loop;
+function wav(file, speech = 1.5, quiet = 1.5) {
+  // by default 1.5 s speech-like formant voice, 1.5 s quiet (the fake microphone plays it in a loop;
   // pure sine tones are rejected by Silero VAD, whereas formant-filtered glottal pulses trigger it)
-  const sr = 16000, voiced = Math.round(sr * 1.5), n = sr * 3, b = Buffer.alloc(44 + n * 2);
+  const sr = 16000, voiced = Math.round(sr * speech), n = voiced + Math.round(sr * quiet), b = Buffer.alloc(44 + n * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
   b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
   const vowels = [
@@ -54,6 +55,137 @@ function wav(file) {
   const scale = 12000 / (peak || 1);
   for (let i = 0; i < voiced; i++) b.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(samples[i] * scale))), 44 + i * 2);
   fs.writeFileSync(file, b);
+}
+
+// every notebook file as it is on disk
+function onDisk(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).map((e) => (e.isDirectory() ? onDisk(path.join(dir, e.name)) : fs.readFileSync(path.join(dir, e.name), 'latin1'))).join('\n');
+}
+
+// ---- text while speaking: 5 s phrases; the live passes answer "zzprovisional words" ----
+async function whileSpeaking() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-live-'));
+  wav(path.join(tmp, 'long.wav'), 5, 2.5);
+  const { app, win, ed } = await launch({
+    tmp, env: { STUDYNOTES_SPEECH_FAKE: '1' },
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${path.join(tmp, 'long.wav')}`],
+  });
+  await win.waitForFunction(() => window.__app && document.querySelector('.library'));
+  await ed(async () => {
+    window.__app.settings.speech = { enabled: true, model: 'base' };
+    const r = await window.api.createNotebook('', { title: 'Live', paper: 'lined', pageCount: 1 });
+    await window.__app.openNotebook(r);
+  });
+  await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.said = { live: 0, final: 0, noise: false };
+    ipcMain.removeHandler('speech:transcribe');
+    ipcMain.handle('speech:transcribe', (_e, _samples, opts) => {
+      const s = globalThis.said;
+      if (opts.live) { s.live++; return { text: 'zzprovisional words', language: 'russian' }; }
+      s.final++;
+      return { text: s.noise ? '' : `final phrase ${s.final}.`, language: 'russian' };
+    });
+  });
+  const mic = win.locator('.tb-right .mic-btn');
+  const ghost = () => ed(() => document.querySelector('.dict-ghost')?.textContent ?? null);
+  const boxText = () => ed(() => document.querySelector('.textbox')?.textContent ?? null);
+  const data = () => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id).texts.map((t) => t.text); });
+  const waitGhost = () => win.waitForFunction(() => /zzprovisional/.test(document.querySelector('.dict-ghost')?.textContent || ''), null, { timeout: 25000 });
+  const waitFinal = (n) => win.waitForFunction((n) => (document.querySelector('.textbox')?.textContent || '').includes(`final phrase ${n}.`) && !document.querySelector('.dict-ghost'), n, { timeout: 25000 });
+  const stop = async () => { await mic.click(); await win.waitForFunction(() => !document.querySelector('.mic-btn.on'), null, { timeout: 15000 }); };
+
+  await mic.click();
+  await waitGhost();
+  const during = await ed(() => ({
+    ghost: document.querySelector('.dict-ghost').textContent,
+    opacity: getComputedStyle(document.querySelector('.dict-prov')).opacity,
+    box: document.querySelector('.textbox').textContent,
+    undo: window.__app.active.undoStack.length,
+  }));
+  const finalsSoFar = await app.evaluate(() => globalThis.said.final);
+  check('provisional words show during the phrase, lighter, before any final pass', during.ghost === 'zzprovisional words' && during.opacity === '0.5' && finalsSoFar === 0, JSON.stringify({ during, finalsSoFar }));
+  await ed(() => window.__app.active.save());
+  check('they are not in the text box, the undo history or the saved notebook', during.box === '' && during.undo === 0 && !onDisk(path.join(tmp, 'Library')).includes('zzprovisional'), JSON.stringify(during));
+
+  await waitFinal(1);
+  check('at the pause the final words replace them', await boxText() === 'final phrase 1.', await boxText());
+  await waitGhost();
+  check('the next phrase shows after the words already there', await ghost() === 'final phrase 1. zzprovisional words', await ghost());
+  if (process.env.E2E_SHOT) await win.screenshot({ path: process.env.E2E_SHOT });
+  await waitFinal(2);
+  await stop();
+  const both = 'final phrase 1. final phrase 2.';
+  check('after stopping, only final words', JSON.stringify(await data()) === JSON.stringify([both]) && await ghost() === null, JSON.stringify(await data()));
+
+  await win.keyboard.press('Control+z');
+  const typedUndo = await boxText();
+  await win.keyboard.press('Control+y');
+  check('Ctrl+Z in the box takes back one phrase', typedUndo === 'final phrase 1.' && await boxText() === both, JSON.stringify([typedUndo, await boxText()]));
+  const undoButton = win.getByRole('button', { name: 'Undo (Ctrl+Z)' });
+  await undoButton.click();
+  const one = await data();
+  await undoButton.click();
+  check('Undo takes back one phrase per step', JSON.stringify(one) === '["final phrase 1."]' && JSON.stringify(await data()) === '[]', JSON.stringify([one, await data()]));
+  await win.getByRole('button', { name: /^Redo/ }).click();
+
+  // into the middle of a text: the words show where they will be put
+  await ed(() => {
+    const e = window.__app.active;
+    const t = e.pageData(e.pages[0].id).texts[0];
+    e.editText(e.pages[0].id, t.id);
+    const el = document.querySelector('.textbox');
+    const r = document.createRange(); r.setStart(el.firstChild, 5); r.collapse(true);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  await app.evaluate(() => { globalThis.said.final = 6; });
+  await mic.click();
+  await waitGhost();
+  const mid = await ghost();
+  await waitFinal(7);
+  await stop();
+  check('with the caret inside a text the words show and land there', mid === 'final zzprovisional words phrase 1.' && await boxText() === 'final final phrase 7. phrase 1.', JSON.stringify([mid, await boxText()]));
+  await win.keyboard.press('Escape');
+
+  // cancelled in the middle of a phrase
+  const before = await data();
+  await mic.click();
+  await waitGhost();
+  await ed(() => window.__app.dictation.stop({ discard: true }));
+  await win.waitForFunction(() => !document.querySelector('.mic-btn.on'));
+  const left = await ghost();
+  await win.keyboard.press('Escape');
+  await ed(() => window.__app.active.save());
+  check('cancel in mid-phrase leaves nothing', left === null && JSON.stringify(await data()) === JSON.stringify(before) && !onDisk(path.join(tmp, 'Library')).includes('zzprovisional'), JSON.stringify([left, await data()]));
+
+  // the recogniser hears no words in the phrase
+  await app.evaluate(() => { globalThis.said.noise = true; globalThis.said.final = 0; });
+  await mic.click();
+  await waitGhost();
+  await win.waitForFunction(() => !document.querySelector('.dict-ghost'), null, { timeout: 25000 });
+  const heardNothing = await app.evaluate(() => globalThis.said.final);
+  await stop();
+  await win.keyboard.press('Escape');
+  check('a phrase without words takes its provisional words with it', heardNothing > 0 && JSON.stringify(await data()) === JSON.stringify(before), JSON.stringify([heardNothing, await data()]));
+
+  // switched off in the settings
+  await app.evaluate(() => { globalThis.said.noise = false; globalThis.said.live = 0; globalThis.said.final = 0; });
+  await ed(() => { window.__app.settings.speech.live = false; });
+  await mic.click();
+  await win.waitForFunction(() => [...document.querySelectorAll('.textbox')].some((el) => el.textContent === 'final phrase 1.'), null, { timeout: 25000 });
+  await stop();
+  await win.keyboard.press('Escape');
+  const lives = await app.evaluate(() => globalThis.said.live);
+  check('"Show text while speaking" off: no live passes, the text comes at the pause', lives === 0 && await ghost() === null, String(lives));
+
+  // the app closes in the middle of a phrase
+  await ed(() => { window.__app.settings.speech.live = true; });
+  await mic.click();
+  await waitGhost();
+  await app.close();
+  const disk = onDisk(path.join(tmp, 'Library'));
+  check('closing the app in mid-phrase saves no provisional words', disk.includes('final phrase') && !disk.includes('zzprovisional'));
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
 
 (async () => {
@@ -156,5 +288,6 @@ function wav(file) {
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });
+  await whileSpeaking();
   finish(errors);
 })().catch((e) => { console.error(e); process.exit(2); });
