@@ -513,3 +513,26 @@ test('defaultPickFiles enforces total maxBytes across multiple files and defers 
     else globalThis.document = prevDoc;
   }
 });
+
+test('closing the browser tab with unsaved changes saves them and asks before leaving', async () => {
+  const { installLifecycleFlush } = await loadBridge();
+  let flushed = 0;
+  const editor = { saveEl: { dataset: { state: 'saved' } }, async flush() { flushed++; } };
+  const listeners = new Map();
+  const win = { addEventListener(ev, fn) { listeners.set(ev, fn); }, removeEventListener(ev) { listeners.delete(ev); } };
+  const dispose = await installLifecycleFlush({ doc: null, win, getApp: () => ({ editors: [{ editor }] }) });
+  const leave = () => {
+    const e = { prevented: false, preventDefault() { this.prevented = true; } };
+    listeners.get('beforeunload')(e);
+    return e.prevented;
+  };
+  assert.equal(leave(), false, 'nothing unsaved: leaving is not held up');
+  assert.equal(flushed, 0);
+  for (const state of ['dirty', 'saving', 'error']) {
+    editor.saveEl.dataset.state = state;
+    assert.equal(leave(), true, state);
+  }
+  assert.equal(flushed, 3);
+  await dispose();
+  assert.equal(listeners.size, 0);
+});

@@ -151,10 +151,15 @@ export async function flushAppWork(app) {
 /**
  * Flush unsaved work whenever the app goes to background (@capacitor/app
  * `pause` on Android) or the document becomes hidden (`visibilitychange`).
+ *
+ * In a browser, closing or reloading the tab right after a change is too late
+ * for that: the database closes with the page before the write starts. So
+ * `beforeunload` saves at once and asks the browser to confirm leaving.
  */
 export async function installLifecycleFlush({
   App = null,
   doc = globalThis.document,
+  win = globalThis.window,
   getApp = () => globalThis.window && globalThis.window.__app,
   onError = (err) => console.error('Background flush failed', err),
 } = {}) {
@@ -171,10 +176,21 @@ export async function installLifecycleFlush({
   if (doc && typeof doc.addEventListener === 'function') {
     doc.addEventListener('visibilitychange', onVis);
   }
+  const onBeforeUnload = (e) => {
+    const unsaved = (getApp()?.editors || []).some(({ editor }) =>
+      ['dirty', 'saving', 'error'].includes(editor?.saveEl?.dataset.state));
+    if (!unsaved) return;
+    runFlush();
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  const guardUnload = !App && typeof win?.addEventListener === 'function';
+  if (guardUnload) win.addEventListener('beforeunload', onBeforeUnload);
   return () => {
     if (doc && typeof doc.removeEventListener === 'function') {
       doc.removeEventListener('visibilitychange', onVis);
     }
+    if (guardUnload) win.removeEventListener('beforeunload', onBeforeUnload);
     if (pauseHandle && typeof pauseHandle.remove === 'function') {
       return pauseHandle.remove();
     }

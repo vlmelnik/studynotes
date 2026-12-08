@@ -739,6 +739,35 @@ if (process.argv[2] === '--chromium-driver') {
       JSON.stringify(after.imgInfo)
     );
 
+    // ---------- 6b. Reloading right after drawing does not lose the line ----------
+    const lastRel = await ed(async () => {
+      const r = await window.api.createNotebook('', { title: 'Quick Reload', paper: 'blank', pageCount: 1 });
+      await window.__app.openNotebook(r);
+      return r;
+    });
+    await page.waitForFunction(() => window.__app.active?.rel && window.__app.active.viewer.views.size > 0);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('p');
+    const [qx, qy] = await at(ed, 100, 100);
+    await page.mouse.move(qx, qy);
+    await page.mouse.down();
+    await page.mouse.move(qx + 120, qy + 40, { steps: 10 });
+    await page.mouse.up();
+    const asked = page.waitForEvent('dialog', { timeout: 5000 }).then((d) => d.dismiss().then(() => d.type()), () => 'none');
+    await ed(() => setTimeout(() => location.reload(), 0));
+    const askedType = await asked;
+    await page.waitForTimeout(500);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+    const keptStrokes = await ed(async (r) => {
+      const nb = await window.api.readNotebook(r);
+      return (await window.api.readPages(r))[nb.pages[0].id]?.strokes.length || 0;
+    }, lastRel);
+    check('reload: leaving right after drawing asks first and the line is saved',
+      askedType === 'beforeunload' && keptStrokes === 1, JSON.stringify({ askedType, keptStrokes }));
+    await ed(async (r) => { await window.api.trash(r); await window.api.emptyTrash(); await window.__app.openNotebook((await window.api.list('')).notebooks[0].path); }, lastRel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+
     // ---------- 7. Multi-tab lock: second tab shows notice and never writes ----------
     const page2 = await context.newPage();
     page2.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
