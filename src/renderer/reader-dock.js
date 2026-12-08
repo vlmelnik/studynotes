@@ -124,6 +124,7 @@ export class ReaderDock {
 /** The ⋯ menu entry: this notebook's PDF or another one, floating or docked. */
 export function readerMenuItems(editor) {
   const app = editor.app;
+  if (!app.hasCap('reader')) return [];
   const page = editor.pages[editor.viewer.currentIndex];
   const src = page && page.kind === 'pdf' ? (page.src || 'main') : (editor.pages.find((p) => p.kind === 'pdf') || {}).src || (editor.pages.some((p) => p.kind === 'pdf') ? 'main' : null);
   const items = [];

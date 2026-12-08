@@ -742,6 +742,147 @@ if (process.argv[2] === '--chromium-driver') {
       JSON.stringify(after.imgInfo)
     );
 
+    // ---------- 6b. Reloading right after drawing does not lose anything ----------
+    const lastRel = await ed(async () => {
+      const r = await window.api.createNotebook('', { title: 'Quick Reload', paper: 'blank', pageCount: 3 });
+      await window.__app.openNotebook(r);
+      return r;
+    });
+    await page.waitForFunction(() => window.__app.active?.rel && window.__app.active.viewer.views.size > 0);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('p');
+    const [qx, qy] = await at(ed, 100, 100);
+    await page.mouse.move(qx, qy);
+    await page.mouse.down();
+    await page.mouse.move(qx + 120, qy + 40, { steps: 10 });
+    await page.mouse.up();
+    // Leave with a save running and two more pages not saved yet.
+    let askedType = 'none';
+    const onDialog = (d) => { askedType = d.type(); d.accept(); };
+    page.on('dialog', onDialog);
+    await Promise.all([
+      page.waitForEvent('load'),
+      ed(() => {
+        const e = window.__app.active;
+        e.save();
+        for (const p of e.pages.slice(1)) {
+          e.addStrokes(p.id, [{ id: `late-${p.id}`, tool: 'pen', color: '#000000', size: 2, p: [10, 10, 0.5, 50, 50, 0.5] }]);
+        }
+        location.reload();
+      }),
+    ]);
+    page.off('dialog', onDialog);
+    await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+    const keptStrokes = await ed(async (r) => {
+      const nb = await window.api.readNotebook(r);
+      const pages = await window.api.readPages(r);
+      return nb.pages.map((p) => pages[p.id]?.strokes.length || 0);
+    }, lastRel);
+    check('reload: leaving right after drawing saves every page without asking',
+      askedType === 'none' && keptStrokes.join() === '1,1,1', JSON.stringify({ askedType, keptStrokes }));
+
+    // ---------- 6c. Page operations and an open table cell survive an immediate reload ----------
+    // Runs `change` on the saved, open notebook and reloads in the same task.
+    const changeAndReload = async (change) => {
+      await ed(async (r) => {
+        await window.__app.openNotebook(r);
+        await window.__app.active.flush();
+      }, lastRel);
+      await Promise.all([page.waitForEvent('load'), ed(change)]);
+      await page.waitForFunction(() => document.querySelector('.library') && window.__app && window.__app.info, null, { timeout: 30000 });
+      return ed((r) => window.api.readNotebook(r), lastRel);
+    };
+    let stored = await changeAndReload(() => {
+      const e = window.__app.active;
+      e.insertPage(0, 'blank');
+      sessionStorage.setItem('afterPageOp', e.saveEl.dataset.state);
+      location.reload();
+    });
+    const afterPageOp = await ed(() => sessionStorage.getItem('afterPageOp'));
+    check('reload: a page added just before leaving is kept', stored.pages.length === 4, `${stored.pages.length} pages`);
+    check('save indicator: a page operation shows unsaved changes', afterPageOp === 'dirty', afterPageOp);
+
+    const [firstId, secondId] = stored.pages.map((p) => p.id);
+    stored = await changeAndReload(() => {
+      const e = window.__app.active;
+      e.toggleBookmark(0);
+      e.deletePage(1);
+      location.reload();
+    });
+    check('reload: a bookmark and a deleted page are kept',
+      stored.pages.length === 3 && stored.pages[0].id === firstId && !!stored.pages[0].bm && !stored.pages.some((p) => p.id === secondId),
+      JSON.stringify(stored.pages.map((p) => [p.id, p.bm || 0])));
+
+    await ed(async (r) => {
+      await window.__app.openNotebook(r);
+      const e = window.__app.active;
+      const table = e.makeTable([[{ t: '' }, { t: '' }]], { index: 0, x: 250, y: 250 });
+      e.tools.placeObjects(0, { items: [table] });
+      e.tools.clearSelection(true);
+    }, lastRel);
+    await page.waitForSelector('.item td[data-r="0"][data-c="0"]');
+    await changeAndReload(async () => {
+      const e = window.__app.active;
+      const pageId = e.pages[0].id;
+      e.editCell(pageId, e.pageData(pageId).items[0].id, 0, 0);
+      document.execCommand('insertText', false, 'Typed in a cell');
+      location.reload();
+    });
+    const cellText = await ed(async (r) => {
+      const nb = await window.api.readNotebook(r);
+      return (await window.api.readPages(r))[nb.pages[0].id]?.items?.[0]?.cells[0][0].t;
+    }, lastRel);
+    check('reload: text in a table cell still being edited is kept', cellText === 'Typed in a cell', JSON.stringify(cellText));
+
+    // ---------- 6d. The editor menu has no doubled or dangling dividers ----------
+    const menuShape = await ed(async (r) => {
+      await window.__app.openNotebook(r);
+      const e = window.__app.active;
+      e.moreMenu(e.el);
+      const shape = [...document.querySelector('.menu').children].map((el) => (el.classList.contains('menu-sep') ? '|' : '-')).join('');
+      document.body.click();
+      document.querySelector('.menu')?.remove();
+      return shape;
+    }, lastRel);
+    check('menu: no divider is doubled or at an end of the editor menu', menuShape.includes('|') && !/^\||\|\||\|$/.test(menuShape), menuShape);
+
+    // ---------- 6e. Real drop events import PDFs, into the library and into a notebook ----------
+    const dropPdf = await PDFDocument.create();
+    dropPdf.addPage([300, 400]);
+    const dropBytes = [...await dropPdf.save()];
+    const dropOn = (selector, name) => ed(({ selector, name, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name, { type: 'application/pdf' }));
+      const el = selector === 'viewer' ? window.__app.active.viewerHost : document.querySelector(selector);
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, { selector, name, bytes: dropBytes });
+    await dropOn('viewer', 'Dropped pages.pdf');
+    await page.locator('.modal-actions .btn-primary', { hasText: 'Insert' }).click({ timeout: 10000 }).catch(() => {});
+    const droppedIntoNotebook = await page.waitForFunction(() => window.__app.active.pages.length === 4, null, { timeout: 10000 })
+      .then(() => true, () => false);
+    check('drop: a PDF dropped on a notebook adds its page', droppedIntoNotebook);
+    await ed(async () => {
+      await window.__app.active.flush();
+      await window.__app.closeEditor(window.__app.active);
+    });
+    await dropOn('.library', 'Dropped notebook.pdf');
+    // An imported notebook opens; wait for it before removing its files.
+    const droppedIntoLibrary = await page.waitForFunction(() =>
+      /Dropped notebook/.test(window.__app.active?.rel) && window.__app.active.viewer.views.size > 0, null, { timeout: 10000 })
+      .then(() => true, () => false);
+    check('drop: a PDF dropped on the library becomes a notebook', droppedIntoLibrary);
+    if (droppedIntoLibrary) {
+      await page.waitForTimeout(1500);
+      await ed(async () => {
+        const { rel: dropped } = window.__app.active;
+        await window.__app.closeNotebooksUnder(dropped);
+        await window.api.trash(dropped);
+      });
+    }
+
+    await ed(async (r) => { await window.__app.closeNotebooksUnder(r); await window.api.trash(r); await window.api.emptyTrash(); await window.__app.openNotebook((await window.api.list('')).notebooks[0].path); }, lastRel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+
     // ---------- 7. Multi-tab lock: second tab shows notice and never writes ----------
     const page2 = await context.newPage();
     page2.on('pageerror', (err) => errors.push(String(err && err.stack || err)));
@@ -1139,6 +1280,47 @@ if (process.argv[2] === '--chromium-driver') {
         && mountRollback.openingSize === 0,
       JSON.stringify(mountRollback)
     );
+
+    // ---------- 8e. Desktop-only tools are not offered ----------
+    await ed((r) => window.__app.openNotebook(r), rel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+    const offered = [];
+    for (const title of ['More', 'Insert picture, table']) {
+      await page.locator(`.topbar button[title*="${title}"]`).first().click();
+      offered.push(...await page.locator('.menu .menu-item').allTextContents());
+      await page.keyboard.press('Escape');
+    }
+    await page.keyboard.press('Control+e');
+    await page.waitForTimeout(200);
+    const dead = offered.filter((t) => /Reader:|PDF window|Study session|stickers/i.test(t));
+    const stickerButton = await page.locator('.topbar button[title="Stickers"]').count();
+    const rawError = await page.locator('.toast', { hasText: 'not supported' }).count();
+    check('desktop-only: no PDF window, study session or stickers in the browser',
+      offered.length > 5 && dead.length === 0 && stickerButton === 0 && rawError === 0,
+      JSON.stringify({ dead, stickerButton, rawError }));
+    await ed(() => window.__app.closeEditor(window.__app.active));
+
+    // ---------- 8d. Phone width: every library button can be reached ----------
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ed(() => window.__app.showLibrary());
+    await page.waitForTimeout(300);
+    const outside = await ed(() => [...document.querySelectorAll('.lib-actions > *')]
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.width < 1 || r.left < 0 || r.right > innerWidth; })
+      .map((el) => el.title || el.textContent || el.placeholder));
+    check('phone: no library button or field is off the screen', outside.length === 0, JSON.stringify(outside));
+    await ed((r) => window.__app.openNotebook(r), rel);
+    await page.waitForFunction(() => window.__app.active && window.__app.active.viewer.views.size > 0);
+    await page.waitForTimeout(500);
+    const overlaps = await ed(() => {
+      const boxes = [...window.__app.active.topbar.querySelectorAll('button')]
+        .filter((b) => b.offsetParent && b.getBoundingClientRect().width > 0 && !b.classList.contains('split-arrow'))
+        .map((b) => ({ t: b.title, r: (b.closest('.split-btn') || b).getBoundingClientRect() }));
+      return boxes.flatMap((a, i) => boxes.slice(i + 1)
+        .filter((b) => Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 1)
+        .map((b) => `${a.t} / ${b.t}`));
+    });
+    check('phone: the toolbar scrolls sideways, no buttons on top of each other', overlaps.length === 0, JSON.stringify(overlaps));
+    await page.setViewportSize({ width: 1280, height: 860 });
 
     // ---------- 9. No console errors (page errors checked by finish(errors)) ----------
     check('errors: zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));

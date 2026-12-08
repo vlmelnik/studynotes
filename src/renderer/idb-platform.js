@@ -161,6 +161,8 @@ function commitDiff(db, { putFiles = [], delFiles = [], putDirs = [], delDirs = 
       for (const [key, val] of putFiles) watch(fStore.put({ data: val.data, mtimeMs: val.mtimeMs }, key));
       for (const key of delDirs) watch(dStore.delete(key));
       for (const [key, val] of putDirs) watch(dStore.put({ mtimeMs: val.mtimeMs }, key));
+      // Commit now: a page that is going away never gets to the automatic commit.
+      tx.commit?.();
     } catch (err) {
       syncError = err;
       try {
@@ -298,6 +300,20 @@ export async function openIndexedDbPlatform({
   let closed = false;
   let lastStageStats = null;
 
+  // The page is going away: it will not hear that a commit finished, so the
+  // next write must not wait for that. IndexedDB still runs the transactions
+  // in the order they were created.
+  let leaving = false;
+  let stopWaiting = null;
+  const confirmed = (commit) => new Promise((resolve, reject) => {
+    commit.then(resolve, (err) => {
+      if (leaving) console.error('Could not save while leaving the page', err);
+      reject(err);
+    });
+    if (leaving) resolve();
+    else stopWaiting = resolve;
+  });
+
   // Serialize mutating ops so memory state and IndexedDB transactions stay in strict lockstep.
   let queue = Promise.resolve();
   const enqueue = (fn) => {
@@ -330,7 +346,7 @@ export async function openIndexedDbPlatform({
       delDirs: dirDiff.del,
     };
     lastStageStats = { files: stagedFiles.staged.size, dirs: stagedDirs.staged.size };
-    await commitDiff(db, diff);
+    await confirmed(commitDiff(db, diff));
     applyDiff(mem, diff);
     return result;
   });
@@ -359,11 +375,19 @@ export async function openIndexedDbPlatform({
     readOnly,
     readOnlyReason,
     get _lastStageStats() { return lastStageStats; },
+    leave: () => {
+      leaving = true;
+      stopWaiting?.();
+    },
     close: () => {
-      if (closed) return Promise.resolve();
-      closed = true;
-      try { db.close(); } catch { /* ignore */ }
-      return Promise.resolve(writerLock.release());
+      const shut = () => {
+        if (closed) return Promise.resolve();
+        closed = true;
+        try { db.close(); } catch { /* ignore */ }
+        return Promise.resolve(writerLock.release());
+      };
+      // While leaving, writes already asked for are started before closing.
+      return leaving ? enqueue(shut) : shut();
     },
   };
 }

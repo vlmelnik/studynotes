@@ -1341,11 +1341,15 @@ body.sub-sniplive.drawing .snip-veil { opacity: 0; }
 /* Below 600 px the tools no longer fit even with the side buttons in "More":
    the top bar scrolls sideways instead of running out of the window. */
 @media (max-width: 600px) {
-  .topbar { grid-template-columns: auto auto auto; justify-content: space-between; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
+  .topbar { grid-template-columns: repeat(3, max-content); justify-content: space-between; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 4px; }
   .topbar::-webkit-scrollbar { display: none; }
   .topbar .nb-title { max-width: 120px; }
   .tool-btn { width: 36px; }
   .tool-options { max-width: calc(100% - 8px); }
+  /* Library header: the search field gets its own line, the buttons wrap. */
+  .lib-header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .lib-actions { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+  .lib-actions .search-input { width: 100%; }
 }
 @media (max-width: 400px) {
   .topbar .nb-title { max-width: 72px; }

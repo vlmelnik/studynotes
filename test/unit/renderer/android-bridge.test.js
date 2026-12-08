@@ -513,3 +513,39 @@ test('defaultPickFiles enforces total maxBytes across multiple files and defers 
     else globalThis.document = prevDoc;
   }
 });
+
+test('closing the browser tab saves unsaved changes and asks only when a save has failed', async () => {
+  const { installLifecycleFlush } = await loadBridge();
+  let flushed = 0;
+  const editor = { saveEl: { dataset: { state: 'saved' } }, async flush() { flushed++; } };
+  const listeners = new Map();
+  const win = { addEventListener(ev, fn) { listeners.set(ev, fn); }, removeEventListener(ev) { listeners.delete(ev); } };
+  const dispose = await installLifecycleFlush({ doc: null, win, getApp: () => ({ editors: [{ editor }] }) });
+  const leave = (state) => {
+    editor.saveEl.dataset.state = state;
+    flushed = 0;
+    const e = { prevented: false, preventDefault() { this.prevented = true; } };
+    listeners.get('beforeunload')(e);
+    return { asked: e.prevented, flushed };
+  };
+  assert.deepEqual(leave('saved'), { asked: false, flushed: 0 });
+  // The save finishes on pagehide, so leaving is not held up.
+  assert.deepEqual(leave('dirty'), { asked: false, flushed: 1 });
+  assert.deepEqual(leave('saving'), { asked: false, flushed: 1 });
+  assert.deepEqual(leave('error'), { asked: true, flushed: 1 });
+  await dispose();
+  assert.equal(listeners.size, 0);
+});
+
+test('flushAppWork lets every save finish before reporting a failed one', async () => {
+  const { flushAppWork } = await loadBridge();
+  let slowDone = false;
+  const app = {
+    editors: [
+      { editor: { async flush() { throw new Error('disk full'); } } },
+      { editor: { async flush() { await new Promise((r) => setTimeout(r, 10)); slowDone = true; } } },
+    ],
+  };
+  await assert.rejects(flushAppWork(app), /disk full/);
+  assert.equal(slowDone, true);
+});

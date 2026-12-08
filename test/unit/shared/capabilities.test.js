@@ -14,6 +14,9 @@ const EXPECTED_KEYS = [
   'driveSync',
   'backups',
   'chooseLibraryFolder',
+  'reader',
+  'study',
+  'stickers',
 ];
 
 test('CAPABILITY_KEYS contains the expected capability names', () => {

@@ -1017,3 +1017,29 @@ test('the web OCR pool reports damaged or missing model files instead of startin
   await assert.rejects(ocr.recognize(new Uint8Array(1), ['eng']), /reinstall StudyNotes/);
   assert.equal(started, 0);
 });
+
+test('files dropped or pasted into the page are imported as notebooks and page sources', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: makeFakeBlobApi() });
+  try {
+    const dropped = new File([Buffer.from('%PDF-1.4 dropped')], 'Handout.pdf', { type: 'application/pdf' });
+    const [rel] = await api.importFiles('', [api.pathForFile(dropped)]);
+    assert.equal(rel, 'Handout');
+    assert.equal((await api.readNotebook(rel)).hasPdf, true);
+    assert.equal((await platform.fs.stat(`${rel}/source.pdf`)).size, dropped.size);
+    const src = await api.addSourceFile(rel, api.pathForFile(dropped));
+    assert.equal(src.name, 'Handout.pdf');
+    assert.match(src.file, /^sources\/[a-f0-9]+\.pdf$/);
+    // like the desktop: other files are skipped
+    const note = new File([Buffer.from('hello')], 'notes.txt', { type: 'text/plain' });
+    assert.deepEqual(await api.importFiles('', [api.pathForFile(note)]), []);
+    // a dropped file larger than the limit is refused before it is read into memory
+    let read = false;
+    const huge = { name: 'Huge.pdf', size: 1e12, arrayBuffer: async () => { read = true; return new ArrayBuffer(1); } };
+    await assert.rejects(api.addSourceFile(rel, huge));
+    assert.equal(read, false);
+  } finally {
+    dispose();
+  }
+});

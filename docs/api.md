@@ -47,7 +47,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `createFolder` | `parentRel`, `name` | `rel` of the new folder | Creates a folder with a unique name under the parent. | needed |
 | `createNotebook` | `parentRel`, `opts` (title, paper, size, cover colour, page count, kind, landscape, ...) | `rel` of the new notebook | Creates a notebook folder with its `notebook.json`. | needed |
 | `importDialog` | `parentRel` | list of new notebook `rel`s (empty if cancelled) | Opens a PDF picker (multi-select) and imports each PDF as a notebook. | needed |
-| `importFiles` | `parentRel`, `files` (absolute paths) | list of new notebook `rel`s | Imports the given PDF files (drag and drop) as notebooks; other file types are skipped. | later |
+| `importFiles` | `parentRel`, `files` (absolute paths; on the web, `File` objects) | list of new notebook `rel`s | Imports the given PDF files (drag and drop) as notebooks; other file types are skipped. | later |
 | `readNotebook` | `rel` | notebook object | Reads and migrates `notebook.json` and attaches the saved view state. | needed |
 | `writeNotebook` | `rel`, `notebook` | modified time (number) | Writes `notebook.json` and schedules a write-back if the notebook is an external PDF. | needed |
 | `rename` | `rel`, `name` | new `rel` | Renames a folder, or a notebook (title and directory). | needed |
@@ -68,7 +68,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 | `writeAsset` | `rel`, `bytes`, `ext` | asset name, e.g. `assets/<hash>.png` | Stores an image under a content hash (same bytes give the same file). | needed |
 | `writeCover` | `rel`, `bytes` (PNG) | nothing | Writes `cover.png` of a notebook. | needed |
 | `addSourceDialog` | `rel` | `{ id, file, name }` or `null` if cancelled | Opens a PDF picker and copies the PDF into the notebook as an extra source; refuses external PDFs. | later |
-| `addSourceFile` | `rel`, `file` (absolute path) | `{ id, file, name }` | Copies the given PDF into the notebook as an extra source; refuses external PDFs. | later |
+| `addSourceFile` | `rel`, `file` (absolute path; on the web, a `File`) | `{ id, file, name }` | Copies the given PDF into the notebook as an extra source; refuses external PDFs. | later |
 | `pickImages` | none | list of `{ name, bytes }` (empty if cancelled) | Opens an image picker (multi-select) and returns the file contents. | needed |
 | `readImageFile` | `file` (absolute path) | file bytes | Reads an image file from disk; throws if the extension is not an image type. | later |
 | `removeBackground` | `bytes` | image bytes | Removes the background of an image with an offline model: in a worker thread with onnxruntime-node on the desktop, in a browser worker with onnxruntime-web (WebAssembly) in the web build. | later |
@@ -152,7 +152,7 @@ back into the PDF file itself.
 | `screenPixel` | `x`, `y` | colour as `#rrggbb`, or `null` | Captures the window and returns the colour of one pixel (eyedropper). | desktop-only |
 | `clipboardFiles` | `opts?` (`{ bytes?: boolean }`) | list of `{ kind, path, name, bytes? }` | Returns image (with bytes) and PDF files copied in the file manager. With `{ bytes: true }` (chat attachments) it also lists text files (`.txt`, `.md`, `.csv`, `.json`, `.tex`) and recordings, all with bytes, capped at 40 MB per picture, 30 MB per PDF, 2 MB per text file and 500 MB per recording, and at most 20 files; files without bytes come back flagged `tooLarge`, `unreadable` or `skipped` (over 20), other types as `kind: 'other'`. | desktop-only |
 | `copyToClipboard` | `{ png?, rect?, text, html }` | `true` when a picture was written | Writes a copy to the system clipboard: picture (given PNG bytes or a screenshot of `rect`), text and HTML. | needed |
-| `pathForFile` | `file` (a dropped `File`) | absolute path (synchronous) | Returns the path of a dropped file; runs in the preload script, no handler. | desktop-only |
+| `pathForFile` | `file` (a dropped `File`) | absolute path, on the web the `File` itself (synchronous) | Returns the value that `importFiles` and `addSourceFile` take for a dropped file: its path on desktop (preload script, no handler), the `File` on the web, which has no paths. | desktop-only |
 | `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |
 | `activatePro` | `key, transfer?, useGoogle?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates for this computer by default. Pass true for useGoogle to link the signed-in account, or true for transfer to move an eligible activation. An empty key clears the local activation. Requires agreement acceptance. The transfer date is in epoch milliseconds. | desktop-only |
 | `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. Requires agreement acceptance. | desktop-only |

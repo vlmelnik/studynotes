@@ -12,7 +12,7 @@ import { App as CapApp } from '@capacitor/app';
 import capacitorMod from '../platform/capacitor.js';
 import { installWebApi } from './api-local.js';
 import { NO_LOCKS_MESSAGE } from './idb-platform.js';
-import { createCapacitorShareHandler, installAndroidBackButton, installLifecycleFlush } from './android-bridge.js';
+import { createCapacitorShareHandler, flushAppWork, installAndroidBackButton, installLifecycleFlush } from './android-bridge.js';
 import capabilitiesMod from '../shared/capabilities.js';
 
 const version = typeof __STUDYNOTES_VERSION__ === 'string' ? __STUDYNOTES_VERSION__ : '0.0.0';
@@ -106,6 +106,7 @@ Promise.resolve()
         proOpen,
         googleClientId,
         capabilities: capabilitiesMod.webCapabilities(),
+        saveOnLeave: () => flushAppWork(window.__app),
       };
     }
     const res = await installWebApi(apiOptions);

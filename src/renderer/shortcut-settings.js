@@ -36,7 +36,7 @@ export function shortcutTable(app, editable = false) {
   };
   const refresh = () => {
     table.replaceChildren(...Object.entries(commands)
-      .filter(([command]) => command !== 'liveInk' || app.hasCap('inkToText'))
+      .filter(([command]) => { const cap = { liveInk: 'inkToText', pdf: 'reader', study: 'study' }[command]; return !cap || app.hasCap(cap); })
       .map(([command, [def, label, special]]) => {
       const current = binding(app.settings.keys, command);
       const name = h('td', {}, label, special ? h('span', { class: 'shortcut-badge' }, 'StudyNotes') : null);
@@ -75,7 +75,7 @@ export function shortcutTable(app, editable = false) {
       });
       return h('tr', {}, name, h('td', {}, button),
         h('td', {}, h('button', { type: 'button', class: 'btn small', disabled: current === def, onclick: () => save(command, def) }, 'Reset to default')));
-    }), ...reference.map(([key, label]) => h('tr', {}, h('td', {}, label), h('td', {}, h('kbd', { class: 'no-i18n' }, key)), editable ? h('td') : null)));
+    }), ...reference.filter(([, label]) => app.hasCap('study') || !label.startsWith('In a study session')).map(([key, label]) => h('tr', {}, h('td', {}, label), h('td', {}, h('kbd', { class: 'no-i18n' }, key)), editable ? h('td') : null)));
   };
   refresh();
   return panel;

@@ -263,6 +263,8 @@ function importBatchTooLargeError(count, maxMiB = MAX_IMPORT_PDF_MIB) {
 
 async function readPickedBytes(entry) {
   if (!entry) return null;
+  // A dropped or pasted File (checked first: it also has a bytes() method).
+  if (typeof entry.arrayBuffer === 'function') return toUint8Array(await entry.arrayBuffer());
   if (entry.bytes) return toUint8Array(entry.bytes);
   if (typeof entry.readBytes === 'function') {
     const data = await entry.readBytes();
@@ -634,8 +636,12 @@ export async function createLocalApi({
     allFolders: () => library.listAllFolders(),
     createFolder: (parentRel, name) => library.createFolder(parentRel, name),
     createNotebook: (parentRel, opts) => library.createNotebook(parentRel, opts),
-    importDialog: async (parentRel) => {
-      const picked = (await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES })) || [];
+    importDialog: async (parentRel) =>
+      api.importFiles(parentRel, await pickFiles({ accept: 'application/pdf,.pdf', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES })),
+    // Picker entries, or the File objects of a drop or paste (see pathForFile).
+    importFiles: async (parentRel, files) => {
+      // like the desktop: only PDFs are imported, other files are skipped
+      const picked = (files || []).filter((f) => !f || !f.name || /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
       let knownTotal = 0;
       for (const f of picked) {
         if (!f) continue;
@@ -663,7 +669,6 @@ export async function createLocalApi({
       }
       return out;
     },
-    importFiles: () => notSupported('importFiles'),
     readNotebook: async (rel) => {
       const nb = await library.readNotebook(rel);
       await warmNotebookSources(rel, nb);
@@ -801,7 +806,11 @@ export async function createLocalApi({
     },
     addSourceDialog: async (rel) => {
       const picked = await pickFiles({ accept: 'application/pdf,.pdf', multiple: false, maxBytes: MAX_IMPORT_PDF_BYTES });
-      const first = picked && picked[0];
+      return api.addSourceFile(rel, picked && picked[0]);
+    },
+    addSourceFile: async (rel, first) => {
+      // a dropped file is not checked by the picker: refuse it before reading it into memory
+      if (first && typeof first.size === 'number' && first.size > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
       const bytes = await readPickedBytes(first);
       if (!bytes) return null;
       if (bytes.byteLength > MAX_IMPORT_PDF_BYTES) throw importTooLargeError(first.name);
@@ -814,7 +823,6 @@ export async function createLocalApi({
       blobs.put(fullPath, bytes, 'application/pdf', { mtimeMs: st ? st.mtimeMs : 0, kind: 'pdf' });
       return src;
     },
-    addSourceFile: () => notSupported('addSourceFile'),
     pickImages: async () => {
       const picked = await pickFiles({ accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp', multiple: true, maxBytes: MAX_IMPORT_PDF_BYTES });
       const out = [];
@@ -961,7 +969,8 @@ export async function createLocalApi({
         await clipboard.writeText(String(text || ''));
       }
     },
-    pathForFile: () => '',
+    // The page has no file paths: the File itself stands in for one.
+    pathForFile: (file) => (typeof file?.arrayBuffer === 'function' ? file : ''),
     setProKey: async (key) => {
       if (!pro && !proOpen) {
         const cleaned = String(key || '').replace(/\s+/g, '');
@@ -1143,15 +1152,23 @@ export async function installWebApi(opts = {}) {
       globalThis.location.reload();
     }
   };
+  // Leaving the page: save what is still unsaved, then close the databases.
+  const onPageHide = () => {
+    platform.leave?.();
+    statePlatform?.leave?.();
+    Promise.resolve(opts.saveOnLeave?.())
+      .catch((err) => console.error('Could not save while leaving the page', err))
+      .then(cleanup);
+  };
   const dispose = () => {
     if (typeof globalThis.window.removeEventListener === 'function') {
-      globalThis.window.removeEventListener('pagehide', cleanup);
+      globalThis.window.removeEventListener('pagehide', onPageHide);
       globalThis.window.removeEventListener('pageshow', onPageShow);
     }
     cleanup();
   };
   if (typeof globalThis.window.addEventListener === 'function') {
-    globalThis.window.addEventListener('pagehide', cleanup, { once: true });
+    globalThis.window.addEventListener('pagehide', onPageHide, { once: true });
     globalThis.window.addEventListener('pageshow', onPageShow);
   }
   return { ...local, readOnly, readOnlyReason, platform, statePlatform, dispose };

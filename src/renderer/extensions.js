@@ -34,8 +34,7 @@ function notebookSettings(id, getEditor, writable = false) {
     const nb = editor?.doc?.nb;
     if (!nb || editor.closing) return;
     ((nb.ext ||= {})[id] ||= {})[key] = clone(value);
-    editor.nbDirty = true;
-    editor.saveSoon();
+    editor.markDirty();
   } });
 }
 

@@ -126,7 +126,8 @@ export function createCapacitorShareHandler({
 
 /**
  * Flush all open editors and any pending debounced settings write.
- * Rejects if any save fails so callers can retry or warn the user.
+ * Rejects if any save fails so callers can retry or warn the user, but only
+ * after the other saves have finished.
  */
 export async function flushAppWork(app) {
   if (!app) return;
@@ -145,16 +146,22 @@ export async function flushAppWork(app) {
       jobs.push(Promise.resolve(app.saveSettings.flush()));
     }
   }
-  if (jobs.length) await Promise.all(jobs);
+  const failed = (await Promise.allSettled(jobs)).find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 /**
  * Flush unsaved work whenever the app goes to background (@capacitor/app
  * `pause` on Android) or the document becomes hidden (`visibilitychange`).
+ *
+ * In a browser, closing or reloading the tab right after a change is saved on
+ * `pagehide` (installWebApi's `saveOnLeave`). `beforeunload` starts that save
+ * early and asks to confirm leaving only when a save has already failed.
  */
 export async function installLifecycleFlush({
   App = null,
   doc = globalThis.document,
+  win = globalThis.window,
   getApp = () => globalThis.window && globalThis.window.__app,
   onError = (err) => console.error('Background flush failed', err),
 } = {}) {
@@ -171,10 +178,21 @@ export async function installLifecycleFlush({
   if (doc && typeof doc.addEventListener === 'function') {
     doc.addEventListener('visibilitychange', onVis);
   }
+  const onBeforeUnload = (e) => {
+    const states = (getApp()?.editors || []).map(({ editor }) => editor?.saveEl?.dataset.state);
+    if (!states.some((s) => ['dirty', 'saving', 'error'].includes(s))) return;
+    runFlush();
+    if (!states.includes('error')) return;
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  const guardUnload = !App && typeof win?.addEventListener === 'function';
+  if (guardUnload) win.addEventListener('beforeunload', onBeforeUnload);
   return () => {
     if (doc && typeof doc.removeEventListener === 'function') {
       doc.removeEventListener('visibilitychange', onVis);
     }
+    if (guardUnload) win.removeEventListener('beforeunload', onBeforeUnload);
     if (pauseHandle && typeof pauseHandle.remove === 'function') {
       return pauseHandle.remove();
     }
