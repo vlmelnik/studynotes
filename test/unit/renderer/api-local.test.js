@@ -1017,3 +1017,21 @@ test('the web OCR pool reports damaged or missing model files instead of startin
   await assert.rejects(ocr.recognize(new Uint8Array(1), ['eng']), /reinstall StudyNotes/);
   assert.equal(started, 0);
 });
+
+test('files dropped or pasted into the page are imported as notebooks and page sources', async () => {
+  const { createLocalApi } = await loadApiLocal();
+  const platform = createMemoryPlatform();
+  const { api, dispose } = await createLocalApi({ platform, blobUrlApi: makeFakeBlobApi() });
+  try {
+    const dropped = new File([Buffer.from('%PDF-1.4 dropped')], 'Handout.pdf', { type: 'application/pdf' });
+    const [rel] = await api.importFiles('', [api.pathForFile(dropped)]);
+    assert.equal(rel, 'Handout');
+    assert.equal((await api.readNotebook(rel)).hasPdf, true);
+    assert.equal((await platform.fs.stat(`${rel}/source.pdf`)).size, dropped.size);
+    const src = await api.addSourceFile(rel, api.pathForFile(dropped));
+    assert.equal(src.name, 'Handout.pdf');
+    assert.match(src.file, /^sources\/[a-f0-9]+\.pdf$/);
+  } finally {
+    dispose();
+  }
+});

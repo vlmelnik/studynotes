@@ -77,7 +77,7 @@ export class LibraryView {
       this.el.classList.remove('drop-target');
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
-      const files = [...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter((p) => /\.pdf$/i.test(p));
+      const files = [...e.dataTransfer.files].filter((f) => /\.pdf$/i.test(f.name)).map((f) => window.api.pathForFile(f));
       if (!files.length) { toast('Only PDF files can be imported', { error: true }); return; }
       await this.doImport(() => window.api.importFiles(this.folder, files));
     });
