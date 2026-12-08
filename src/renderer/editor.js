@@ -927,7 +927,8 @@ export class Editor {
   // The words the notebook stresses, nearest pages first: a spelling hint for dictation.
   dictationTerms() {
     const at = this.viewer.currentIndex;
-    const near = this.pages.map((p, i) => [Math.abs(i - at), p.id]).sort((a, b) => a[0] - b[0]);
+    // the 50 nearest pages: enough terms, and no stall on the mic click in a big notebook
+    const near = this.pages.map((p, i) => [Math.abs(i - at), p.id]).sort((a, b) => a[0] - b[0]).slice(0, 50);
     return notebookTerms(near.map(([, id]) => this.pageData(id)));
   }
 
