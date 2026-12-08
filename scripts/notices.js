@@ -18,7 +18,7 @@ const parts = [
   ['perfect-freehand', 'MIT', nm('perfect-freehand/LICENSE'), 'https://github.com/steveruizok/perfect-freehand'],
   ['KaTeX (formulas, with its fonts)', 'MIT', nm('katex/LICENSE'), 'https://github.com/KaTeX/KaTeX'],
   ['MathLive (editing formulas)', 'MIT', nm('mathlive/LICENSE.txt'), 'https://github.com/arnog/mathlive'],
-  ['ONNX Runtime (onnxruntime-node; onnxruntime-web in the web build)', 'MIT', lic('onnxruntime-LICENSE'), 'https://github.com/microsoft/onnxruntime'],
+  ['ONNX Runtime (onnxruntime-node; onnxruntime-web)', 'MIT', lic('onnxruntime-LICENSE'), 'https://github.com/microsoft/onnxruntime'],
   ['Tesseract.js', 'Apache-2.0', nm('tesseract.js/LICENSE.md'), 'https://github.com/naptha/tesseract.js'],
   ['Tesseract OCR engine (tesseract.js-core)', 'Apache-2.0', nm('tesseract.js-core/LICENSE'), 'https://github.com/tesseract-ocr/tesseract – language data (tessdata_best, Apache-2.0) is included'],
   ['nspell', 'MIT', nm('nspell/license'), 'https://github.com/wooorm/nspell'],
@@ -28,6 +28,7 @@ const parts = [
   ['yauzl', 'MIT', nm('yauzl/LICENSE'), 'https://github.com/thejoshwolfe/yauzl'],
   ['yazl', 'MIT', nm('yazl/LICENSE'), 'https://github.com/thejoshwolfe/yazl'],
   ['ISNet background-removal model (DIS)', 'Apache-2.0', lic('isnet-LICENSE'), 'https://github.com/xuebinqin/DIS – see also assets/models/NOTICE.txt'],
+  ['Silero VAD (v5.1.2)', 'MIT', lic('silero-vad-LICENSE'), 'https://github.com/snakers4/silero-vad – see also assets/models/NOTICE.txt'],
   ['Carlito font', 'SIL OFL 1.1', lic('carlito-OFL.txt'), 'https://github.com/googlefonts/carlito'],
   ['Liberation fonts (Sans, Serif, Mono)', 'SIL OFL 1.1', lic('liberation-LICENSE'), 'https://github.com/liberationfonts/liberation-fonts'],
   ...[['Caladea', 'caladea'], ['Gelasio', 'gelasio'], ['Open Sans', 'open-sans'], ['Roboto', 'roboto'], ['Inter', 'inter'], ['Lato', 'lato'], ['Source Sans 3', 'source-sans-3'], ['Fira Sans', 'fira-sans'], ['Montserrat', 'montserrat'], ['Noto Sans', 'noto-sans'], ['Noto Serif', 'noto-serif'], ['EB Garamond', 'eb-garamond'], ['PT Sans', 'pt-sans'], ['PT Serif', 'pt-serif'], ['Caveat', 'caveat'], ['Pangolin', 'pangolin'], ['Marck Script', 'marck-script'], ['Bad Script', 'bad-script']]

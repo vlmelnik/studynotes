@@ -63,7 +63,8 @@
       "src/**/*",
       "dist/**/*",
       "!dist/**/*.map",
-      "assets/**/*"
+      "assets/**/*",
+      "!assets/models/silero_vad.onnx"
     ],
     "win": {
       "target": [
@@ -88,6 +89,7 @@
         "dist/**/*",
         "!dist/**/*.map",
         "assets/**/*",
+        "!assets/models/silero_vad.onnx",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/linux/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
@@ -126,6 +128,7 @@
         "dist/**/*",
         "!dist/**/*.map",
         "assets/**/*",
+        "!assets/models/silero_vad.onnx",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/linux/arm64/**",

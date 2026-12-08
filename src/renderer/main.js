@@ -25,6 +25,7 @@ import { showProWindow, onProTransition } from './pro-window.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
+import { dictation } from './dictation.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -258,6 +259,7 @@ class App {
     // Prevent the window from navigating to dropped files.
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => e.preventDefault());
+    this.dictation = dictation;
     window.__app = this; // used by automated tests
     this.showStartupReport();
     // (tests: only where they ask for it)
