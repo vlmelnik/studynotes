@@ -288,12 +288,17 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   await spCard.getByRole('switch').press('Space');
   await spCard.click();
   await win.getByRole('button', { name: 'Speech model', exact: true }).click();
+  await win.getByRole('menuitemradio').first().waitFor(); // (count() does not wait)
   const modelCount = await win.getByRole('menuitemradio').count();
   await win.keyboard.press('Escape'); // (the open list can cover the next dropdown)
   await win.getByRole('button', { name: 'Language of the recordings', exact: true }).click();
   const selectedLanguage = await win.getByRole('menuitemradio', { checked: true }).getAttribute('data-value');
+  // the state of the model is asked of the main process: it arrives after the page
+  await win.locator('.addon-state', { hasText: /offline/ }).first().waitFor({ timeout: 10000 }).catch(() => {});
+  const state = await win.locator('.addon-state').first().textContent();
+  console.log('DEBUG', JSON.stringify(await win.evaluate(async () => ({ states: [...document.querySelectorAll('.addon')].map((c) => [c.querySelector('.addon-title b')?.textContent, c.querySelector('.addon-state')?.textContent, c.isConnected]).slice(0, 4), n: document.querySelectorAll('.addon-grid').length, line: document.querySelector('.addon .addon-settings')?.innerText, status: await window.api.speechStatus(window.__app.settings.speech.model).catch((e) => String(e)), speech: window.__app.settings.speech }))));
   check('its page: model, language (automatic), the model on this computer',
-    modelCount === 5 && selectedLanguage === 'auto' && /offline/.test(await win.locator('.addon-state').first().textContent()));
+    modelCount === 5 && selectedLanguage === 'auto' && /offline/.test(state), JSON.stringify({ modelCount, selectedLanguage, state }));
   await chooseDropdown(win, win.getByRole('button', { name: 'Language of the recordings', exact: true }), 'german');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
