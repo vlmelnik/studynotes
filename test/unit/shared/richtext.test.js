@@ -49,6 +49,50 @@ test('richtext: breaking a too-long word never splits a surrogate pair', () => {
   assert.strictEqual(parts.join(''), '\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1D400}x');
 });
 
+test('editedPlain: the lines of a box without formatting, one per line shown', () => {
+  const { editedPlain } = require('../../../src/shared/richtext');
+  // [sanitized markup, text]; the browser's innerText agrees on every case not marked "fix"
+  const cases = [
+    ['', ''],
+    ['a', 'a'],
+    ['a<br>b', 'a\nb'],
+    ['a<br><br>b', 'a\n\nb'],
+    ['<br>a', '\na'],
+    ['a<br>', 'a'], // (a line break at the very end only holds the caret's empty line)
+    ['a<br><br>', 'a\n'],
+    ['<br>', ''],
+    ['a<div>b</div>', 'a\nb'],
+    ['<div>a</div><div>b</div>', 'a\nb'],
+    ['<div>a<br>b</div>', 'a\nb'],
+    ['a<div><br></div>', 'a\n'], // (the empty last line the caret stands on)
+    ['<div>a</div><div><br></div>', 'a\n'],
+    ['<div><br></div>', ''],
+    ['a<div><br></div><div>b</div>', 'a\n\nb'], // fix: innerText "a\n\n\nb"
+    ['<div>a</div><div><br></div><div>b</div>', 'a\n\nb'], // fix
+    ['<div>a</div><div><br></div><div><br></div><div>b</div>', 'a\n\n\nb'], // fix: one empty line each
+    ['<div>a</div><div><br></div><div><br></div>', 'a\n\n'], // fix
+    ['<div><br></div><div>a</div>', '\na'], // fix: innerText "\n\na"
+    ['<div>a<br></div><div>b</div>', 'a\nb'], // fix: a <br> ending a block makes no line
+    ['<div><div>a</div><div>b</div></div>', 'a\nb'],
+    ['a<div>b<div>c</div>d</div>', 'a\nb\nc\nd'],
+    ['<div></div>a', 'a'],
+    ['a &amp; b &lt;c&gt;', 'a & b <c>'],
+    ['x<span>y</span>z', 'xyz'],
+    ['a\tb', 'a\tb'],
+    ['• a<br>• <br><div>• b</div>', '• a\n• \n• b'],
+    ['• <span data-x="rich-paste:math" data-v="x">$x$</span><br>• b', '• $x$\n• b'],
+  ];
+  for (const [html, text] of cases) assert.strictEqual(editedPlain(html), text, html);
+});
+
+test('richToPlain: blank lines typed with Enter (rich boxes keep their text as before)', () => {
+  assert.strictEqual(richToPlain('<div>a</div><div><br></div><div>b</div>'), 'a\n\nb');
+  assert.strictEqual(richToPlain('a<div><br></div><div>b</div>'), 'a\n\nb');
+  assert.strictEqual(richToPlain('<div><br></div><div>a</div>'), '\na');
+  assert.strictEqual(richToPlain('a<br><br>b'), 'a\n\nb');
+  assert.strictEqual(richToPlain('<b>• a</b><br>• b'), '• a\n• b');
+});
+
 test('lineBox: a formula picture is placed on the baseline like a CSS inline box, not as 115% of its height', () => {
   const { lineBox } = require('../../../src/shared/richtext');
   const m = { asc: 0.9, desc: -0.25 };

@@ -137,10 +137,17 @@ export class TextBar {
     this.el = h('div', { class: 'text-bar', role: 'toolbar', 'aria-label': 'Text formatting' });
     // Keep the text selection when clicking buttons (inputs still get focus).
     this.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input, select')) e.preventDefault(); });
-    this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.el.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.pressed = true; });
     this.boxButton = h('button', { title: 'Text box style', 'aria-label': 'Text box style' });
     this.target = null; // { pageId, ids, editing }
     this.raf = 0;
+    this.placedKey = null; // which box(es) the bar was last placed for
+    // The bar slides after the box while its text grows. After a press on it, it waits
+    // where it is until the pointer leaves, a key is typed in the box or the page moves: the
+    // next click on the size arrows must still hit them.
+    this.pressed = false;
+    // (a touch "leaves" right after it lifts: only scrolling, zooming or typing release it then)
+    this.el.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') this.release(); });
   }
 
   mount(host) { host.append(this.el); }
@@ -164,6 +171,8 @@ export class TextBar {
   hide() {
     closeMenuIn(this.el);
     this.el.classList.remove('show');
+    this.placedKey = null;
+    this.pressed = false;
   }
 
   update() {
@@ -207,7 +216,8 @@ export class TextBar {
     const [t] = boxes;
     const v = this.displayed(t);
     const level = ed.currentHeading(target, boxes);
-    const apply = (change) => { ed.applyTextStyle(change); this.update(); };
+    const listOn = ed.currentList(target, boxes);
+    const apply = (change) => ed.applyTextStyle(change); // (redraws this bar)
     const btn = (ic, title, fn, active = false, cls = '') => h('button', {
       class: `tb-btn${active ? ' active' : ''} ${cls}`, title, 'aria-label': title,
       html: typeof ic === 'string' && ic.startsWith('<') ? ic : icon(ic, 20), onclick: fn,
@@ -243,7 +253,7 @@ export class TextBar {
         onclick: () => { ed.applyHeading(target, level === n ? 0 : n); this.update(); },
       }, `H${n}`)),
       btn(ALIGN_ICON[v.al], `Alignment: ${v.al}`, () => apply({ al: ALIGN_NEXT[v.al] })),
-      btn('list', 'Bullet list', () => apply({ list: !String(t.text || '').startsWith('• ') }), String(t.text || '').startsWith('• ')),
+      btn('list', 'Bullet list', () => apply({ list: !listOn }), listOn),
       btn('formatPaint', 'Format painter: copy this style, then select other text', () => {
         ed.formatPainter = { ff: v.ff, size: v.fs, color: v.c, b: !!v.b, i: !!v.i, u: !!v.u };
         ed.el.classList.add('painting');
@@ -269,6 +279,8 @@ export class TextBar {
     const v = this.editor.viewer.viewById(t.pageId);
     const host = this.el.parentElement;
     if (!v || !host) { this.hide(); return; }
+    const key = t.pageId + ':' + t.ids.join(',');
+    if (this.pressed && key === this.placedKey) return;
     let r = null;
     for (const id of t.ids) {
       const wrap = v.el.querySelector(`.textbox-wrap[data-id="${id}"]`);
@@ -285,6 +297,13 @@ export class TextBar {
     x = Math.max(8, Math.min(x, hr.width - bw - 8));
     y = Math.max(8, Math.min(y, hr.height - bh - 8));
     this.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    this.placedKey = key;
+  }
+
+  // The pointer left the bar, or the box / page changed under it: it may move again.
+  release() {
+    this.pressed = false;
+    this.schedulePosition();
   }
 
   schedulePosition() {

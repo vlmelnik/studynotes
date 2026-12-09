@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Text bar: the size arrows keep working when the text grows (the bar used to slide away from the pointer after the first click).
+
+- Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.
+
+- Text boxes and table cells without formatting: an empty line typed with Enter is stored as one empty line (it used to count twice in the saved text).
+
 - PDF export: formulas are typeset in the PDF as on screen (no LaTeX source in the page), and selecting or copying a formula in the PDF gives its LaTeX; PDF search finds it too.
 
 - Dictation, text while speaking: the lighter words follow the caret and formatting changes, the caret stays visible, they step aside while an input method is composing, they also show in the AI chat message box (never sent), and a new text box that is dropped when you click away before the first phrase is put back instead of losing the text.
