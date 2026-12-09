@@ -239,4 +239,23 @@ function isDark(hex) {
   return 0.299 * r + 0.587 * g + 0.114 * b < 140;
 }
 
-module.exports = { PAPERS, PAPER_GROUPS, PAPER_COLORS, PAGE_SIZES, COVERS, paperGeometry, pageBackground, isDark };
+/** Is this page drawn on dark paper in the PDF export? (notebook paper only, not PDF pages or boards) */
+function exportDark(page) {
+  return !!page && page.kind !== 'pdf' && page.kind !== 'board' && isDark(pageBackground({ kind: 'paper', ...page }, true));
+}
+
+/**
+ * The colour a table's text is drawn in. On dark paper black text turns
+ * light, other colours stay. One rule for the screen, the PDF text and the
+ * pictures of formulas (their lookup key contains the colour).
+ */
+function tableInk(c, dark) {
+  return dark && (!c || isDark(c)) ? '#e6e7ea' : c || '#1c1c1e';
+}
+
+/** The colour of one table cell: its own, else the table's. */
+function cellInk(cell, table, dark) {
+  return cell && cell.c && !(dark && isDark(cell.c)) ? cell.c : tableInk(table && table.c, dark);
+}
+
+module.exports = { PAPERS, PAPER_GROUPS, PAPER_COLORS, PAGE_SIZES, COVERS, paperGeometry, pageBackground, isDark, exportDark, tableInk, cellInk };

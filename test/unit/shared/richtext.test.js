@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseRich, richToPlain, layoutRich, plainToHtml } = require('../../../src/shared/richtext');
+const { parseRich, richToPlain, layoutRich, plainToHtml, inlineKey } = require('../../../src/shared/richtext');
 
 test('rich text: parse, plain text, wrapping', () => {
   const p = parseRich('Hello <b>bold <i>both</i></b> <u>u</u><div>second</div><div><br></div><div>x &amp; y</div>');
@@ -91,4 +91,49 @@ test('richToPlain: blank lines typed with Enter (rich boxes keep their text as b
   assert.strictEqual(richToPlain('<div><br></div><div>a</div>'), '\na');
   assert.strictEqual(richToPlain('a<br><br>b'), 'a\n\nb');
   assert.strictEqual(richToPlain('<b>• a</b><br>• b'), '• a\n• b');
+});
+
+test('lineBox: a formula picture is placed on the baseline like a CSS inline box, not as 115% of its height', () => {
+  const { lineBox } = require('../../../src/shared/richtext');
+  const m = { asc: 0.9, desc: -0.25 };
+  const strut = lineBox({ size: 12, lh: 1.3, ...m, imgs: [] });
+  // text only: the line is the strut, the baseline sits half-leading + ascent from the top
+  assert.ok(Math.abs(strut.h - 15.6) < 1e-9);
+  assert.ok(Math.abs(strut.base - ((15.6 - 1.15 * 12) / 2 + 0.9 * 12)) < 1e-9);
+  // a formula that fits inside the strut leaves the line as it is (115% of 14 would be 16.1)
+  const small = lineBox({ size: 12, lh: 1.3, ...m, imgs: [{ height: 14, baseline: 11 }] });
+  assert.ok(Math.abs(small.h - strut.h) < 1e-9 && Math.abs(small.base - strut.base) < 1e-9);
+  // a tall formula grows the line only by what sticks out above or below the strut
+  const tall = lineBox({ size: 12, lh: 1.3, ...m, imgs: [{ height: 30, baseline: 20 }, { height: 10, baseline: 4 }] });
+  const below = strut.h - strut.base;
+  assert.ok(Math.abs(tall.base - 20) < 1e-9);
+  assert.ok(Math.abs(tall.h - (20 + Math.max(below, 10))) < 1e-9);
+  // a picture's transparent margin (pad) is not part of the line: the formula's own box is
+  const padded = lineBox({ size: 12, lh: 1.3, ...m, imgs: [{ height: 31, baseline: 20.5, pad: 0.5 }, { height: 11, baseline: 4.5, pad: 0.5 }] });
+  assert.ok(Math.abs(padded.h - tall.h) < 1e-9 && Math.abs(padded.base - tall.base) < 1e-9);
+});
+
+test('layoutRich keeps closing punctuation with a formula and an opening bracket with the formula after it', () => {
+  const f = '<span data-x="rich-paste:math" data-v="I_{RRM}">$I_{RRM}$</span>';
+  const measure = (t, st) => (st.ix ? 30 : t.length * 5);
+  const text = (lines) => lines.map((l) => l.runs.map((r) => (r.ix ? '[F]' : r.t)).join(''));
+  // "aaaa bbb [F]" fills 75 of 80; ")," does not fit: the formula moves down with it
+  assert.deepStrictEqual(text(layoutRich(parseRich(`aaaa bbb ${f}), x`), 80, measure)), ['aaaa bbb', '[F]), x']);
+  // "(" is kept with the formula after it
+  assert.deepStrictEqual(text(layoutRich(parseRich(`aaaa bbbb (${f}) x`), 80, measure)), ['aaaa bbbb', '([F]) x']);
+  // the x positions start again on the new line
+  const lines = layoutRich(parseRich(`aaaa bbb ${f}), x`), 80, measure);
+  assert.deepStrictEqual(lines[1].runs.map((r) => r.x), [0, 30, 40, 45]);
+  assert.strictEqual(lines[1].width, 50);
+  assert.strictEqual(lines[0].width, 40);
+  // nothing to carry: a line made only of glued pieces still breaks
+  assert.deepStrictEqual(text(layoutRich(parseRich(`${f}).`), 20, measure)), ['[F]', ').']);
+});
+
+test('an inline element inside nested spans: the run carries the merged size and colour (the export picture is looked up by them)', () => {
+  const html = '<span data-c="#D62828">a<span data-fs="20">b <span data-x="rich-paste:math" data-v="x^2">x</span></span></span>';
+  const run = parseRich(html)[0].find((r) => r.ix);
+  assert.equal(run.fs, 20);
+  assert.equal(run.c, '#d62828');
+  assert.equal(inlineKey(run.ix, run.iv, run.disp, run.fs || 14, run.c || '#000000'), 'rich-paste:math|x^2|0|20|#d62828');
 });

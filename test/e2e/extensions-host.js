@@ -182,7 +182,8 @@ const { launch, root } = require('./harness/app');
   await ed(async ([r, f]) => { const imgs = await window.__app.active.inlineImages(null); await window.__app.active.flush(); await window.api.exportTo(r, null, f, imgs); }, [rel, out]);
   const txt = execFileSync('pdftotext', [out, '-']).toString();
   const imgs = execFileSync('pdfimages', ['-list', out]).toString().trim().split('\n').slice(2);
-  check('export: the inline element is a picture, not its fallback text', !txt.includes('{{alpha') && txt.includes('before') && imgs.length >= 2, JSON.stringify({ txt: txt.slice(0, 120), imgs: imgs.length }));
+  // (its fallback text lies invisible on the picture: copying it from the PDF gives that text)
+  check('export: the inline element is a picture, its text stays copyable', txt.includes('{{alpha') && txt.includes('before') && imgs.length >= 2, JSON.stringify({ txt: txt.slice(0, 120), imgs: imgs.length }));
   const plainOut = path.join(tmp, 'plain.pdf');
   await ed(async ([r, f]) => window.api.exportTo(r, null, f), [rel, plainOut]);
   check('export without pictures falls back to the text', execFileSync('pdftotext', [plainOut, '-']).toString().includes('{{alpha}}'));
