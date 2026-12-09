@@ -178,8 +178,89 @@ async function whileSpeaking() {
   const lives = await app.evaluate(() => globalThis.said.live);
   check('"Show text while speaking" off: no live passes, the text comes at the pause', lives === 0 && await ghost() === null, String(lives));
 
-  // the app closes in the middle of a phrase
   await ed(() => { window.__app.settings.speech.live = true; });
+  await app.evaluate(() => { globalThis.said.final = 20; });
+
+  // the caret moves, the formatting changes: the words follow; the caret stays visible
+  await ed(() => {
+    const e = window.__app.active;
+    e.addText(e.pages[0].id, { id: 'move', x: 60, y: 500, w: 300, fs: 14, c: '#1c1c1e', text: 'alpha beta', ff: 'carlito' });
+    const el = document.querySelector('.textbox[data-id="move"]');
+    el.focus();
+    const r = document.createRange(); r.setStart(el.firstChild, 5); r.collapse(true);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  await mic.click();
+  await win.waitForFunction(() => /zzprovisional/.test(document.querySelector('.dict-ghost')?.textContent || ''), null, { timeout: 25000 });
+  const caretAt = () => ed(() => {
+    const g = document.querySelector('.dict-ghost');
+    const c = g && g.querySelector('.dict-caret');
+    const r = c && c.getBoundingClientRect();
+    return { text: g && g.textContent, caretBefore: !!(c && c.nextSibling && c.nextSibling.classList && c.nextSibling.classList.contains('dict-prov')), visible: !!r && r.height > 5 };
+  });
+  const first = await caretAt();
+  check('the caret stays visible at the insertion point while the words show', first.caretBefore && first.visible, JSON.stringify(first));
+  await ed(() => {
+    const el = document.querySelector('.textbox[data-id="move"]');
+    const r = document.createRange(); r.setStart(el.firstChild, 2); r.collapse(true);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  await win.waitForTimeout(150); // sooner than the next live pass
+  const moved = await caretAt();
+  check('moving the caret moves the words (and the caret) with it', /^al\s*zzprovisional words/.test(moved.text) && moved.caretBefore && moved.visible, JSON.stringify(moved));
+  await ed(() => {
+    const el = document.querySelector('.textbox[data-id="move"]');
+    const r = document.createRange(); r.setStart(el.firstChild, 0); r.setEnd(el.firstChild, 2);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.execCommand('bold');
+    const c = document.createRange(); c.setStart(el.querySelector('b').firstChild, 1); c.collapse(true);
+    getSelection().removeAllRanges(); getSelection().addRange(c);
+  });
+  await win.waitForTimeout(150);
+  const bold = await ed(() => { const g = document.querySelector('.dict-ghost'); return { html: g && g.innerHTML, box: document.querySelector('.textbox[data-id="move"]').innerHTML }; });
+  check('a format change shows in the copy, the words stay where the caret is', /<b>a/.test(bold.html || '') && /zzprovisional/.test(bold.html || ''), JSON.stringify(bold));
+
+  // an input method composing: the box is back in view, the words wait
+  await ed(() => document.querySelector('.textbox[data-id="move"]').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+  const composing = await ed(() => ({ ghost: !!document.querySelector('.dict-ghost'), live: !!document.querySelector('.textbox-wrap.dict-live'), opacity: getComputedStyle(document.querySelector('.textbox[data-id="move"]')).opacity }));
+  await win.waitForTimeout(2500); // later live passes must not bring the copy back
+  const still = await ed(() => ({ ghost: !!document.querySelector('.dict-ghost'), live: !!document.querySelector('.textbox-wrap.dict-live') }));
+  check('while composing the copy is gone and the box is visible', !composing.ghost && !composing.live && composing.opacity === '1' && !still.ghost && !still.live, JSON.stringify([composing, still]));
+  await ed(() => document.querySelector('.textbox[data-id="move"]').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await waitGhost();
+  check('after the composition the words show again', await ed(() => !!document.querySelector('.textbox-wrap.dict-live')));
+  await stop();
+  await ed(() => { window.__app.active.finishEditing(true); });
+  await win.keyboard.press('Escape');
+
+  // a click away before the first phrase is in: the new box is not lost
+  await app.evaluate(() => { globalThis.said.final = 30; });
+  const boxes = await ed(() => document.querySelectorAll('.textbox').length);
+  await mic.click();
+  await win.waitForFunction((n) => document.querySelectorAll('.textbox').length === n + 1, boxes, { timeout: 10000 });
+  await ed(() => document.activeElement.blur()); // the empty box is dropped at once
+  await win.waitForFunction(() => [...document.querySelectorAll('.textbox')].some((el) => el.textContent.includes('final phrase 31.')), null, { timeout: 25000 });
+  await stop();
+  await win.keyboard.press('Escape');
+  const kept = await data();
+  check('clicking away before the first phrase does not lose it', kept.some((t) => t.includes('final phrase 31.')), JSON.stringify(kept));
+
+  // the chat input shows the words, never sends them
+  await ed(() => { window.__app.settings.ai = { enabled: true, via: 'claudecode' }; });
+  await win.keyboard.press('Control+j');
+  await win.locator('.chat-input').waitFor();
+  await app.evaluate(() => { globalThis.said.final = 40; });
+  await win.locator('.chat-mic').click();
+  await win.waitForFunction(() => /zzprovisional/.test(document.querySelector('.chat-live')?.textContent || ''), null, { timeout: 25000 });
+  const chat = await ed(() => ({ value: document.querySelector('.chat-input').value, sent: window.__app.active.aiPanel.chat.messages.length }));
+  check('chat: the provisional words show apart from the message, nothing is sent', chat.value === '' && chat.sent === 0, JSON.stringify(chat));
+  await win.waitForFunction(() => /final phrase 41\./.test(document.querySelector('.chat-input').value) && !(document.querySelector('.chat-live')?.textContent), null, { timeout: 25000 });
+  await win.locator('.chat-mic').click();
+  await win.waitForFunction(() => !document.querySelector('.mic-btn.on'), null, { timeout: 15000 });
+  check('chat: the final words replace them in the input', /^final phrase 41\./.test(await win.locator('.chat-input').inputValue()) && !(await ed(() => document.querySelector('.chat-live')?.textContent)));
+  await ed(() => { window.__app.active.aiPanel.input.value = ''; });
+
+  // the app closes in the middle of a phrase
   await mic.click();
   await waitGhost();
   await app.close();
