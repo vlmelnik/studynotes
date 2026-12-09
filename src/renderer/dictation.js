@@ -138,7 +138,8 @@ export const dictation = new Dictation();
 /**
  * A mic button: a click starts dictation (after the setup popover the first
  * time); a click while dictating stops it. target() gives { insert(text) } and,
- * where words can be shown while speaking, provisional(text).
+ * where words can be shown while speaking, provisional(text); begin() / end()
+ * if it wants to know when the dictation runs.
  */
 export function micButton(app, { target, className = 'icon-btn', size = 18 } = {}) {
   const btn = h('button', { class: `${className} mic-btn`, title: tr('Dictate (speech to text)'), 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
@@ -156,12 +157,15 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
         onText: (text) => t.insert(text),
         onLive: t.provisional,
         onState: (st) => {
-          if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); }
+          if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); if (!st.on) t.end?.(); }
           if ('level' in st) btn.style.setProperty('--level', String(Math.min(1, st.level * 12)));
           if ('busy' in st) btn.classList.toggle('busy', st.busy);
         },
       });
-      if (started) toast(tr('Listening… click the microphone again to stop.'), { timeout: 2500 });
+      if (started) {
+        t.begin?.();
+        toast(tr('Listening… click the microphone again to stop.'), { timeout: 2500 });
+      }
     } catch (err) {
       toast(`${tr('The microphone could not be used')}: ${err.message || err}`, { error: true });
     }

@@ -22,6 +22,9 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('compositionend', composition(false), true);
 }
 
+/** An input method is composing in the box. */
+export const isComposing = (el) => composing.has(el);
+
 /** el: a .textbox; text: the provisional words, '' removes them. */
 export function showProvisional(el, text) {
   const wrap = el.closest('.textbox-wrap');

@@ -156,6 +156,9 @@ contextBridge.exposeInMainWorld('api', {
   chatSave: invoke('chat:save'),
   chatDelete: invoke('chat:delete'),
   chatStop: invoke('chat:stop'),
+  dictationFixStart: invoke('dictation:fixStart'),
+  dictationFix: invoke('dictation:fix'),
+  dictationFixStop: invoke('dictation:fixStop'),
   onChatEvent: (fn) => ipcRenderer.on('chat:event', (_e, id, ev) => fn(id, ev)),
   // Claude (MCP): the app answers tool calls that come in over the local pipe
   mcpSetEnabled: invoke('mcp:setEnabled'),

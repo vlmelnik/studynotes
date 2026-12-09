@@ -26,6 +26,7 @@ import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
+import fixMod from '../shared/dictation-fix.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -772,6 +773,7 @@ class App {
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
+    let claude = fixMod.claudeAssistant(this.settings);
     let guide;
     const openPro = () => this.openPro();
     const show = (key, entryId) => {
@@ -785,6 +787,8 @@ class App {
         built.delete('addons');
         hasPro = this.hasPro();
       }
+      // the dictation card says whether its AI correction can run
+      if (fixMod.claudeAssistant(this.settings) !== claude) { built.delete('addons'); claude = !claude; }
       if (!built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
       pane.replaceChildren(built.get(sec[0]));
       if (sec[0] === 'about') pane.querySelector('.pro-key').setAttribute('aria-label', tr('StudyNotes Pro key'));
@@ -1058,6 +1062,13 @@ class App {
     const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.fixedLanguage = v; if (v !== 'auto') sp.language = v; this.saveSettings(); });
     const spLive = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sp.live !== false, onchange: (e) => { sp.live = e.target.checked; this.saveSettings(); } }),
       h('span', {}, 'Show text while speaking', h('small', {}, 'Dictated words appear in the text box as you talk and are corrected at each pause.')));
+    // AI correction of dictated phrases: only with the assistant on Claude Code (desktop)
+    const canFix = fixMod.claudeAssistant(s);
+    const spFix = ['web', 'android'].includes(this.info.platform) ? null
+      : h('label', { class: 'check sp-fix' }, h('input', { type: 'checkbox', checked: canFix && sp.aiFix !== false, disabled: !canFix, onchange: (e) => { sp.aiFix = e.target.checked; this.saveSettings(); } }),
+        h('span', {}, 'Correct dictated text with AI', h('small', {}, canFix
+          ? 'Each phrase and the nearby text of the page are sent to Claude through your Claude Code.'
+          : 'Needs the AI assistant set up with Claude Code (Settings → AI assistant).')));
     const spBtn = h('button', { class: 'btn small', hidden: true }, 'Download the model');
     const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
     const spOthers = h('div', { class: 'sp-others', hidden: true });
@@ -1133,7 +1144,7 @@ class App {
         settings: [
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), spModel),
           h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), spLang),
-          spLangNote, spLive,
+          spLangNote, spLive, spFix,
           h('div', { class: 'row wrap' }, spBtn, spDel), spLine, spOthers,
         ],
       }),
