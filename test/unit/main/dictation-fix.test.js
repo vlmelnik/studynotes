@@ -30,7 +30,7 @@ function setup(t, opts = {}) {
     }
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
   });
-  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : []);
   return { fixer, log, children };
 }
 
