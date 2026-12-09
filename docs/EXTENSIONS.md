@@ -94,10 +94,12 @@ the extension off show it. `def`:
 - `edit(value, { display }) → Promise<string | null>` (optional): runs on
   double-click. Return the new value, or `null` to cancel. Use
   `host.ui.prompt` or your own dialog.
-- `exportImage(value, { display, color, fontSize, scale }) → Promise<{ png, width, height, baseline }>`:
+- `exportImage(value, { display, color, fontSize, scale }) → Promise<{ png, width, height, baseline, pad }>`:
   used by *Export PDF*. `png` is the PNG file (Uint8Array, drawn at `scale` ×
   for sharpness). `width`, `height` and `baseline` (measured from the top)
-  are given in the same units as `fontSize`. The export places the picture
+  are given in the same units as `fontSize`. `pad` (optional) is a clear
+  margin round the drawing, for glyphs that stick out a little: it is not
+  counted in the line height or width. The export places the picture
   on the text line. A display formula alone on its line is centred. The host
   caches results per value and style. Other ways out (send by e-mail,
   saving into an opened PDF, Drive) get the fallback text for now.

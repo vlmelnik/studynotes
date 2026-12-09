@@ -357,7 +357,7 @@ class ExtensionHost {
 
   /**
    * Pictures of the inline elements in `htmls` for the PDF export:
-   * { 'kind|value|display|fontSize|color': { png: Uint8Array, width, height, baseline } }.
+   * { 'kind|value|display|fontSize|color': { png: Uint8Array, width, height, baseline, pad } }.
    */
   async exportImages(boxes) {
     const out = {};
@@ -378,7 +378,7 @@ class ExtensionHost {
         if (!img) {
           try {
             const r = await x.def.exportImage(value, { display, color: c, fontSize, scale: 4 });
-            if (r && r.png && r.width > 0 && r.height > 0) img = { png: new Uint8Array(r.png), width: +r.width, height: +r.height, baseline: +r.baseline || +r.height };
+            if (r && r.png && r.width > 0 && r.height > 0) img = { png: new Uint8Array(r.png), width: +r.width, height: +r.height, baseline: +r.baseline || +r.height, pad: Math.max(0, +r.pad || 0) };
           } catch (err) { console.error(`[extensions] ${x.id}: exportImage`, err); }
           if (img) { if (this.imageCache.size > 500) this.imageCache.clear(); this.imageCache.set(key, img); }
         }

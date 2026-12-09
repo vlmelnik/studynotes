@@ -13,7 +13,7 @@ const { paperGeometry, pageBackground, isDark } = require('../shared/paper');
 const { boxWarp, applyH, colourAt, validStops } = require('../shared/warp');
 const { boxStyle, roundedRect, softOf, textMaxWidth, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
 const { stacked } = require('../shared/stacking');
-const { parseRich, plainToHtml, layoutRich, inlineKey } = require('../shared/richtext');
+const { parseRich, plainToHtml, layoutRich, lineBox, inlineKey } = require('../shared/richtext');
 const { fontFiles, FALLBACK_FILE } = require('../shared/fonts');
 const { strokeBBox, capsulePolygon } = require('../shared/geometry');
 const { LINE_H } = require('../shared/util');
@@ -148,7 +148,7 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   const measureCache = new Map();
   const sizeOf = (st) => st.fs || fs;
   const mSync = (t, st) => {
-    if (st.img) return st.img.width;
+    if (st.img) return st.img.width - 2 * st.img.pad; // (its clear margin may overhang)
     const key = `${vkey(st)}|${sizeOf(st)}|${t}`;
     let v = measureCache.get(key);
     if (v === undefined) { v = measureWithChain(t, variants.get(vkey(st)), sizeOf(st)); measureCache.set(key, v); }
@@ -160,10 +160,12 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   // line wrapped, the box is only as wide as its longest line.
   const wrapped = lines.some((l, idx) => idx > 0 && l.joinBefore !== '\n');
   const alignW = aw && !wrapped ? Math.min(maxW, Math.max(0, ...lines.map((l) => l.width))) : maxW;
-  // a line is as tall as its largest letters or its tallest picture
-  const imgs = (line) => line.runs.filter((r) => r.img).map((r) => r.img);
-  const heightOf = (line) => Math.max(Math.max(fs, ...line.runs.map(sizeOf), 1) * lh, ...imgs(line).map((m) => m.height * 1.15));
-  if (dry) return { h: lines.reduce((sum, line) => sum + heightOf(line), 0), w: alignW };
+  // Like CSS line boxes: the strut is never smaller than the box's own font
+  // size; pictures (formulas) sit on its baseline and grow the line only by
+  // what sticks out above or below it.
+  const lm = variants.get(vkey({}))[0].metrics;
+  const boxOf = (line) => lineBox({ size: Math.max(fs, ...line.runs.map(sizeOf), 1), lh, asc: lm.asc, desc: lm.desc, imgs: line.runs.filter((r) => r.img).map((r) => r.img) });
+  if (dry) return { h: lines.reduce((sum, line) => sum + boxOf(line).h, 0), w: alignW };
   // "Match the document": soft letters like the scan. A PDF has no blur, so
   // the letters' outlines are collected into one form that is placed several
   // times, a little shifted and faint (≈ a Gaussian blur); the real text is
@@ -171,19 +173,14 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   const acc = soft > 0 ? { ops: '', xobj: {} } : null;
   let ly = y;
   for (const line of lines) {
-    // Like CSS line boxes: never smaller than the box's own font size (the strut).
-    const lfs = Math.max(fs, ...line.runs.map(sizeOf), 1);
-    const lineH = heightOf(line);
-    const lm = variants.get(vkey({}))[0].metrics;
-    const li = imgs(line);
-    const imgTop = li.length ? (lineH - Math.max(...li.map((m) => m.height))) / 2 + Math.max(...li.map((m) => m.baseline)) : 0;
-    const by = ly + Math.max((lineH - (lm.asc - lm.desc) * lfs) / 2 + lm.asc * lfs, imgTop);
+    const { h: lineH, base } = boxOf(line);
+    const by = ly + base;
     // a display formula alone on its line is centred
     const alone = line.runs.some((r) => r.disp && r.img) && line.runs.every((r) => r.disp || !r.t.trim());
     const dx = al === 'center' || alone ? (alignW - line.width) / 2 : al === 'right' ? alignW - line.width : 0;
     for (const run of line.runs) {
       if (run.img) {
-        const ix = x + dx + run.x, top = by - run.img.baseline;
+        const ix = x + dx + run.x - run.img.pad, top = by - run.img.baseline;
         const [u0, v0] = map(ix, top + run.img.height);
         page.drawImage(run.img.pdfImage, { x: u0, y: v0, width: run.img.width * k, height: run.img.height * k, rotate: degrees(normRotation(rot) - (turn || 0)) });
         continue;
@@ -638,13 +635,15 @@ async function exportNotebook(args) {
     return imageCache.get(src);
   };
   // Pictures of extension inline elements (formulas …), drawn by the renderer:
-  // { key: { png, width, height, baseline } } in page units. Embedded once each.
+  // { key: { png, width, height, baseline, pad } } in page units (pad: a clear
+  // margin round the formula, outside its line box). Embedded once each.
   const inlineCache = new Map();
   const given = args.inline && typeof args.inline === 'object' ? args.inline : null;
   const inline = given ? async (key) => {
     const m = Object.prototype.hasOwnProperty.call(given, key) ? given[key] : null;
     if (!m || !m.png || !(m.width > 0) || !(m.height > 0)) return null;
-    if (!inlineCache.has(key)) inlineCache.set(key, out.embedPng(m.png).then((pdfImage) => ({ pdfImage, width: +m.width, height: +m.height, baseline: Math.min(+m.height, Math.max(0, +m.baseline || +m.height)) }), () => null));
+    const pad = Math.min(Math.max(0, +m.pad || 0), m.width / 4, m.height / 4);
+    if (!inlineCache.has(key)) inlineCache.set(key, out.embedPng(m.png).then((pdfImage) => ({ pdfImage, width: +m.width, height: +m.height, baseline: Math.min(+m.height, Math.max(0, +m.baseline || +m.height)), pad }), () => null));
     return inlineCache.get(key);
   } : null;
   const ctx = { fonts, images, inline };
