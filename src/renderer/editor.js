@@ -958,9 +958,12 @@ export class Editor {
     return {
       provisional: (text) => { const el = find(); if (el) showProvisional(el, text); },
       insert: (text) => {
+        const lost = () => toast(`Dictation: the text box is gone, this text could not be placed: ${text}`, { error: true, timeout: 9000 });
         let el = find();
-        if (!el) el = this.dictationBox(ref, fresh, find);
-        if (!el) { toast(`Dictation: the text box is gone, this text could not be placed: ${text}`, { error: true, timeout: 9000 }); return; }
+        try {
+          if (!el) el = this.dictationBox(ref, fresh, find);
+        } catch (err) { console.error(err); el = null; }
+        if (!el) { lost(); return; }
         showProvisional(el, '');
         if (el.getAttribute('contenteditable') !== 'true' || document.activeElement !== el) {
           if (!this.textEdit || this.textEdit.id !== ref.id) this.editText(ref.pageId, ref.id);
@@ -973,6 +976,7 @@ export class Editor {
         this.checkpointTextEdit();
         document.execCommand('insertText', false, liveMod.joinSpoken(el.textContent || '', text));
         this.checkpointTextEdit();
+        fresh = null; // it holds text now: deleting it later is the user's choice
       },
     };
   }
@@ -984,7 +988,10 @@ export class Editor {
     const there = () => this.pageData(ref.pageId)?.texts.find((q) => q.id === ref.id);
     if (!there()) {
       if (!fresh || !this.pages.some((p) => p.id === ref.pageId)) return null;
+      // (a box being edited elsewhere is finished first: its blur must not finish the new one)
+      this.finishEditing();
       this.addText(ref.pageId, { ...fresh });
+      if (!there()) return null;
     }
     let el = find();
     const index = this.pages.findIndex((p) => p.id === ref.pageId);

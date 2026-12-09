@@ -7,7 +7,20 @@ import live from '../shared/live-dictation.js';
 
 const { joinSpoken } = live;
 
-const shown = new WeakMap(); // box → { text, composing, frame, stop }
+const shown = new WeakMap(); // box → { text, frame, stop, redraw }
+// boxes an input method is composing in; kept apart from the words shown,
+// which are dropped at every phrase end while the composition goes on
+const composing = new WeakSet();
+const composition = (on) => (e) => {
+  const box = e.target && e.target.closest && e.target.closest('.textbox');
+  if (!box) return;
+  if (on) composing.add(box); else composing.delete(box);
+  shown.get(box)?.redraw();
+};
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('compositionstart', composition(true), true);
+  document.addEventListener('compositionend', composition(false), true);
+}
 
 /** el: a .textbox; text: the provisional words, '' removes them. */
 export function showProvisional(el, text) {
@@ -21,31 +34,26 @@ export function showProvisional(el, text) {
   }
   if (!st) st = follow(el, wrap);
   st.text = text;
-  draw(el, wrap, st.composing ? '' : text);
+  draw(el, wrap, composing.has(el) ? '' : text);
 }
 
 // redraw on every change of the box, its frame or the caret; until stopped
 function follow(el, wrap) {
-  const st = { text: '', composing: false, frame: 0 };
+  const st = { text: '', frame: 0 };
   const redraw = () => {
     st.frame = 0;
     if (!el.isConnected) { st.stop(); return; }
-    draw(el, wrap, st.composing ? '' : st.text);
+    draw(el, wrap, composing.has(el) ? '' : st.text);
   };
+  st.redraw = redraw;
   const later = () => { if (!st.frame) st.frame = requestAnimationFrame(redraw); };
-  const compose = (on) => () => { st.composing = on; redraw(); };
-  const start = compose(true), end = compose(false);
   const watch = new MutationObserver(later);
   watch.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
   watch.observe(wrap, { attributes: true });
   document.addEventListener('selectionchange', later);
-  el.addEventListener('compositionstart', start);
-  el.addEventListener('compositionend', end);
   st.stop = () => {
     watch.disconnect();
     document.removeEventListener('selectionchange', later);
-    el.removeEventListener('compositionstart', start);
-    el.removeEventListener('compositionend', end);
     cancelAnimationFrame(st.frame);
     shown.delete(el);
   };
