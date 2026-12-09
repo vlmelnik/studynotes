@@ -782,6 +782,8 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 .dict-ghost.warp { transform: translate(50%, 50%) rotate(var(--rot, 0deg)) translate(-50%, -50%) !important; }
 .dict-ghost.grad { color: var(--c) !important; background-image: none !important; }
 .dict-prov { opacity: .5; }
+.dict-caret { display: inline-block; width: 0; height: 1.1em; vertical-align: text-bottom; border-left: 1px solid currentColor; margin-right: -1px; animation: dict-blink 1.06s steps(1) infinite; }
+@keyframes dict-blink { 50% { opacity: 0; } }
 /* text box style popup */
 .tb-box { width: 34px; }
 .box-prev { display: inline-block; width: 18px; height: 18px; border-radius: 3px; vertical-align: middle; }
@@ -1157,6 +1159,7 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 :root[data-theme="dark"] .chat-composer { box-shadow: 0 1px 6px rgba(0, 0, 0, .28); }
 .chat-input { width: 100%; border: 0; outline: none; resize: none; background: transparent; color: var(--text); font: inherit; line-height: 1.45; padding: 0; margin: 0; min-height: 44px; max-height: 240px; overflow-y: hidden; box-sizing: border-box; user-select: text; }
 .chat-input::placeholder { color: var(--muted); }
+.chat-live { color: var(--muted); font-style: italic; line-height: 1.45; max-height: 4.4em; overflow: hidden; overflow-wrap: anywhere; margin-bottom: 2px; }
 .chat-composer-row { display: flex; align-items: center; gap: 2px; margin-top: 6px; }
 .chat-composer-row .icon-btn { width: 30px; height: 30px; border-radius: 8px; flex: none; }
 .chat-send { margin-left: auto; width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; display: inline-grid; place-items: center; flex: none; cursor: pointer; background: var(--accent); color: #fff; transition: opacity .12s, filter .12s; }

@@ -258,13 +258,18 @@ export class AiPanel {
     this.fileChips = h('div', { class: 'chat-files' });
     this.sendBtn = h('button', { type: 'button', class: 'chat-send', onclick: () => (this.running ? this.stopChat() : this.sendChat()) });
     const attach = h('button', { type: 'button', class: 'icon-btn chat-attach', title: 'Attach files', 'aria-label': 'Attach files', html: icon('plus', 18), onclick: () => picker.click() });
-    const mic = micButton(this.editor.app, { className: 'icon-btn chat-mic', target: () => ({ insert: (text) => {
-      const v = this.input.value;
-      this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
-      this.syncComposer();
-      this.input.scrollTop = this.input.scrollHeight;
-    } }) });
-    const composer = h('div', { class: 'chat-composer' }, picker, this.fileChips, this.input,
+    // the words still being spoken: a line of their own, never part of the message
+    this.liveLine = h('div', { class: 'chat-live', 'aria-hidden': 'true', hidden: true });
+    const mic = micButton(this.editor.app, { className: 'icon-btn chat-mic', target: () => ({
+      provisional: (text) => { this.liveLine.textContent = text; this.liveLine.hidden = !text; },
+      insert: (text) => {
+        const v = this.input.value;
+        this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
+        this.syncComposer();
+        this.input.scrollTop = this.input.scrollHeight;
+      },
+    }) });
+    const composer = h('div', { class: 'chat-composer' }, picker, this.fileChips, this.liveLine, this.input,
       h('div', { class: 'chat-composer-row' }, attach, mic, this.sendBtn));
     composer.addEventListener('click', (e) => {
       if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
