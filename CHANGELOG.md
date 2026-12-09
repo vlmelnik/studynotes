@@ -6,6 +6,8 @@
 
 - Bullets: Enter on a bulleted line of an older box without formatting continues the list again after a plain line was split with Enter.
 
+- Dictation (Pro): with the AI assistant set up with Claude Code, each dictated phrase in a text box is corrected a moment after it appears – misheard words, punctuation and capitals, using the nearby text of the page; nothing is added or translated. You can keep typing; Ctrl+Z brings the spoken words back. The phrase and the nearby page text are sent to Claude; Settings → Add-ons → Speech to text turns it off.
+
 - Text bar: the size arrows keep working when the text grows (the bar used to slide away from the pointer after the first click).
 
 - Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.

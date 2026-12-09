@@ -229,6 +229,9 @@ Each method registers a listener and returns nothing. They are plain
 | `chatSave` | `chat` | – | Saves a chat (`id`, `title`, `notebook`, `sessionId`, `messages`). | needed |
 | `chatDelete` | `id` | – | Deletes a saved chat. | needed |
 | `chatStop` | `id` | nothing | Stops a running chat turn. | desktop-only |
+| `dictationFixStart` | – | `true` if a process was prepared | Dictation starts: has the Claude Code CLI ready for the first phrase (Pro, AI assistant on Claude Code, not switched off). | desktop-only |
+| `dictationFix` | `{ phrase, page, terms }` | the corrected phrase, or `null` to keep it | Corrects a dictated phrase with the user's Claude Code (Haiku, no tools, no MCP). `page` is nearby page text, sent as context. | desktop-only |
+| `dictationFixStop` | – | nothing | Ends the prepared process. | desktop-only |
 | `onChatEvent` | `fn(id, { kind: 'session' \| 'text' \| 'tool' \| 'done', … })` | nothing | Events of a chat turn. | desktop-only |
 | `mcpSetEnabled` | `on` | `true` when the pipe for Claude is open | Opens or closes the local connection for Claude (MCP), see `src/main/mcp-server.js`. | desktop-only |
 | `mcpInstallClaude` | – | `{ file, files }` | Adds StudyNotes to Claude Desktop's MCP servers in every config copy (normal and Microsoft Store build), keeps a `.bak`. | desktop-only |

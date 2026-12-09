@@ -782,6 +782,8 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 .dict-ghost.warp { transform: translate(50%, 50%) rotate(var(--rot, 0deg)) translate(-50%, -50%) !important; }
 .dict-ghost.grad { color: var(--c) !important; background-image: none !important; }
 .dict-prov { opacity: .5; }
+/* a dictated phrase the AI just corrected */
+::highlight(dict-fix) { background-color: rgba(255, 210, 0, .45); }
 .dict-caret { display: inline-block; width: 0; height: 1.1em; vertical-align: text-bottom; border-left: 1px solid currentColor; margin-right: -1px; animation: dict-blink 1.06s steps(1) infinite; }
 @keyframes dict-blink { 50% { opacity: 0; } }
 /* text box style popup */
