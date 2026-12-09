@@ -15,7 +15,6 @@ Last line end.`;
 const FORMULAS = 6;
 const WORDS = ['Reverse', 'falls.', 'Also', 'Last', 'end.'];
 const MATH = 'rich-paste:math';
-const LATEX = ['_{', '\\text', '^\\circ', '\\oint', '\\frac', '\\sqrt', '\\colorbox', '\\vec', '\\mathit', '\\tilde', '\\mathcal', '\\mathscr', '\\wp', '\\color', '$'];
 
 // formulas whose glyphs overhang their layout box (right, left+right, bottom, bottom, top, top)
 const OVERHANG = ['\\vec{f}', '\\mathit{fy}', '\\tilde{J}', '\\mathcal{T}^{2}', '\\mathscr{Z}', '\\wp'];
@@ -141,6 +140,8 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
     };
     const exportPdf = async (rel, name) => {
       const out = path.join(tmp, name);
+      // the formulas' LaTeX, as the notebook holds it
+      const values = await ed(() => [...document.querySelectorAll('[data-x="rich-paste:math"]')].map((el) => el.dataset.v));
       await ed(async ([r, f]) => { const imgs = await window.__app.active.inlineImages(null); await window.__app.active.flush(); await window.api.exportTo(r, null, f, imgs); }, [rel, out]);
       const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(out)), useWorkerFetch: false, isEvalSupported: false }).promise;
       const page = await doc.getPage(1);
@@ -153,9 +154,11 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
         for (const item of items) for (const w of words) if (!b[w] && item.str.split(/\s+/).includes(w)) b[w] = pageH - item.transform[5];
         return b;
       };
-      return { out, txt: execFileSync('pdftotext', [out, '-']).toString(), drawn, base };
+      return { out, txt: execFileSync('pdftotext', [out, '-']).toString(), drawn, base, values };
     };
-    const noLatex = (txt) => !LATEX.some((s) => txt.includes(s));
+    // every formula can be copied from the PDF as its LaTeX (invisible text on the picture)
+    const flat = (t) => t.replace(/\s+/g, '');
+    const copyable = (r) => r.values.length > 0 && r.values.every((v) => flat(r.txt).includes(flat(v)));
 
     // --- 1. a text box: the formulas' sizes, no cut-off, the lines' places ---------
     const rel = await open('Formula export');
@@ -185,7 +188,7 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
     check('a formula in a colour (\\color{red}) is drawn in it', (pics.find((p) => p.value.includes('\\color{red}')) || {}).red > 20, JSON.stringify(pics.map((p) => [p.value, p.red])));
 
     const main = await exportPdf(rel, 'formulas.pdf');
-    check('the PDF text has no LaTeX source', noLatex(main.txt) && main.txt.includes('Reverse') && main.txt.includes('end.'), main.txt);
+    check('copying from the PDF gives each formula\'s LaTeX, and the words around it', copyable(main) && main.txt.includes('Reverse') && main.txt.includes('end.'), main.txt);
     check('the page draws a picture per formula', main.drawn === FORMULAS, String(main.drawn));
     const base = main.base(WORDS);
     check('every reference word is in the PDF', WORDS.every((w) => base[w] !== undefined), JSON.stringify(base));
@@ -215,7 +218,7 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
     }
     check('the ink of each picture is where the formula is on screen (±1 unit on every side)', dev.every((d) => d.d.every((x) => Math.abs(x) <= 1)), JSON.stringify(dev));
     const overhang = await exportPdf(relO, 'overhang.pdf');
-    check('overhang: no LaTeX in the PDF text, a picture per formula', noLatex(overhang.txt) && overhang.drawn === tex.length, JSON.stringify({ drawn: overhang.drawn, txt: overhang.txt }));
+    check('overhang: each formula copyable as LaTeX, a picture per formula', copyable(overhang) && overhang.drawn === tex.length, JSON.stringify({ drawn: overhang.drawn, txt: overhang.txt }));
 
     // --- 3. an invalid formula keeps one line; a box with its own line height ----------------------
     const rel3 = await open('Formula lines');
@@ -240,7 +243,7 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
     check('the box with line height 2: lines as far apart as on screen (±1.5 units)',
       Math.abs(gap('Alpha', 'Gamma', lhScreen)) <= 1.5 && Math.abs(gap('Gamma', 'Delta', lhScreen)) <= 1.5,
       JSON.stringify({ pdf: [b3.Gamma - b3.Alpha, b3.Delta - b3.Gamma], screen: [lhScreen.at.Gamma.cy - lhScreen.at.Alpha.cy, lhScreen.at.Delta.cy - lhScreen.at.Gamma.cy] }));
-    check('lines: no LaTeX in the PDF text, a picture per formula', noLatex(lines.txt) && lines.drawn === 3, JSON.stringify({ drawn: lines.drawn, txt: lines.txt }));
+    check('lines: each formula copyable as LaTeX, a picture per formula', copyable(lines) && lines.drawn === 3, JSON.stringify({ drawn: lines.drawn, txt: lines.txt }));
 
     // --- 4. a table cell on light and on dark paper -------------------------------------------------
     for (const dark of [false, true]) {
@@ -264,7 +267,7 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
         pt.filter((p) => p.color === want).length === 2 && pt.filter((p) => p.color === '#ff8a80').length === 1
         && pt.every((p) => { const c = hex(p.color); return p.mean.every((v, k) => Math.abs(v - c[k]) <= 12); }), JSON.stringify(pt.map((p) => [p.color, p.mean.map(Math.round)])));
       const tp = await exportPdf(relT, `table-${name}.pdf`);
-      check(`table on ${name} paper: no LaTeX in the PDF text, a picture per formula`, noLatex(tp.txt) && tp.drawn === 3, JSON.stringify({ drawn: tp.drawn, txt: tp.txt }));
+      check(`table on ${name} paper: each formula copyable as LaTeX, a picture per formula`, copyable(tp) && tp.drawn === 3, JSON.stringify({ drawn: tp.drawn, txt: tp.txt }));
     }
   } finally {
     await app.close();

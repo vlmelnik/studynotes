@@ -3,7 +3,7 @@
 // notes are drawn on top as vectors (ink, shapes, text, tables) plus the
 // embedded images – sharp at any zoom, small files.
 
-const { PDFDocument, rgb, BlendMode, degrees, pushGraphicsState, popGraphicsState, moveTo, lineTo, closePath, clipEvenOdd, endPath, concatTransformationMatrix, setGraphicsState, drawObject: doXObject } = require('pdf-lib');
+const { PDFDocument, rgb, BlendMode, degrees, pushGraphicsState, popGraphicsState, setCharacterSqueeze, moveTo, lineTo, closePath, clipEvenOdd, endPath, concatTransformationMatrix, setGraphicsState, drawObject: doXObject } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
 const { fillFormInPlace } = require('./pdf-form');
 // Ligatures would be drawn as one glyph that PDF readers can't copy/search ("ti" in "Wichtig" vanished).
@@ -127,6 +127,9 @@ function measureWithChain(text, chain, size) {
 // Rich text: per-run bold/italic/underline plus optional size, font and colour
 // (<span data-fs data-ff data-c>). Lines are as tall as their largest run, like
 // in the browser. `al` = left | center | right.
+// What a formula (an extension's inline element) gives when it is copied from the PDF: its source, like in the app.
+const sourceOf = (run) => (run.disp ? '$$' + run.iv + '$$' : '$' + run.iv + '$');
+
 async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null, aw = false }, map, rot, k = 1) {
   const paras = parseRich(html || plainToHtml(text || ''), { b, i, u });
   // extensions' inline elements (formulas …): pictures from the renderer, else their text
@@ -138,8 +141,9 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   for (const para of paras) for (const run of para) {
     const key = vkey(run);
     if (!variants.has(key)) variants.set(key, await fonts.get(run.ff || ff, !!run.b, !!run.i));
-    if (!run.img && run.t) {
-      for (const part of splitByGlyphs(run.t, variants.get(key))) {
+    const t = run.img ? sourceOf(run) : run.t;
+    if (t) {
+      for (const part of splitByGlyphs(t, variants.get(key))) {
         if (!part.font.pdfFont) await fonts.embed(part.font);
       }
     }
@@ -183,6 +187,20 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
         const ix = x + dx + run.x - run.img.pad, top = by - run.img.baseline;
         const [u0, v0] = map(ix, top + run.img.height);
         page.drawImage(run.img.pdfImage, { x: u0, y: v0, width: run.img.width * k, height: run.img.height * k, rotate: degrees(normRotation(rot) - (turn || 0)) });
+        // its source, invisible on top: selecting and copying the formula gives its LaTeX, search finds it
+        const parts = splitByGlyphs(sourceOf(run), variants.get(vkey(run)));
+        const rfs = sizeOf(run), iw = run.img.width - 2 * run.img.pad;
+        const tw = parts.reduce((sum, part) => sum + part.font.pdfFont.widthOfTextAtSize(part.t, rfs), 0);
+        if (tw > 0 && iw > 0) {
+          page.pushOperators(setCharacterSqueeze((100 * iw) / tw)); // squeezed to the picture's width
+          let cx = x + dx + run.x;
+          for (const part of parts) {
+            const [u, v] = map(cx, by);
+            page.drawText(part.t, { x: u, y: v, size: rfs * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
+            cx += (part.font.pdfFont.widthOfTextAtSize(part.t, rfs) * iw) / tw;
+          }
+          page.pushOperators(setCharacterSqueeze(100));
+        }
         continue;
       }
       if (!run.t.trim()) continue;
