@@ -1,4 +1,5 @@
 import katex from 'katex';
+import { formulaImage } from './math-image.js';
 
 export const KIND = 'rich-paste:math';
 
@@ -25,6 +26,10 @@ export function mathDefinition(host) {
     },
     toHtml(value, { display } = {}) {
       return katex.renderToString(value, options(display));
+    },
+    // the PDF export: the formula as a picture, set exactly as on the page
+    exportImage(value, { display, color, fontSize, scale } = {}) {
+      return formulaImage((el) => katex.render(value, el, options(display)), { display, color, fontSize, scale });
     },
     // One click: the formula itself becomes editable (MathLive) – the caret where it was clicked,
     // Enter or a click elsewhere keeps the change, Esc drops it. The stored value stays LaTeX.

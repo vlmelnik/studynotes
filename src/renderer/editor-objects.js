@@ -10,7 +10,7 @@ import { headingSize, notesStyle } from '../shared/notes-layout.js';
 import { LINE_H, escHtml } from '../shared/util.js';
 import { FONTS, DEFAULT_FONT, fontCss } from '../shared/fonts.js';
 import { stacked } from '../shared/stacking.js';
-import { PAPER_COLORS, isDark } from '../shared/paper.js';
+import { PAPER_COLORS, isDark, tableInk } from '../shared/paper.js';
 
 // SVG code in copied text (alone, maybe in a ``` block or after an XML line)
 export function svgSource(text) {
@@ -1157,7 +1157,7 @@ export const objectsMixin = {
   // on dark paper the table is dark too (black text turns light; own colours stay)
   tableElement(it, dark = false) {
     const rows = it.cells || [];
-    const ink = dark && (!it.c || isDark(it.c)) ? '#e6e7ea' : it.c || '#1c1c1e';
+    const ink = tableInk(it.c, dark);
     const table = h('table', { class: dark ? 'dark' : '', style: { fontFamily: fontCss(it.ff), fontSize: (it.fs || 12) + 'px', color: ink, width: it.cw.reduce((a, b) => a + b, 0) + 'px' } },
       h('colgroup', {}, ...it.cw.map((w) => h('col', { style: { width: w + 'px' } }))),
       ...rows.map((row, r) => h('tr', {}, ...it.cw.map((_, c) => {

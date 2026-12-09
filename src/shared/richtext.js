@@ -138,6 +138,32 @@ function plainToHtml(text) {
   return String(text).split('\n').map((l) => escHtml(l)).join('<br>');
 }
 
+// No line break between an inline element (formula …) and closing punctuation
+// right after it, or between an opening bracket and an element right after it.
+const CLOSING = /^[)\]}.,;:!?…»”’%]/;
+const OPENING = /[([{«“‘„]$/;
+const glued = (a, b) => !!a && !/^\s+$/.test(a.t) && !/^\s+$/.test(b.t)
+  && ((a.ix && !b.ix && CLOSING.test(b.t)) || (b.ix && !a.ix && OPENING.test(a.t)));
+
+/**
+ * A line box like CSS: the strut (the largest text size `size` with line
+ * height `lh` and font ascent/descent `asc`/`desc` in em, desc < 0) and the
+ * inline pictures `imgs` ({ height, baseline: from the top, pad: a clear
+ * margin round the picture that is not part of the line }) sit on one baseline.
+ * Returns the line's height and the baseline's distance from its top.
+ */
+function lineBox({ size, lh, asc, desc, imgs = [] }) {
+  const h = size * lh;
+  let above = (h - (asc - desc) * size) / 2 + asc * size;
+  let below = h - above;
+  for (const m of imgs) {
+    const pad = m.pad || 0;
+    above = Math.max(above, m.baseline - pad);
+    below = Math.max(below, m.height - m.baseline - pad);
+  }
+  return { h: above + below, base: above };
+}
+
 /**
  * Word-wrap paragraphs of styled runs.
  * measure(text, style) -> width. Each line also keeps its preceding separator
@@ -158,6 +184,13 @@ function layoutRich(paras, maxWidth, measure) {
       const isSpace = /^\s+$/.test(tok.t);
       let w = measure(tok.t, tok);
       if (!isSpace && line.width + w > maxWidth && line.runs.length) {
+        // Like the browser: no break between an inline element and the closing
+        // punctuation after it, or an opening bracket and the element after it –
+        // those move to the next line together (unless that would empty this one).
+        let n = 0;
+        for (let next = tok; n < line.runs.length && glued(line.runs[line.runs.length - 1 - n], next); n++) next = line.runs[line.runs.length - 1 - n];
+        const carried = n && line.runs.slice(0, -n).some((r) => !/^\s+$/.test(r.t)) ? line.runs.splice(-n) : [];
+        for (const r of carried) line.width -= r.w;
         // Drop trailing spaces from the full line.
         let joinBefore = '';
         while (line.runs.length && /^\s+$/.test(line.runs[line.runs.length - 1].t)) {
@@ -166,6 +199,7 @@ function layoutRich(paras, maxWidth, measure) {
           joinBefore = dropped.t + joinBefore;
         }
         push(joinBefore);
+        for (const r of carried) { line.runs.push({ ...r, x: line.width }); line.width += r.w; }
       }
       if (isSpace && !line.runs.length && lines.length && para.length) continue; // no leading spaces after a wrap
       let t = tok.t;
@@ -193,4 +227,4 @@ function layoutRich(paras, maxWidth, measure) {
   return lines;
 }
 
-module.exports = { inlineKey, inlineOf, parseRich, richToPlain, plainToHtml, plainFromParas, layoutRich, decode };
+module.exports = { inlineKey, inlineOf, parseRich, richToPlain, plainToHtml, plainFromParas, layoutRich, lineBox, decode };

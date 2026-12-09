@@ -10,7 +10,7 @@ import { buildContext } from '../shared/ai-context.js';
 import { checkPlan, applyPlan, describePlan, PLAN_SCHEMA } from '../shared/ai-plan.js';
 import { uid } from './tools.js';
 import { t as tr } from './i18n.js';
-import { inlineKey } from '../shared/richtext.js';
+import { inlineKey, parseRich } from '../shared/richtext.js';
 import { manifestProblem } from '../shared/addon-manifest.js';
 
 const API_VERSION = 2; // 1: paste, inline, menus, view, settings, ui; 2: + ai, notebook
@@ -357,28 +357,27 @@ class ExtensionHost {
 
   /**
    * Pictures of the inline elements in `htmls` for the PDF export:
-   * { 'kind|value|display|fontSize|color': { png: Uint8Array, width, height, baseline } }.
+   * { 'kind|value|display|fontSize|color': { png: Uint8Array, width, height, baseline, pad } }.
    */
   async exportImages(boxes) {
     const out = {};
     for (const { html, fs, color } of boxes) {
       if (!html || !html.includes('data-x')) continue;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      for (const el of tmp.querySelectorAll('span[data-x]')) {
-        const kind = el.dataset.x, value = el.dataset.v || '', display = el.dataset.display === '1';
+      // (the export reads the same runs, with the same merged size and colour of
+      // all enclosing spans, so the keys always match)
+      for (const run of parseRich(html).flat()) {
+        if (!run.ix) continue;
+        const kind = run.ix, value = run.iv, display = run.disp;
         const x = this.inline.get(kind);
         if (!x || typeof x.def.exportImage !== 'function') continue;
-        const st = el.closest('span[data-fs], span[data-c]');
-        const fontSize = parseFloat(st && st.dataset.fs) || fs;
-        const c = (st && st.dataset.c) || color;
+        const fontSize = run.fs || fs, c = run.c || color;
         const key = inlineKey(kind, value, display, fontSize, c);
         if (out[key]) continue;
         let img = this.imageCache.get(key);
         if (!img) {
           try {
             const r = await x.def.exportImage(value, { display, color: c, fontSize, scale: 4 });
-            if (r && r.png && r.width > 0 && r.height > 0) img = { png: new Uint8Array(r.png), width: +r.width, height: +r.height, baseline: +r.baseline || +r.height };
+            if (r && r.png && r.width > 0 && r.height > 0) img = { png: new Uint8Array(r.png), width: +r.width, height: +r.height, baseline: +r.baseline || +r.height, pad: Math.max(0, +r.pad || 0) };
           } catch (err) { console.error(`[extensions] ${x.id}: exportImage`, err); }
           if (img) { if (this.imageCache.size > 500) this.imageCache.clear(); this.imageCache.set(key, img); }
         }

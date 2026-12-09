@@ -3,17 +3,17 @@
 // notes are drawn on top as vectors (ink, shapes, text, tables) plus the
 // embedded images – sharp at any zoom, small files.
 
-const { PDFDocument, rgb, BlendMode, degrees, pushGraphicsState, popGraphicsState, moveTo, lineTo, closePath, clipEvenOdd, endPath, concatTransformationMatrix, setGraphicsState, drawObject: doXObject } = require('pdf-lib');
+const { PDFDocument, rgb, BlendMode, degrees, pushGraphicsState, popGraphicsState, setCharacterSqueeze, moveTo, lineTo, closePath, clipEvenOdd, endPath, concatTransformationMatrix, setGraphicsState, drawObject: doXObject } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
 const { fillFormInPlace } = require('./pdf-form');
 // Ligatures would be drawn as one glyph that PDF readers can't copy/search ("ti" in "Wichtig" vanished).
 const NO_LIGATURES = { liga: false, clig: false, calt: false, rlig: false, dlig: false };
 const { getOutline, getSizedOutline, outlineToSvgPath, strokeLook, lighten, isClosedShape } = require('../shared/ink');
-const { paperGeometry, pageBackground, isDark } = require('../shared/paper');
+const { paperGeometry, pageBackground, exportDark, cellInk } = require('../shared/paper');
 const { boxWarp, applyH, colourAt, validStops } = require('../shared/warp');
 const { boxStyle, roundedRect, softOf, textMaxWidth, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
 const { stacked } = require('../shared/stacking');
-const { parseRich, plainToHtml, layoutRich, inlineKey } = require('../shared/richtext');
+const { parseRich, plainToHtml, layoutRich, lineBox, inlineKey } = require('../shared/richtext');
 const { fontFiles, FALLBACK_FILE } = require('../shared/fonts');
 const { strokeBBox, capsulePolygon } = require('../shared/geometry');
 const { LINE_H } = require('../shared/util');
@@ -127,6 +127,46 @@ function measureWithChain(text, chain, size) {
 // Rich text: per-run bold/italic/underline plus optional size, font and colour
 // (<span data-fs data-ff data-c>). Lines are as tall as their largest run, like
 // in the browser. `al` = left | center | right.
+// What an extension's inline element gives when it is copied from the PDF: a formula its
+// LaTeX in $…$ like in the app, others their own fallback text; on one line (a line break
+// would be drawn as a second line over the next paragraph).
+const sourceOf = (run) => {
+  const t = run.ix === 'rich-paste:math' ? (run.disp ? '$$' + run.iv + '$$' : '$' + run.iv + '$') : (run.t || run.iv || '');
+  return String(t).replace(/\s+/g, ' ').trim();
+};
+
+// The source of an inline picture as invisible text over its width. The gaps between words
+// stay wide enough for text extraction to keep them (\cdot d ≠ \cdotd). The letters are
+// squeezed at most to 60 % and otherwise set smaller: squeezed harder, two equal letters
+// in a row ("rr", "}}") overlap and text extraction drops one as a duplicate.
+const MIN_SQUEEZE = 0.6, WORD_GAP = 0.3;
+function drawSource(page, run, chain, rfs, x0, by, map, rot, turn, k) {
+  const words = sourceOf(run).split(' ').filter(Boolean);
+  const iw = run.img.width - 2 * run.img.pad;
+  if (!words.length || !(iw > 0)) return;
+  const parts = words.map((w) => splitByGlyphs(w, chain));
+  const widthOf = (ps) => ps.reduce((sum, part) => sum + part.font.pdfFont.widthOfTextAtSize(part.t, rfs), 0);
+  const tw = parts.reduce((sum, ps) => sum + widthOf(ps), 0);
+  if (!(tw > 0)) return;
+  // at full size: iw = squeeze·tw + gaps; below MIN_SQUEEZE the size f shrinks instead
+  const gaps = WORD_GAP * rfs * (words.length - 1);
+  const fit = iw / (tw + gaps);
+  let squeeze, f;
+  if (fit >= 1) { f = 1; squeeze = (iw - gaps) / tw; } else { squeeze = Math.max(MIN_SQUEEZE, fit); f = iw / (squeeze * tw + gaps); }
+  const size = rfs * f, gap = WORD_GAP * size;
+  page.pushOperators(pushGraphicsState(), setCharacterSqueeze(100 * squeeze));
+  let cx = x0;
+  for (const ps of parts) {
+    for (const part of ps) {
+      const [u, v] = map(cx, by);
+      page.drawText(part.t, { x: u, y: v, size: size * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
+      cx += part.font.pdfFont.widthOfTextAtSize(part.t, size) * squeeze;
+    }
+    cx += gap;
+  }
+  page.pushOperators(popGraphicsState());
+}
+
 async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null, aw = false }, map, rot, k = 1) {
   const paras = parseRich(html || plainToHtml(text || ''), { b, i, u });
   // extensions' inline elements (formulas …): pictures from the renderer, else their text
@@ -138,8 +178,9 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   for (const para of paras) for (const run of para) {
     const key = vkey(run);
     if (!variants.has(key)) variants.set(key, await fonts.get(run.ff || ff, !!run.b, !!run.i));
-    if (!run.img && run.t) {
-      for (const part of splitByGlyphs(run.t, variants.get(key))) {
+    const t = run.img ? sourceOf(run) : run.t;
+    if (t) {
+      for (const part of splitByGlyphs(t, variants.get(key))) {
         if (!part.font.pdfFont) await fonts.embed(part.font);
       }
     }
@@ -148,7 +189,7 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   const measureCache = new Map();
   const sizeOf = (st) => st.fs || fs;
   const mSync = (t, st) => {
-    if (st.img) return st.img.width;
+    if (st.img) return st.img.width - 2 * st.img.pad; // (its clear margin may overhang)
     const key = `${vkey(st)}|${sizeOf(st)}|${t}`;
     let v = measureCache.get(key);
     if (v === undefined) { v = measureWithChain(t, variants.get(vkey(st)), sizeOf(st)); measureCache.set(key, v); }
@@ -160,10 +201,12 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   // line wrapped, the box is only as wide as its longest line.
   const wrapped = lines.some((l, idx) => idx > 0 && l.joinBefore !== '\n');
   const alignW = aw && !wrapped ? Math.min(maxW, Math.max(0, ...lines.map((l) => l.width))) : maxW;
-  // a line is as tall as its largest letters or its tallest picture
-  const imgs = (line) => line.runs.filter((r) => r.img).map((r) => r.img);
-  const heightOf = (line) => Math.max(Math.max(fs, ...line.runs.map(sizeOf), 1) * lh, ...imgs(line).map((m) => m.height * 1.15));
-  if (dry) return { h: lines.reduce((sum, line) => sum + heightOf(line), 0), w: alignW };
+  // Like CSS line boxes: the strut is never smaller than the box's own font
+  // size; pictures (formulas) sit on its baseline and grow the line only by
+  // what sticks out above or below it.
+  const lm = variants.get(vkey({}))[0].metrics;
+  const boxOf = (line) => lineBox({ size: Math.max(fs, ...line.runs.map(sizeOf), 1), lh, asc: lm.asc, desc: lm.desc, imgs: line.runs.filter((r) => r.img).map((r) => r.img) });
+  if (dry) return { h: lines.reduce((sum, line) => sum + boxOf(line).h, 0), w: alignW };
   // "Match the document": soft letters like the scan. A PDF has no blur, so
   // the letters' outlines are collected into one form that is placed several
   // times, a little shifted and faint (≈ a Gaussian blur); the real text is
@@ -171,21 +214,18 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
   const acc = soft > 0 ? { ops: '', xobj: {} } : null;
   let ly = y;
   for (const line of lines) {
-    // Like CSS line boxes: never smaller than the box's own font size (the strut).
-    const lfs = Math.max(fs, ...line.runs.map(sizeOf), 1);
-    const lineH = heightOf(line);
-    const lm = variants.get(vkey({}))[0].metrics;
-    const li = imgs(line);
-    const imgTop = li.length ? (lineH - Math.max(...li.map((m) => m.height))) / 2 + Math.max(...li.map((m) => m.baseline)) : 0;
-    const by = ly + Math.max((lineH - (lm.asc - lm.desc) * lfs) / 2 + lm.asc * lfs, imgTop);
+    const { h: lineH, base } = boxOf(line);
+    const by = ly + base;
     // a display formula alone on its line is centred
     const alone = line.runs.some((r) => r.disp && r.img) && line.runs.every((r) => r.disp || !r.t.trim());
     const dx = al === 'center' || alone ? (alignW - line.width) / 2 : al === 'right' ? alignW - line.width : 0;
     for (const run of line.runs) {
       if (run.img) {
-        const ix = x + dx + run.x, top = by - run.img.baseline;
+        const ix = x + dx + run.x - run.img.pad, top = by - run.img.baseline;
         const [u0, v0] = map(ix, top + run.img.height);
         page.drawImage(run.img.pdfImage, { x: u0, y: v0, width: run.img.width * k, height: run.img.height * k, rotate: degrees(normRotation(rot) - (turn || 0)) });
+        // its source, invisible on top: selecting and copying the formula gives its LaTeX, search finds it
+        drawSource(page, run, variants.get(vkey(run)), sizeOf(run), x + dx + run.x, by, map, rot, turn, k);
         continue;
       }
       if (!run.t.trim()) continue;
@@ -427,8 +467,6 @@ async function drawTable(page, it, map, rot, k, fonts, inline = null, dark = fal
   const rows = it.cells || [];
   const fs = it.fs || 12;
   const border = it.border || (dark ? '#5d6472' : '#9aa7b8');
-  // dark paper: like on screen, black text turns light
-  const ink = (c) => (dark && (!c || isDark(c)) ? '#e6e7ea' : c || '#1c1c1e');
   // Row heights: measured on screen; recompute if missing.
   let y = it.y;
   for (let r = 0; r < rows.length; r++) {
@@ -441,7 +479,7 @@ async function drawTable(page, it, map, rot, k, fonts, inline = null, dark = fal
       if (cell.h || cell.t) {
         await drawRich(page, fonts, {
           html: cell.h, text: cell.t, ff: it.ff, b: cell.b || (it.hdr && r === 0), i: cell.i, u: cell.u,
-          fs, color: cell.c && !(dark && isDark(cell.c)) ? cell.c : ink(it.c), x: x + CELL_PAD, y: y + CELL_PAD, w: cw[c] - CELL_PAD * 2, inline,
+          fs, color: cellInk(cell, it, dark), x: x + CELL_PAD, y: y + CELL_PAD, w: cw[c] - CELL_PAD * 2, inline,
         }, map, rot, k);
       }
       x += cw[c];
@@ -638,13 +676,15 @@ async function exportNotebook(args) {
     return imageCache.get(src);
   };
   // Pictures of extension inline elements (formulas …), drawn by the renderer:
-  // { key: { png, width, height, baseline } } in page units. Embedded once each.
+  // { key: { png, width, height, baseline, pad } } in page units (pad: a clear
+  // margin round the formula, outside its line box). Embedded once each.
   const inlineCache = new Map();
   const given = args.inline && typeof args.inline === 'object' ? args.inline : null;
   const inline = given ? async (key) => {
     const m = Object.prototype.hasOwnProperty.call(given, key) ? given[key] : null;
     if (!m || !m.png || !(m.width > 0) || !(m.height > 0)) return null;
-    if (!inlineCache.has(key)) inlineCache.set(key, out.embedPng(m.png).then((pdfImage) => ({ pdfImage, width: +m.width, height: +m.height, baseline: Math.min(+m.height, Math.max(0, +m.baseline || +m.height)) }), () => null));
+    const pad = Math.min(Math.max(0, +m.pad || 0), m.width / 4, m.height / 4);
+    if (!inlineCache.has(key)) inlineCache.set(key, out.embedPng(m.png).then((pdfImage) => ({ pdfImage, width: +m.width, height: +m.height, baseline: Math.min(+m.height, Math.max(0, +m.baseline || +m.height)), pad }), () => null));
     return inlineCache.get(key);
   } : null;
   const ctx = { fonts, images, inline };
@@ -726,7 +766,7 @@ async function exportNotebook(args) {
       const page = out.addPage([pg.w, pg.h]);
       const map = (x, y) => [x, pg.h - y];
       drawPaper(page, pg, map, 1);
-      await drawContent(page, data, map, 0, { ...ctx, dark: isDark(pageBackground({ kind: 'paper', ...pg }, true)), pageInfo: { kind: 'paper', w: pg.w, ox: pg.ox || 0 } });
+      await drawContent(page, data, map, 0, { ...ctx, dark: exportDark(pg), pageInfo: { kind: 'paper', w: pg.w, ox: pg.ox || 0 } });
       await inkText(page, pg, map);
     }
   }
