@@ -127,8 +127,38 @@ function measureWithChain(text, chain, size) {
 // Rich text: per-run bold/italic/underline plus optional size, font and colour
 // (<span data-fs data-ff data-c>). Lines are as tall as their largest run, like
 // in the browser. `al` = left | center | right.
-// What a formula (an extension's inline element) gives when it is copied from the PDF: its source, like in the app.
-const sourceOf = (run) => (run.disp ? '$$' + run.iv + '$$' : '$' + run.iv + '$');
+// What an extension's inline element gives when it is copied from the PDF: a formula its
+// LaTeX in $…$ like in the app, others their own fallback text; on one line (a line break
+// would be drawn as a second line over the next paragraph).
+const sourceOf = (run) => {
+  const t = run.ix === 'rich-paste:math' ? (run.disp ? '$$' + run.iv + '$$' : '$' + run.iv + '$') : (run.t || run.iv || '');
+  return String(t).replace(/\s+/g, ' ').trim();
+};
+
+// The source of an inline picture as invisible text over its width: the words are squeezed,
+// the gaps between them stay wide enough for text extraction to keep them (\cdot d ≠ \cdotd).
+function drawSource(page, run, chain, rfs, x0, by, map, rot, turn, k) {
+  const words = sourceOf(run).split(' ').filter(Boolean);
+  const iw = run.img.width - 2 * run.img.pad;
+  if (!words.length || !(iw > 0)) return;
+  const parts = words.map((w) => splitByGlyphs(w, chain));
+  const widthOf = (ps) => ps.reduce((sum, part) => sum + part.font.pdfFont.widthOfTextAtSize(part.t, rfs), 0);
+  const tw = parts.reduce((sum, ps) => sum + widthOf(ps), 0);
+  if (!(tw > 0)) return;
+  const gap = words.length > 1 ? Math.min(rfs * 0.3, (iw * 0.5) / (words.length - 1)) : 0;
+  const squeeze = (iw - gap * (words.length - 1)) / tw;
+  page.pushOperators(pushGraphicsState(), setCharacterSqueeze(100 * squeeze));
+  let cx = x0;
+  for (const ps of parts) {
+    for (const part of ps) {
+      const [u, v] = map(cx, by);
+      page.drawText(part.t, { x: u, y: v, size: rfs * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
+      cx += part.font.pdfFont.widthOfTextAtSize(part.t, rfs) * squeeze;
+    }
+    cx += gap;
+  }
+  page.pushOperators(popGraphicsState());
+}
 
 async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null, aw = false }, map, rot, k = 1) {
   const paras = parseRich(html || plainToHtml(text || ''), { b, i, u });
@@ -188,19 +218,7 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
         const [u0, v0] = map(ix, top + run.img.height);
         page.drawImage(run.img.pdfImage, { x: u0, y: v0, width: run.img.width * k, height: run.img.height * k, rotate: degrees(normRotation(rot) - (turn || 0)) });
         // its source, invisible on top: selecting and copying the formula gives its LaTeX, search finds it
-        const parts = splitByGlyphs(sourceOf(run), variants.get(vkey(run)));
-        const rfs = sizeOf(run), iw = run.img.width - 2 * run.img.pad;
-        const tw = parts.reduce((sum, part) => sum + part.font.pdfFont.widthOfTextAtSize(part.t, rfs), 0);
-        if (tw > 0 && iw > 0) {
-          page.pushOperators(setCharacterSqueeze((100 * iw) / tw)); // squeezed to the picture's width
-          let cx = x + dx + run.x;
-          for (const part of parts) {
-            const [u, v] = map(cx, by);
-            page.drawText(part.t, { x: u, y: v, size: rfs * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
-            cx += (part.font.pdfFont.widthOfTextAtSize(part.t, rfs) * iw) / tw;
-          }
-          page.pushOperators(setCharacterSqueeze(100));
-        }
+        drawSource(page, run, variants.get(vkey(run)), sizeOf(run), x + dx + run.x, by, map, rot, turn, k);
         continue;
       }
       if (!run.t.trim()) continue;

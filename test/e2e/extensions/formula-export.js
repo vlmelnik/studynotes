@@ -157,8 +157,9 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
       return { out, txt: execFileSync('pdftotext', [out, '-']).toString(), drawn, base, values };
     };
     // every formula can be copied from the PDF as its LaTeX (invisible text on the picture)
-    const flat = (t) => t.replace(/\s+/g, '');
-    const copyable = (r) => r.values.length > 0 && r.values.every((v) => flat(r.txt).includes(flat(v)));
+    // (spaces count: "\cdot d" must not come out as "\cdotd")
+    const one = (t) => t.replace(/\s+/g, ' ');
+    const copyable = (r) => r.values.length > 0 && r.values.every((v) => one(r.txt).includes(one(v).trim()));
 
     // --- 1. a text box: the formulas' sizes, no cut-off, the lines' places ---------
     const rel = await open('Formula export');
@@ -244,6 +245,16 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
       Math.abs(gap('Alpha', 'Gamma', lhScreen)) <= 1.5 && Math.abs(gap('Gamma', 'Delta', lhScreen)) <= 1.5,
       JSON.stringify({ pdf: [b3.Gamma - b3.Alpha, b3.Delta - b3.Gamma], screen: [lhScreen.at.Gamma.cy - lhScreen.at.Alpha.cy, lhScreen.at.Delta.cy - lhScreen.at.Gamma.cy] }));
     check('lines: each formula copyable as LaTeX, a picture per formula', copyable(lines) && lines.drawn === 3, JSON.stringify({ drawn: lines.drawn, txt: lines.txt }));
+
+    // --- 3b. a formula over several lines: copied on one line, the next paragraph untouched -------
+    const relM = await open('Formula multiline');
+    const multi = 'x = a\\cdot d +\n  b';
+    await setPage({ texts: [
+      { id: 'multi', x: 80, y: 80, w: 320, fs: 14, c: '#1c1c1e', html: `Start ${span(multi)} here<br>Next paragraph line`, text: `Start ${multi} here\nNext paragraph line` },
+    ] });
+    const ml = await exportPdf(relM, 'multiline.pdf');
+    check('a formula with a line break is copied on one line, the next paragraph stays whole',
+      copyable(ml) && one(ml.txt).includes('Next paragraph line') && one(ml.txt).includes('\\cdot d'), JSON.stringify(ml.txt));
 
     // --- 4. a table cell on light and on dark paper -------------------------------------------------
     for (const dark of [false, true]) {
