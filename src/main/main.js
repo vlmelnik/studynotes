@@ -1005,6 +1005,23 @@ handle('chat:send', (id, req) => {
   return true;
 });
 handle('chat:stop', (id) => { chatInst(chatEngine.get(id)).stop(id); chatEngine.delete(id); });
+// AI correction of dictated phrases by the user's Claude Code (src/main/dictation-fix.js)
+const { DictationFixer } = require('./dictation-fix');
+const { fixAllowed } = require('../shared/dictation-fix');
+const { findClaude } = require('./claude-code');
+let fixer = null;
+const fixerInst = () => (fixer ||= new DictationFixer({ dir: path.join(app.getPath('userData'), 'dictation-fix') }));
+// null: no Pro, no assistant set up on Claude Code, or switched off. (Tests only
+// ever run the CLI they name, never the one installed on the computer.)
+const fixBin = () => (!proState().pro || !fixAllowed(config.settings) ? null
+  : TEST_MODE ? process.env.STUDYNOTES_CLAUDE_BIN || null : findClaude(config.settings.ai.ccPath));
+handle('dictation:fixStart', () => { const bin = fixBin(); if (bin) fixerInst().prepare(bin); return !!bin; });
+handle('dictation:fix', (req) => {
+  const bin = fixBin();
+  return bin && typeof req?.phrase === 'string' ? fixerInst().correct(bin, req) : null;
+});
+handle('dictation:fixStop', () => fixer?.stop());
+app.on('will-quit', () => fixer?.quit());
 // Speech to text on this computer (src/main/speech.js in its own process via
 // src/main/speech-proc.js), for dictation and audio in the chat
 const { SpeechClient } = require('./speech-proc');
