@@ -126,7 +126,9 @@ function selectedParagraphs(html, a, b, opts = {}) {
 // block with a level – a number. A number counts per level: 1. 2. … at levels 1 and 4,
 // a. b. … at levels 2 and 5, i. ii. … at level 3.
 const BULLET_ANY_RE = /^[•◦▪][  ]/;
-const NUMBER_RE = /^(?:\d{1,4}|[a-z]{1,6})\.[  ]/;
+// the number of a level has its own style, so a word with a dot ("ca. 5 kg") is none
+const NUMBER_BY_STYLE = [/^\d{1,4}\.[  ]/, /^(?:[a-z]|a[a-z])\.[  ]/, /^[ivxl]{1,7}\.[  ]/];
+const ABBREVIATION_RE = /^(?:z\.[  ]?[BT]|d\.[  ]?h|u\.[  ]?a|v\.[  ]?a|s\.[  ]?[ou]|i\.[  ]?d)\./;
 const RAW_SP = '(?: | |&nbsp;|&#160;|&#xa0;)';
 const RAW_BULLET_ANY_RE = new RegExp('^[•◦▪]' + RAW_SP, 'i');
 const RAW_NUMBER_RE = new RegExp('^(?:\\d{1,4}|[a-z]{1,6})\\.' + RAW_SP);
@@ -155,7 +157,7 @@ function markerFor(kind, level, n = 1) {
 /** The list item a paragraph is (`li`: its block's level, 0 = none): { kind, level, len } or null. */
 function listItem(text, li = 0) {
   if (BULLET_ANY_RE.test(text)) return { kind: 'bullet', level: li || 1, len: 2 };
-  const m = li ? NUMBER_RE.exec(text) : null;
+  const m = li && !ABBREVIATION_RE.test(text) ? NUMBER_BY_STYLE[(li - 1) % 3].exec(text) : null;
   return m ? { kind: 'number', level: li, len: m[0].length } : null;
 }
 
@@ -266,10 +268,14 @@ function relist(html, edit, opts = {}) {
   if (paras.some((p, i) => p.at >= 0 && p.div < 0 && edit(p, listItem(p.text, p.li), i))) {
     ({ toks, paras } = scan(blockify(html), opts.soft !== false, marks));
   }
+  let run = 0; // numbered items of the first level in a row, this one included
   paras.forEach((p, i) => {
-    if (p.at < 0) return;
+    if (p.at < 0) { run = 0; return; }
     const item = listItem(p.text, p.li);
     const want = edit(p, item, i);
+    const now = want === undefined ? item : want;
+    if (!now) run = 0;
+    else if (now.level === 1) run = now.kind === 'number' ? run + 1 : 0;
     if (want === undefined) return;
     const t = toks[p.at];
     if (want === null) {
@@ -281,7 +287,7 @@ function relist(html, edit, opts = {}) {
       const add = markerFor(want.kind, want.level);
       if (t.kind !== 'text') { if (!item) t.raw = add + t.raw; }
       else {
-        const strip = item ? rawMarkerRe(item.kind) : want.kind === 'number' && TYPED_RE.test(p.text) ? RAW_TYPED_RE : null;
+        const strip = item ? rawMarkerRe(item.kind) : want.kind === 'number' && TYPED_RE.test(p.text) && parseInt(p.text, 10) === run ? RAW_TYPED_RE : null;
         t.raw = withMarker(t.raw, marks, strip, add) ?? withMarker(t.raw, marks, null, add);
       }
     }
@@ -314,7 +320,16 @@ function shiftLevels(html, delta, range = null, opts = {}) {
   }, opts);
 }
 
+/** 'undo' | 'redo' | null for a key press: by the letter of the layout, by the key position only without a Latin one. */
+function historyKey(e) {
+  if (!e.ctrlKey || e.altKey) return null;
+  const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : String(e.code || '').replace(/^Key/, '').toLowerCase();
+  if (key === 'y' || (key === 'z' && e.shiftKey)) return 'redo';
+  return key === 'z' ? 'undo' : null;
+}
+
 module.exports = {
+  historyKey,
   BULLETS, MAX_LEVEL, LEVEL_INDENT,
   paragraphsOf, selectedParagraphs,
   markerFor, listItem, renumber, listsState, setList, shiftLevels,

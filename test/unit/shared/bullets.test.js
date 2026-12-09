@@ -216,3 +216,39 @@ test('layoutRich: a list item hangs – its wrapped lines start after the marker
   // without a level nothing moves
   assert.deepStrictEqual(layoutRich(parseRich('• a b'), 100, measure).map((l) => l.x0), [0]);
 });
+
+test('numbering keeps a date or other number the line starts with, and gives it back', () => {
+  const { setList } = require('../../../src/shared/bullets');
+  const { richToPlain } = require('../../../src/shared/richtext');
+  for (const text of ['24. Dezember', '3. Mai frei']) {
+    const on = setList(text, 'number', true);
+    assert.strictEqual(richToPlain(on), '1. ' + text);
+    assert.strictEqual(richToPlain(setList(on, 'number', false)), text);
+  }
+  assert.strictEqual(richToPlain(setList('1. a<br>2. b', 'number', true)), '1. a\n2. b');
+});
+
+test('renumbering does not take a word or an abbreviation with a dot for a number', () => {
+  const { renumber } = require('../../../src/shared/bullets');
+  for (const html of [
+    '<div data-li="1">1. a</div><div data-li="1">ca. 5 kg</div>',
+    '<div data-li="1">1. a</div><div data-li="1">z. B. das</div>',
+    '<div data-li="2">a. x</div><div data-li="2">z. B. das</div>',
+    '<div data-li="2">a. x</div><div data-li="2">etc. und so</div>',
+  ]) assert.strictEqual(renumber(html), html);
+  assert.strictEqual(renumber('<div data-li="2">c. x</div><div data-li="2">c. y</div>'), '<div data-li="2">a. x</div><div data-li="2">b. y</div>');
+  assert.strictEqual(renumber('<div data-li="3">iv. x</div>'), '<div data-li="3">i. x</div>');
+});
+
+test('undo and redo keys follow the letter of the layout, the key position only without one', () => {
+  const { historyKey } = require('../../../src/shared/bullets');
+  const k = (key, code, shiftKey = false) => historyKey({ ctrlKey: true, altKey: false, shiftKey, key, code });
+  assert.strictEqual(k('z', 'KeyZ'), 'undo');
+  assert.strictEqual(k('y', 'KeyZ'), 'redo'); // German keyboard: Y sits where Z is in the US one
+  assert.strictEqual(k('z', 'KeyY'), 'undo');
+  assert.strictEqual(k('Z', 'KeyZ', true), 'redo');
+  assert.strictEqual(k('я', 'KeyZ'), 'undo');
+  assert.strictEqual(k('н', 'KeyY'), 'redo');
+  assert.strictEqual(k('a', 'KeyA'), null);
+  assert.strictEqual(historyKey({ ctrlKey: false, key: 'z', code: 'KeyZ' }), null);
+});

@@ -6,7 +6,7 @@ import { uid, textBBox, itemBBox } from './tools.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
 import { parseRich, richToPlain, editedPlain, plainToHtml } from '../shared/richtext.js';
-import { selectedParagraphs, paragraphsOf, listItem, listsState, setList, shiftLevels, renumber } from '../shared/bullets.js';
+import { selectedParagraphs, paragraphsOf, listItem, listsState, setList, shiftLevels, renumber, historyKey } from '../shared/bullets.js';
 import { listKey, layoutLists } from './text-list.js';
 import { BoxHistory } from './box-history.js';
 import { headingSize, notesStyle } from '../shared/notes-layout.js';
@@ -785,8 +785,7 @@ export const objectsMixin = {
     el.addEventListener('keydown', (e) => {
       this.textBar.release(); // typing: the bar may follow the growing box again
       if (e.key === 'Escape') { e.preventDefault(); el.blur(); }
-      else if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyZ' || e.key === 'z')) { if (hist.undo()) e.preventDefault(); }
-      else if (e.ctrlKey && !e.altKey && (e.code === 'KeyY' || e.key === 'y' || (e.shiftKey && (e.code === 'KeyZ' || e.key === 'Z')))) { if (hist.redo()) e.preventDefault(); }
+      else if (historyKey(e)) { if (hist[historyKey(e)]()) e.preventDefault(); }
       else if ((e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Tab') && listKey(e, el, this.listApi(pageId, id, el))) e.preventDefault(); // lists like a word processor
       e.stopPropagation(); // don't trigger tool shortcuts while typing
     });
