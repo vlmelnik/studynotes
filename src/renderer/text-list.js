@@ -1,123 +1,85 @@
 // Bullets while typing, like a word processor (a bullet is the text "• " at the start of
 // a paragraph – see shared/bullets.js):
 //   Enter in a bulleted paragraph starts the next one with "• ";
+//   Enter at the very start of a bulleted paragraph puts an empty bullet above it;
 //   Enter in a paragraph that holds only the bullet takes the bullet away (the list ends);
 //   Backspace right after the bullet takes it away.
-// Everything goes through execCommand, so the browser's own undo keeps working.
+// The box's markup is never rebuilt by hand: everything goes through execCommand, so the
+// browser's own undo keeps working. Paragraphs without a bullet are left to the browser.
+//
+// A paragraph is what shared/bullets.js calls one: a <div> block (a line break inside it is
+// a soft one, Shift+Enter), or a line at the top level of the box, between line breaks
+// (<br> or "\n" – a box without formatting is one text node with "\n" between its lines).
+// So Enter splits a block with insertParagraph and a top-level line with insertLineBreak:
+// the next line is never pulled into the new paragraph.
 import { BULLET, BULLET_RE } from '../shared/bullets.js';
 
-const isBreak = (n) => n.nodeName === 'BR' || n.nodeName === 'DIV';
-
-// The lines of a box can be loose text separated by "\n" (a box without formatting) or <br>,
-// next to <div> blocks. Chromium's Enter in a loose line drags the lines after it into the
-// new block, so make every line a block of its own: <div>line</div><div>line</div>.
-// Loose nodes (<b>, formulas …) move into their line's <div>. The caret stays where it was.
-function blockLines(el, caret) {
-  const kids = [...el.childNodes];
-  const loose = kids.some((n) => n.nodeName !== 'DIV');
-  const split = kids.some((n) => n.nodeName === 'BR' || (n.nodeType === 3 && n.nodeValue.includes('\n')));
-  if (!loose || !(split || kids.some((n) => n.nodeName === 'DIV'))) return;
-  const at = { node: caret.startContainer, offset: caret.startOffset };
-  const next = at.node === el ? el.childNodes[at.offset] || null : null; // (the node the caret stood before)
-  let place = null;
-  const lines = []; // each: the <div> (an existing one, or null for a new one) and its loose nodes
-  let cur = null;
-  const flush = () => { if (cur) lines.push(cur); cur = null; };
-  const add = (node) => { (cur = cur || { div: null, nodes: [] }).nodes.push(node); };
-  const gone = [];
-  for (const n of kids) {
-    if (n.nodeName === 'DIV') { flush(); lines.push({ div: n, nodes: [] }); }
-    else if (n.nodeName === 'BR') { if (!cur) lines.push({ div: null, nodes: [] }); flush(); gone.push(n); }
-    else if (n.nodeType === 3 && n.nodeValue.includes('\n')) {
-      const parts = n.nodeValue.split('\n');
-      let rest = at.node === n ? at.offset : -1;
-      parts.forEach((part, k) => {
-        if (k) { if (!cur) lines.push({ div: null, nodes: [] }); flush(); }
-        const t = document.createTextNode(part);
-        if (part) add(t);
-        else if (!cur && k === parts.length - 1) cur = { div: null, nodes: [] }; // (the empty line after the last "\n")
-        if (rest >= 0 && !place && (rest <= part.length || k === parts.length - 1)) place = [t, Math.min(rest, part.length)];
-        rest -= part.length + 1;
-      });
-      gone.push(n);
-    } else add(n);
-  }
-  flush();
-  for (const line of lines) { // (in line order: existing blocks move between the new ones)
-    if (!line.div) {
-      line.div = document.createElement('div');
-      for (const node of line.nodes) line.div.append(node);
-      if (!line.div.firstChild) line.div.append(document.createElement('br'));
-    }
-    el.append(line.div);
-  }
-  for (const n of gone) n.remove();
-  const r = document.createRange();
-  if (place && place[0].isConnected) r.setStart(...place);
-  else if (at.node === el) { if (next && next.isConnected) r.setStartBefore(next); else r.setStart(el, el.childNodes.length); }
-  else if (at.node.isConnected && el.contains(at.node)) r.setStart(at.node, at.offset);
-  else return;
-  r.collapse(true);
-  const s = window.getSelection();
-  s.removeAllRanges();
-  s.addRange(r);
-}
-
-// A caret between the box's own children, right after a <div>: it belongs at the end of that paragraph.
-function intoParagraph(caret) {
-  let node = caret.startContainer, off = caret.startOffset;
+// The caret as a point. One standing between the box's own children right after a <div>
+// belongs at the end of that paragraph.
+function caretPoint(range) {
+  let node = range.startContainer, off = range.startOffset;
   while (node.nodeType === 1 && off > 0 && node.childNodes[off - 1].nodeName === 'DIV') {
     node = node.childNodes[off - 1];
     off = node.childNodes.length;
   }
-  if (node === caret.startContainer) return caret;
-  const r = document.createRange();
-  r.setStart(node, off);
-  r.collapse(true);
-  const s = window.getSelection();
-  s.removeAllRanges();
-  s.addRange(r);
-  return r;
+  return [node, off];
 }
 
-// The paragraph around the caret as a range: a <div> block, or the run of loose nodes
-// between two <br> / blocks. null when it cannot be told (a <br> inside an inline tag …).
-function paragraphAt(el, caret) {
+const isBlock = (n) => n.nodeName === 'DIV';
+const isAtomic = (n) => n.nodeType === 1 && n.dataset && n.dataset.x; // an inline formula …
+
+// The paragraph around the caret point as a range, and whether it is a block.
+function paragraphAt(el, [node, off]) {
   const r = document.createRange();
-  for (let n = caret.startContainer; n && n !== el; n = n.parentNode) {
-    if (n.nodeName === 'DIV') { r.selectNodeContents(n); return r; }
+  for (let n = node; n && n !== el; n = n.parentNode) {
+    if (isBlock(n)) { r.selectNodeContents(n); return { range: r, block: true }; }
   }
-  let top;
-  if (caret.startContainer === el) {
-    const prev = el.childNodes[caret.startOffset - 1], next = el.childNodes[caret.startOffset];
-    top = prev && !isBreak(prev) ? prev : (next && !isBreak(next) ? next : null);
-  } else {
-    top = caret.startContainer;
-    while (top && top.parentNode !== el) top = top.parentNode;
-  }
-  if (!top || isBreak(top)) return null;
-  let first = top, last = top;
-  while (first.previousSibling && !isBreak(first.previousSibling)) first = first.previousSibling;
-  while (last.nextSibling && !isBreak(last.nextSibling)) last = last.nextSibling;
-  r.setStartBefore(first);
-  r.setEndAfter(last);
-  return r.cloneContents().querySelector('br') ? null : r;
+  r.selectNodeContents(el);
+  const caret = document.createRange();
+  caret.setStart(node, off);
+  caret.collapse(true);
+  // the breaks at the top level, in order: the last one before the caret starts the
+  // paragraph, the first one after it ends it
+  let done = false;
+  const brk = (n0, a, n1, b) => { // a break from point (n0, a) to point (n1, b)
+    if (caret.comparePoint(n1, b) <= 0) r.setStart(n1, b);
+    else if (caret.comparePoint(n0, a) >= 0) { r.setEnd(n0, a); done = true; }
+  };
+  const walk = (parent) => {
+    for (let i = 0; i < parent.childNodes.length && !done; i++) {
+      const n = parent.childNodes[i];
+      if (n.nodeName === 'BR' || isBlock(n)) brk(parent, i, parent, i + 1);
+      else if (n.nodeType === 3) {
+        for (let k = n.nodeValue.indexOf('\n'); k >= 0 && !done; k = n.nodeValue.indexOf('\n', k + 1)) brk(n, k, n, k + 1);
+      } else if (n.nodeType === 1 && !isAtomic(n)) walk(n);
+    }
+  };
+  walk(el);
+  return { range: r, block: false };
 }
 
-// Select the bullet itself (the first two characters of the paragraph's first text) and delete it.
-function removeBullet(paragraph) {
-  const tw = document.createTreeWalker(paragraph.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-  let node = tw.nextNode();
-  while (node && (!node.nodeValue || !paragraph.intersectsNode(node))) node = tw.nextNode();
-  if (!node || !BULLET_RE.test(node.nodeValue)) return false;
-  const r = document.createRange();
-  r.setStart(node, 0);
-  r.setEnd(node, BULLET.length);
+// The bullet at the start of a paragraph as a range, or null.
+function bulletOf(paragraph) {
+  const { startContainer: sc, startOffset: so } = paragraph;
+  const root = paragraph.commonAncestorContainer;
+  const tw = document.createTreeWalker(root.nodeType === 3 ? root.parentNode : root, NodeFilter.SHOW_TEXT);
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    if (!paragraph.intersectsNode(n)) continue;
+    const from = n === sc ? so : 0;
+    if (from >= n.nodeValue.length) continue;
+    if (!BULLET_RE.test(n.nodeValue.slice(from))) return null;
+    const r = document.createRange();
+    r.setStart(n, from);
+    r.setEnd(n, from + BULLET.length);
+    return r;
+  }
+  return null;
+}
+
+function select(range) {
   const s = window.getSelection();
   s.removeAllRanges();
-  s.addRange(r);
-  document.execCommand('delete');
-  return true;
+  s.addRange(range); // (setting the selection also starts a new undo step)
 }
 
 /** A key pressed in a text box being edited. True when it was handled here (the caller stops the default). */
@@ -126,20 +88,38 @@ export function listKey(e, el) {
   if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
   const sel = window.getSelection();
   if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode) || !el.textContent.includes('•')) return false;
-  blockLines(el, sel.getRangeAt(0));
-  const caret = intoParagraph(sel.getRangeAt(0));
-  const paragraph = paragraphAt(el, caret);
-  if (!paragraph || paragraph.comparePoint(caret.startContainer, caret.startOffset) !== 0) return false;
+  const at = caretPoint(sel.getRangeAt(0));
+  const { range: paragraph, block } = paragraphAt(el, at);
+  if (paragraph.comparePoint(...at) !== 0) return false;
   const whole = paragraph.toString();
-  if (!BULLET_RE.test(whole)) return false;
+  if (!BULLET_RE.test(whole)) return false; // no bullet: the browser's own key
   const head = paragraph.cloneRange();
-  head.setEnd(caret.startContainer, caret.startOffset);
+  head.setEnd(...at);
   const before = head.toString();
   const afterBullet = before.length >= BULLET.length && BULLET_RE.test(before);
-  if (e.key === 'Backspace') return before.length === BULLET.length && afterBullet && removeBullet(paragraph);
-  if (whole.length === BULLET.length) return removeBullet(paragraph); // only the bullet: the list ends
-  if (!afterBullet) return false;
-  document.execCommand('insertParagraph');
+  const bullet = bulletOf(paragraph);
+  if (e.key === 'Backspace') {
+    if (!(before.length === BULLET.length && afterBullet && bullet)) return false;
+    select(bullet);
+    document.execCommand('delete');
+    return true;
+  }
+  if (e.key !== 'Enter') return false;
+  if (whole.length === BULLET.length && bullet) { // only the bullet: the list ends
+    select(bullet);
+    document.execCommand('delete');
+    return true;
+  }
+  if (before.length && !afterBullet) return false; // (the caret inside the bullet itself)
+  const caret = document.createRange();
+  // In front of the bullet: split right after it instead – an empty bullet stays above,
+  // this paragraph keeps its bullet and the caret its place in front of the words.
+  if (before.length) caret.setStart(...at);
+  else if (bullet) caret.setStart(bullet.endContainer, bullet.endOffset);
+  else return false;
+  caret.collapse(true);
+  select(caret);
+  document.execCommand(block ? 'insertParagraph' : 'insertLineBreak');
   document.execCommand('insertText', false, BULLET);
   return true;
 }

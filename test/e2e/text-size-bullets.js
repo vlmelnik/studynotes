@@ -327,6 +327,220 @@ const on = (s) => !only || only.includes(s);
       check('F: Enter at the end of the last line of a plain box adds no bullet to a non-bulleted line', t.text === '• one\ntwo\n', JSON.stringify(t.text));
       await win.keyboard.press('Escape');
     }
+
+    // ---- G: Enter / Backspace keep the rest of the box as it is, and undo restores it ----
+    if (on('G')) {
+      const html0 = (id) => ed((x) => document.querySelector(`.textbox[data-id="${x}"]`).innerHTML, id);
+      // A box with `text` (plain) or `html`, edited, the caret placed by `place(el)` in the page.
+      const editBox = async (text, html, place) => {
+        const id = await newBox(text.replace(/\n/g, ' ') || 'placeholder');
+        await ed(([tid, tx, h]) => {
+          const e = window.__app.active, pid = e.pages[0].id, before = e.pageData(pid);
+          e.commit(pid, before, { ...before, texts: before.texts.map((t) => {
+            if (t.id !== tid) return t;
+            const n = { ...t, text: tx };
+            if (h) n.html = h; else delete n.html;
+            return n;
+          }) });
+          e.finishEditing(true);
+          e.setTool('text');
+          e.editText(pid, tid);
+        }, [id, text, html]);
+        await win.waitForTimeout(200);
+        await ed(([tid, fn]) => {
+          const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+          el.focus();
+          const [node, off] = new Function('el', fn)(el);
+          const r = document.createRange(); r.setStart(node, off); r.collapse(true);
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        }, [id, `return (${place})(el);`]);
+        return id;
+      };
+      const endOf = (word) => `(el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const at = n.nodeValue.indexOf(${JSON.stringify(word)}); if (at >= 0) return [n, at + ${word.length}]; } }`;
+      const startOf = (word) => `(el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const at = n.nodeValue.indexOf(${JSON.stringify(word)}); if (at >= 0) return [n, at]; } }`;
+      const stored = async (id) => { const t = await boxData(id); return { text: t.text, html: t.html }; };
+      const reopen = async (id) => {
+        await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid); }, id);
+        await win.waitForTimeout(150);
+      };
+
+      // finding 1: a blank line stays one blank line
+      let id = await editBox('• a\n\nb', '', endOf('• a'));
+      await win.keyboard.press('Enter');
+      let t = await stored(id);
+      check('G: Enter after "• a" in "• a\\n\\nb" adds one bulleted line, the blank line stays one line', t.text === '• a\n• \n\nb', JSON.stringify(t));
+      await win.keyboard.type('c');
+      await reopen(id);
+      await ed((tid) => { const el = document.querySelector(`.textbox[data-id="${tid}"]`); el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, id);
+      await win.keyboard.type('d');
+      t = await stored(id);
+      check('G: …and after editing it again the box still has exactly one blank line', t.text === '• a\n• c\n\nbd', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      id = await editBox('• a\n\n\nb', '', endOf('• a'));
+      await win.keyboard.press('Enter');
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('G: Enter then one Ctrl+Z on "• a\\n\\n\\nb" gives back exactly that text', t.text === '• a\n\n\nb' && t.html === undefined, JSON.stringify(t));
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('G: a second Ctrl+Z adds no blank lines either', t.text === '• a\n\n\nb', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      id = await editBox('• a\n\nb', '', `(el) => [el.firstChild, 2]`);
+      await win.keyboard.press('Backspace');
+      t = await stored(id);
+      check('G: Backspace after the bullet of "• a\\n\\nb" removes just the bullet', t.text === 'a\n\nb', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      id = await editBox('a', '', endOf('a'));
+      await win.keyboard.press('Enter');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('b');
+      t = await stored(id);
+      check('G: typing a, Enter, Enter, b in a plain box stores three lines', t.text === 'a\n\nb', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // finding 2: the caret between the box's own children, before a line break
+      id = await editBox('• a\n• b', '<b>• a</b><br>• b', `(el) => [el, 1]`);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter with the caret right after a bold "• a" (before the <br>) puts the new bullet under it', t.text === '• a\n• Z\n• b', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // (a formula at the end of a loose line, the caret right after it – before the <br>)
+      id = await editBox('• $x+1$\n• b', '• <span data-x="rich-paste:math" data-v="x+1">$x+1$</span><br>• b', `(el) => [el, el.childNodes.length]`);
+      await win.locator(`.textbox[data-id="${id}"] [data-x="rich-paste:math"] .katex-html`).waitFor();
+      await ed((tid) => {
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const f = el.querySelector('[data-x="rich-paste:math"]');
+        el.focus();
+        const r = document.createRange(); r.setStartAfter(f); r.collapse(true);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }, id);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter right after a formula at the end of a bulleted line (before the <br>) puts the new bullet under it', t.text === '• $x+1$\n• Z\n• b', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // caret at the start, middle and end of a line; inside <b>; empty box
+      id = await editBox('• one\n• two\nend', '', startOf('• two'));
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter at the start of a bulleted line puts an empty bullet above it, the caret stays on the line', t.text === '• one\n• \n• Ztwo\nend', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+      id = await editBox('• one\n• two\nend', '', endOf('• t'));
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter in the middle of a bulleted plain line splits only that line', t.text === '• one\n• t\n• Zwo\nend', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+      id = await editBox('• one\n• two', '<div><b>• one</b></div><div>• two</div>', endOf('• one'));
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter at the end of a bold bulleted block adds a bulleted block under it', t.text === '• one\n• Z\n• two', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+      id = await editBox('', '', `(el) => [el, 0]`);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Z');
+      t = await stored(id);
+      check('G: Enter in an empty box is an ordinary Enter', t.text === '\nZ', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // finding 3: typing before the Enter stays undoable on its own
+      id = await editBox('• a\nb', '', endOf('• a'));
+      await win.keyboard.type('xyz');
+      await win.keyboard.press('Enter');
+      t = await stored(id);
+      check('G: (Enter after typing continues the list)', t.text === '• axyz\n• \nb', JSON.stringify(t));
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('G: one Ctrl+Z after Enter undoes only the Enter', t.text === '• axyz\nb', JSON.stringify(t));
+      for (let i = 0; i < 3 && t.text !== '• a\nb'; i++) { // (typing may undo in one or more steps)
+        await win.keyboard.press('Control+z');
+        t = await stored(id);
+      }
+      check('G: further Ctrl+Z undo the typing before it', t.text === '• a\nb', JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // finding 4: undo restores the markup, too
+      for (const [html, text, place] of [
+        ['<b>• a</b><br>• b', '• a\n• b', endOf('• a')],
+        ['<div><b>• a</b></div><div>• b</div>', '• a\n• b', endOf('• a')],
+      ]) {
+        id = await editBox(text, html, place);
+        const dom = await html0(id);
+        await win.keyboard.press('Enter');
+        await win.keyboard.press('Control+z');
+        t = await stored(id);
+        check(`G: Enter + one Ctrl+Z in ${html} restores the stored text and markup`, t.text === text && t.html === html && await html0(id) === dom, JSON.stringify([t, await html0(id)]));
+        await win.keyboard.press('Escape');
+      }
+
+      // lines without a bullet are left to the browser: Enter there changes nothing else
+      id = await editBox('plain\n• b', '', endOf('plain'));
+      const before = await html0(id);
+      await win.keyboard.press('Enter');
+      t = await stored(id);
+      check('G: Enter at the end of a line without a bullet adds no bullet', t.text === 'plain\n\n• b', JSON.stringify([t, before, await html0(id)]));
+      await win.keyboard.press('Escape');
+
+      // the stored text of a plain box is what the browser's innerText gave before – except
+      // that an empty block line counts once
+      id = await editBox('x', '', `(el) => [el, 0]`);
+      const parity = await ed((tid) => {
+        const e = window.__app.active, pid = e.pages[0].id;
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const same = ['a', 'a\nb', 'a\n', 'a\n\n', 'a\n\nb', '\na', 'a<br>b', 'a<br>', 'a<br><br>', '<br>', 'a<div>b</div>', '<div>a</div><div>b</div>',
+          'a<div><br></div>', '<div>a</div><div><br></div>', '<div><br></div>', '<div>a<br>b</div>', 'a&nbsp;b', 'a  b', 'x<span style="color:red">y</span>z',
+          '<div><div>a</div><div>b</div></div>', 'a<div>b<div>c</div>d</div>', 'a\tb'];
+        const fixed = [['<div>a</div><div><br></div><div>b</div>', 'a\n\nb'], ['a<div><br></div><div>b</div>', 'a\n\nb'], ['<div><br></div><div>a</div>', '\na'], ['<div>a</div><div><br></div><div><br></div>', 'a\n\n']];
+        const textOf = (h) => { el.innerHTML = h; e.syncTextFromDom(pid, tid, el); return e.pageData(pid).texts.find((t) => t.id === tid).text; };
+        const bad = [];
+        for (const h of same) { el.innerHTML = h; const old = (el.innerText || '').replace(/\n$/, ''); const now = textOf(h); if (now !== old) bad.push([h, old, now]); }
+        for (const [h, want] of fixed) { const now = textOf(h); if (now !== want) bad.push([h, want, now]); }
+        el.innerHTML = 'x'; e.syncTextFromDom(pid, tid, el);
+        return bad;
+      }, id);
+      check('G: a plain box stores the text innerText gave, but an empty line typed with Enter counts once', parity.length === 0, JSON.stringify(parity));
+      await win.keyboard.press('Escape');
+
+      // a table cell: a blank line is one line
+      const tableId = await ed(async () => {
+        const e = window.__app.active;
+        await e.pasteData({ text: 'c1\tc2\nc3\tc4', html: '', files: [] });
+        const d = e.pageData(e.pages[0].id);
+        return d.items.at(-1).id;
+      });
+      await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.editCell(e.pages[0].id, tid, 0, 0); const td = document.activeElement; const r = document.createRange(); r.selectNodeContents(td); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, tableId);
+      await win.keyboard.press('Enter');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('x');
+      await win.keyboard.press('Escape');
+      const cell = await ed((tid) => { const e = window.__app.active; return e.pageData(e.pages[0].id).items.find((x) => x.id === tid).cells[0][0].t; }, tableId);
+      check('G: Enter, Enter, x in a table cell stores three lines', cell === 'c1\n\nx', JSON.stringify(cell));
+    }
+
+    // ---- H: a touch on the text bar does not let it slide away at once ----
+    if (on('H')) {
+      await newBox('Touch target');
+      await sizeField.waitFor();
+      const held = await ed(() => {
+        const bar = document.querySelector('.text-bar'), tb = window.__app.active.textBar;
+        bar.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+        bar.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
+        bar.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' }));
+        const touch = tb.pressed;
+        bar.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+        return [touch, tb.pressed];
+      });
+      check('H: the bar stays put after a touch lifts (touch pointerleave is ignored), a mouse leaving releases it', held[0] === true && held[1] === false, JSON.stringify(held));
+      await win.keyboard.press('Escape');
+    }
   } catch (err) {
     errors.push('script: ' + (err && err.stack || err));
   } finally {

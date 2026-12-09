@@ -5,7 +5,7 @@ import { libUrl } from './lib-url.js';
 import { uid, textBBox, itemBBox } from './tools.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
-import { parseRich, richToPlain, plainToHtml } from '../shared/richtext.js';
+import { parseRich, richToPlain, editedPlain, plainToHtml } from '../shared/richtext.js';
 import { selectedParagraphs, setBullets, setBulletLines, bulletsState, bulletLinesState } from '../shared/bullets.js';
 import { listKey } from './text-list.js';
 import { headingSize, notesStyle } from '../shared/notes-layout.js';
@@ -166,7 +166,8 @@ function rangeAt(root, start, end) {
   return set ? r : null;
 }
 
-export function sanitizeHtml(html, external = false, { keepHeadings = !external } = {}) {
+// trimEnd: false keeps the line breaks at the very end (the empty last line of a box being edited).
+export function sanitizeHtml(html, external = false, { keepHeadings = !external, trimEnd = true } = {}) {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
   const out = [];
   const walk = (node) => {
@@ -209,10 +210,21 @@ export function sanitizeHtml(html, external = false, { keepHeadings = !external 
     if (block) out.push('</div>');
   };
   for (const c of doc.body.childNodes) walk(c);
-  return out.join('').replace(/<div><\/div>/g, '').replace(/(<br>)+$/, '');
+  const clean = out.join('').replace(/<div><\/div>/g, '');
+  return trimEnd ? clean.replace(/(<br>)+$/, '') : clean;
 }
 
 const hasFormatting = (html) => /<(b|i|u)>|<span data-/i.test(html || '');
+
+// What an edited box or table cell stores: its markup, and its plain text. Without
+// formatting the lines are counted from the markup (with the empty last line the caret may
+// stand on), not by innerText, which counts an empty line typed with Enter twice.
+function editedContent(node) {
+  const full = sanitizeHtml(node.innerHTML, false, { trimEnd: false });
+  const html = full.replace(/(<br>)+$/, '');
+  const rich = hasFormatting(html);
+  return { html, rich, text: rich ? richToPlain(html) : editedPlain(full) };
+}
 
 // ---------- table parsing ----------
 function tableFromHtml(html) {
@@ -787,9 +799,7 @@ export const objectsMixin = {
     const d = this.pageData(pageId);
     const t0 = d.texts.find((t) => t.id === id);
     if (!t0) return;
-    const html = sanitizeHtml(el.innerHTML);
-    const rich = hasFormatting(html);
-    const text = rich ? richToPlain(html) : (el.innerText || '').replace(/\n$/, '');
+    const { html, rich, text } = editedContent(el);
     const layout = bodyStyle || t0;
     const lines = Math.max(1, Math.round(el.offsetHeight / (layout.fs * (layout.lh || LINE_H))));
     const hgt = round2(el.offsetHeight);
@@ -1336,9 +1346,7 @@ export const objectsMixin = {
     this.cellEdit = null;
     ce.td.removeAttribute('contenteditable');
     ce.td.classList.remove('editing');
-    const html = sanitizeHtml(ce.td.innerHTML);
-    const rich = hasFormatting(html);
-    const text = rich ? richToPlain(html) : (ce.td.innerText || '').replace(/\n$/, '');
+    const { html, rich, text } = editedContent(ce.td);
     const before = ce.before;
     const it = before.items.find((x) => x.id === ce.itemId);
     if (!it) return;

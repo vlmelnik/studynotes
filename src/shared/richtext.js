@@ -134,6 +134,47 @@ function richToPlain(html) {
   return plainFromParas(parseRich(html));
 }
 
+/**
+ * The plain text of a box (or table cell) without formatting, from its sanitized markup:
+ * one line per line the editor shows. Unlike the browser's innerText, an empty block
+ * (<div><br></div>, an empty line typed with Enter) is exactly one empty line, and a
+ * block inside a block adds no line of its own. Inline content between two block edges
+ * is split by <br>; a <br> that ends such a run only ends its line (it makes no line
+ * after it), but a run of just "<br>" is one empty line.
+ */
+function editedPlain(html) {
+  const lines = [];
+  // the current run: its lines so far, did a <br> end one of them, has it any content
+  let run = [''], broken = false, filled = false;
+  const flush = () => {
+    if (broken && run[run.length - 1] === '') run.pop();
+    if (broken || filled) lines.push(...run);
+    run = [''];
+    broken = filled = false;
+  };
+  const re = /<(\/?)(b|i|u|br|div|span)\b([^>]*)>|<\/?[a-z][^>]*>|([^<]+)|(<)/gi;
+  let m;
+  let inline = false; // inside an extension's inline element: its text is one atomic run
+  while ((m = re.exec(String(html || '')))) {
+    const tag = m[2] && m[2].toLowerCase();
+    if (m[4] !== undefined || m[5] !== undefined) {
+      const t = decode(m[4] ?? '<');
+      filled = true;
+      if (inline) { run[run.length - 1] += t.replace(/\n/g, ' '); continue; }
+      t.split('\n').forEach((part, k) => {
+        if (k > 0) { run.push(''); broken = true; }
+        run[run.length - 1] += part;
+      });
+    } else if (inline) {
+      if (tag === 'span' && m[1] === '/') inline = false;
+    } else if (tag === 'span' && m[1] !== '/' && inlineOf(m[3] || '')) inline = filled = true;
+    else if (tag === 'br') { run.push(''); broken = true; }
+    else if (tag === 'div') flush();
+  }
+  flush();
+  return lines.join('\n');
+}
+
 function plainToHtml(text) {
   return String(text).split('\n').map((l) => escHtml(l)).join('<br>');
 }
@@ -193,4 +234,4 @@ function layoutRich(paras, maxWidth, measure) {
   return lines;
 }
 
-module.exports = { inlineKey, inlineOf, parseRich, richToPlain, plainToHtml, plainFromParas, layoutRich, decode };
+module.exports = { inlineKey, inlineOf, parseRich, richToPlain, editedPlain, plainToHtml, plainFromParas, layoutRich, decode };

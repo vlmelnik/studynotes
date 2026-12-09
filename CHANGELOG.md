@@ -6,6 +6,8 @@
 
 - Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.
 
+- Text boxes and table cells without formatting: an empty line typed with Enter is stored as one empty line (it used to count twice in the saved text).
+
 - Dictation, text while speaking: the lighter words follow the caret and formatting changes, the caret stays visible, they step aside while an input method is composing, they also show in the AI chat message box (never sent), and a new text box that is dropped when you click away before the first phrase is put back instead of losing the text.
 
 - Dictation: text appears in the text box while you are still speaking, in a lighter colour, and is replaced by the final words at each pause. On a computer too slow for this it arrives phrase by phrase as before; "Show text while speaking" turns it off. Undo takes back one phrase at a time.

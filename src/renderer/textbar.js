@@ -146,7 +146,8 @@ export class TextBar {
     // where it is until the pointer leaves, a key is typed in the box or the page moves: the
     // next click on the size arrows must still hit them.
     this.pressed = false;
-    this.el.addEventListener('pointerleave', () => this.release());
+    // (a touch "leaves" right after it lifts: only scrolling, zooming or typing release it then)
+    this.el.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') this.release(); });
   }
 
   mount(host) { host.append(this.el); }
