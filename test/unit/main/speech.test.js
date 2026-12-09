@@ -296,3 +296,12 @@ test('speech: fixed language without usable terms, over 30 s, or on an English-o
     assert.deepStrictEqual([asr.encodes, asr.chunked.length], [0, 1]);
   }
 });
+
+test('speech: a live pass that cannot be stopped token by token is not run (it would delay the final pass)', async () => {
+  for (const [model, audio] of [['distil-small-en', new Float32Array(SECOND * 5)], ['base', new Float32Array(SECOND * 31)]]) {
+    const asr = whisper({ de: 9 });
+    const s = await withAsr(model, asr);
+    await assert.rejects(s.transcribe(audio, { model, languages: ['german'], live: true, aborted: () => false }), /Stale live pass/);
+    assert.deepStrictEqual([asr.encodes, asr.chunked.length], [0, 0]);
+  }
+});

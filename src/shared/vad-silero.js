@@ -36,6 +36,7 @@ const SILERO_VAD_MODEL = Object.freeze({
  * Pure probability-to-phrases cutter (no ONNX dependency).
  * `pushBlock(samples, prob)` -> `{ speaking, done: [Float32Array] }`
  * `flush(extraSamples?)` -> `Float32Array | null`
+ * `partial()` -> `{ key, length, quiet, samples() } | null` (phrase in progress)
  * `notSpeech()` -> no-op (the neural classifier rejects fans/hum directly).
  */
 function probPhrases({
@@ -118,6 +119,11 @@ function probPhrases({
     // Silero VAD distinguishes fans/hum from speech directly without a scalar
     // loudness floor, so empty transcripts do not adjust thresholds here.
     notSpeech() {},
+    // The phrase being spoken (with its pre-roll), or null; like vad.js.
+    partial() {
+      const blocks = cur;
+      return blocks.length ? { key: blocks[0], length: len, quiet, samples: () => concat(blocks.map((b) => b.samples)) } : null;
+    },
     flush(extraSamples) {
       if (cur.length && extraSamples && extraSamples.length) {
         cur.push({ samples: extraSamples, prob: 0, voiced: false });

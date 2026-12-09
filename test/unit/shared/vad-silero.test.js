@@ -267,3 +267,22 @@ test('silero-vad: createSileroRunner manages 64-sample context, state, sr, reset
   runner.dispose();
   assert.ok(created.every((t) => t.disposed));
 });
+
+test('vad-silero: the phrase being spoken can be read, with its pre-roll, before it ends', () => {
+  const { probPhrases } = require('../../../src/shared/vad-silero');
+  const cut = probPhrases();
+  const blocks = (n, prob, value) => { const done = []; for (let i = 0; i < n; i++) done.push(...cut.pushBlock(new Float32Array(512).fill(value), prob).done); return done; };
+  blocks(20, 0.02, 0.1);
+  assert.strictEqual(cut.partial(), null);
+  blocks(30, 0.9, 0.2);
+  const first = cut.partial();
+  assert.strictEqual(first.length, 38 * 512, '30 blocks of speech after 8 of pre-roll');
+  const audio = first.samples();
+  assert.strictEqual(audio.length, first.length);
+  assert.ok(audio[0] < 0.15 && audio.at(-1) > 0.15);
+  blocks(10, 0.02, 0.1);
+  assert.strictEqual(cut.partial().key, first.key);
+  assert.strictEqual(cut.partial().quiet, 10 * 512);
+  assert.strictEqual(blocks(40, 0.02, 0.1).length, 1);
+  assert.strictEqual(cut.partial(), null);
+});

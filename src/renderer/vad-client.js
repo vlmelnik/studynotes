@@ -252,6 +252,11 @@ export function createDictationCutter({
       });
     },
 
+    // the phrase in progress of the cutter at work (see vad.js)
+    partial() {
+      return discarded ? null : (mode === 'energy' ? energy : silero).partial();
+    },
+
     notSpeech(samples) {
       if (mode === 'energy') energy.notSpeech(samples);
       else silero.notSpeech(samples);

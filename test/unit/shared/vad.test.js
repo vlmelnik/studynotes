@@ -345,3 +345,26 @@ test('vad: hum and coloured fan noise are learned from empty phrases; smooth spe
     assert.ok(total(out) >= 50, `tau ${tau}: ${lengths(out)}`);
   }
 });
+
+test('vad: the phrase being spoken can be read, with its pre-roll, before it ends', () => {
+  const cut = phrases({ rate: R });
+  const done = [];
+  const feed = (a) => { for (let i = 0; i < a.length; i += F) done.push(...cut.push(a.subarray(i, i + F)).done); };
+  feed(signal([[1, 0]]));
+  assert.strictEqual(cut.partial(), null);
+  feed(speechRms(1.5, 0.05, 0.5));
+  const first = cut.partial();
+  assert.ok(first.length / R > 1.5 && first.length / R < 2, 'speech and ~0.25 s before it');
+  assert.strictEqual(first.samples().length, first.length);
+  feed(speechRms(1, 0.05, 0.5));
+  const later = cut.partial();
+  assert.strictEqual(later.key, first.key, 'the same phrase');
+  assert.ok(later.length > first.length);
+  feed(signal([[0.5, 0]]));
+  assert.ok(cut.partial().quiet / R > 0.2, 'the quiet at its end is counted');
+  feed(signal([[1.5, 0]]));
+  assert.strictEqual(done.length, 1);
+  assert.strictEqual(cut.partial(), null);
+  feed(speechRms(1.5, 0.05, 0.5));
+  assert.notStrictEqual(cut.partial().key, first.key, 'a new phrase');
+});

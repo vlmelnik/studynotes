@@ -4,7 +4,28 @@
 // blocks the Electron main process. See main.js.
 const path = require('path');
 
+const STALE = { text: '', stale: true };
+
 function attachSpeechPort(port, speech) {
+  const running = new Set(); // transcriptions under way
+
+  // Live passes (the phrase still being spoken) only use a free recogniser, and
+  // any other transcription tells them to stop, so they never hold it up.
+  async function transcribe(samples, opts, progress) {
+    const run = { live: !!opts?.live, aborted: false };
+    if (run.live && running.size) return STALE;
+    if (!run.live) for (const r of running) if (r.live) r.aborted = true;
+    running.add(run);
+    try {
+      return await speech.transcribe(samples, run.live ? { ...opts, aborted: () => run.aborted } : opts, progress);
+    } catch (err) {
+      if (run.aborted) return STALE;
+      throw err;
+    } finally {
+      running.delete(run);
+    }
+  }
+
   port.on('message', async (e) => {
     const msg = e && e.data;
     if (!msg || typeof msg !== 'object') return;
@@ -15,7 +36,7 @@ function attachSpeechPort(port, speech) {
       if (op === 'status') res = await speech.status(msg.key);
       else if (op === 'download') res = await speech.download(msg.key, progress);
       else if (op === 'remove') res = await speech.remove(msg.key);
-      else if (op === 'transcribe') res = await speech.transcribe(msg.samples, msg.opts, progress);
+      else if (op === 'transcribe') res = await transcribe(msg.samples, msg.opts, progress);
       else throw new Error('Unknown speech request');
       port.postMessage({ id, res });
     } catch (err) {

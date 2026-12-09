@@ -240,7 +240,7 @@ select.input { padding-right: 4px; }
 .page-overlay { pointer-events: none; }
 .page-texts { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .textbox-wrap { position: absolute; pointer-events: none; }
-.textbox {
+.textbox, .dict-ghost {
   position: relative; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.3; outline: none; min-height: 1.3em;
   font-family: "SN Carlito", "SN DejaVu", sans-serif; user-select: text; cursor: text;
 }
@@ -663,8 +663,8 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 .textbox-wrap.selected, .textbox-wrap.editing { outline: 1px solid #8f99a8; outline-offset: 4px; }
 .editor[data-tool="text"] .textbox, .editor[data-tool="text"] .textbox:focus, .editor:is([data-tool="select"], [data-tool="lasso"]) .textbox[contenteditable] { box-shadow: none; background: transparent; }
 .editor[data-tool="text"] .textbox-wrap:not(.editing):hover { outline: 1px dashed rgba(143, 153, 168, .7); outline-offset: 4px; }
-.textbox-wrap[data-bx="border"] .textbox { box-shadow: 0 0 0 1px #6f7785 !important; padding: 4px 6px; }
-.textbox-wrap[data-bx="fill"] .textbox { background: #fff6c8 !important; padding: 4px 6px; border-radius: 3px; }
+.textbox-wrap[data-bx="border"] :is(.textbox, .dict-ghost) { box-shadow: 0 0 0 1px #6f7785 !important; padding: 4px 6px; }
+.textbox-wrap[data-bx="fill"] :is(.textbox, .dict-ghost) { background: #fff6c8 !important; padding: 4px 6px; border-radius: 3px; }
 .tb-handle.grip { display: none; left: 0; right: 0; top: -12px; width: auto; height: 8px; background: none; cursor: move; pointer-events: auto; }
 .textbox-wrap.editing .tb-handle, .textbox-wrap.selected .tb-handle,
 .editor[data-tool="text"] .textbox-wrap:hover .tb-handle { display: block; }
@@ -773,8 +773,15 @@ kbd { font: 12px ui-monospace, Consolas, monospace; background: var(--kbd); bord
 .tb-handle.resize.right { right: -15px; left: auto; }
 .tb-handle.grip { top: -8px; height: 6px; }
 /* boxes that grow while typing */
-.textbox-wrap[data-aw] .textbox { min-width: 6px; }
-.textbox-wrap.boxed .textbox { box-sizing: border-box; }
+.textbox-wrap[data-aw] :is(.textbox, .dict-ghost) { min-width: 6px; }
+.textbox-wrap.boxed :is(.textbox, .dict-ghost) { box-sizing: border-box; }
+/* Dictation, text while speaking: a copy of the box with the provisional words
+   stands in for it; the box keeps the focus underneath, unseen. */
+.textbox-wrap.dict-live > .textbox { position: absolute; left: 0; top: 0; opacity: 0; }
+.dict-ghost { pointer-events: none; user-select: none; }
+.dict-ghost.warp { transform: translate(50%, 50%) rotate(var(--rot, 0deg)) translate(-50%, -50%) !important; }
+.dict-ghost.grad { color: var(--c) !important; background-image: none !important; }
+.dict-prov { opacity: .5; }
 /* text box style popup */
 .tb-box { width: 34px; }
 .box-prev { display: inline-block; width: 18px; height: 18px; border-radius: 3px; vertical-align: middle; }

@@ -367,6 +367,13 @@ function headingHtml(paras, first, last, level, style) {
   }).join('')).join('<br>');
 }
 
+// did the box change since te.before was taken (its measured size aside)?
+const UNDO_KEYS = ['text', 'html', 'b', 'i', 'u', 'ff', 'fs', 'c', 'al', 'bx', 'bg', 'bc', 'br', 'fx'];
+function textChanged(te, t) {
+  const prev = te.before.texts.find((q) => q.id === te.id);
+  return !prev || UNDO_KEYS.some((k) => prev[k] !== t[k]);
+}
+
 export const objectsMixin = {
   // ---------- text boxes ----------
   addText(pageId, t) {
@@ -775,10 +782,20 @@ export const objectsMixin = {
       if (this.textBar) this.textBar.update();
       return;
     }
-    const prev = te.before.texts.find((q) => q.id === te.id);
-    const keys = ['text', 'html', 'b', 'i', 'u', 'ff', 'fs', 'c', 'al', 'bx', 'bg', 'bc', 'br', 'fx'];
-    if (t && (!prev || keys.some((k) => prev[k] !== t[k]))) this.pushUndo(te.pageId, te.before, d, true);
+    if (t && textChanged(te, t)) this.pushUndo(te.pageId, te.before, d, true);
     if (this.textBar) this.textBar.update();
+  },
+
+  // What changed in the box being edited, so far, as an undo step of its own;
+  // editing goes on.
+  checkpointTextEdit() {
+    const te = this.textEdit;
+    if (!te) return;
+    const d = this.pageData(te.pageId);
+    const t = d.texts.find((q) => q.id === te.id);
+    if (!t || !(t.text || '').trim() || !textChanged(te, t)) return;
+    this.pushUndo(te.pageId, te.before, d, true);
+    te.before = d;
   },
 
   finishEditing(blur = false) {
