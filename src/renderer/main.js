@@ -1036,10 +1036,12 @@ class App {
         return sw(cur, set, name, locked);
       };
       const detail = () => {
-        const back = h('button', { class: 'btn ghost small addon-back', onclick: () => root.replaceChildren(list) }, '← All add-ons');
+        // the state line itself moves between the tile and its page: it is filled in later
+        const home = state && state.parentNode;
+        const back = h('button', { class: 'btn ghost small addon-back', onclick: () => { if (home) home.append(state); root.replaceChildren(list); } }, '← All add-ons');
         root.replaceChildren(h('div', { class: 'addon-detail' }, back,
           h('div', { class: 'addon-dhead' }, h('span', { class: 'addon-ic big', html: icon(ic, 28) }),
-            h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state ? state.cloneNode(true) : null),
+            h('div', { class: 'addon-title' }, h('b', {}, name, locked ? this.proTag() : null), state || null),
             control()),
           h('p', { class: 'addon-about' }, about),
           showSettings ? h('div', { class: 'addon-settings' }, ...settings) : null));

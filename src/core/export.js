@@ -14,6 +14,7 @@ const { boxWarp, applyH, colourAt, validStops } = require('../shared/warp');
 const { boxStyle, roundedRect, softOf, textMaxWidth, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
 const { stacked } = require('../shared/stacking');
 const { parseRich, plainToHtml, layoutRich, lineBox, inlineKey } = require('../shared/richtext');
+const { listItem, LEVEL_INDENT } = require('../shared/bullets');
 const { fontFiles, FALLBACK_FILE } = require('../shared/fonts');
 const { strokeBBox, capsulePolygon } = require('../shared/geometry');
 const { LINE_H } = require('../shared/util');
@@ -167,6 +168,24 @@ function drawSource(page, run, chain, rfs, x0, by, map, rot, turn, k) {
   page.pushOperators(popGraphicsState());
 }
 
+// List paragraphs (shared/bullets.js) like the editor: a level indents the paragraph by
+// LEVEL_INDENT em of the box's text, its other lines start after the marker.
+function listIndents(paras, fs, measure) {
+  let cur = { indent: 0, hang: 0 };
+  for (const para of paras) {
+    if (!para.li) continue;
+    if (!para.cont) {
+      const item = para.length && !para[0].ix ? listItem(para.map((r) => r.t).join(''), para.li) : null;
+      // (the marker in the paragraph's first run, as the editor measures it)
+      cur = item && para[0].t.length >= item.len
+        ? { indent: (para.li - 1) * LEVEL_INDENT * fs, hang: measure(para[0].t.slice(0, item.len), para[0]) }
+        : { indent: 0, hang: 0 };
+    }
+    para.indent = cur.indent;
+    para.hang = cur.hang;
+  }
+}
+
 async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y, w, al, lh = LINE_H, dry = false, turn = 0, soft = 0, look = {}, inline = null, aw = false }, map, rot, k = 1) {
   const paras = parseRich(html || plainToHtml(text || ''), { b, i, u });
   // extensions' inline elements (formulas …): pictures from the renderer, else their text
@@ -196,11 +215,12 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
     return v;
   };
   const maxW = Math.max(4, w - 1);
+  listIndents(paras, fs, mSync);
   const lines = layoutRich(paras, maxW, mSync);
   // Auto-width boxes match CSS `width: max-content; max-width: maxW`: when no
   // line wrapped, the box is only as wide as its longest line.
   const wrapped = lines.some((l, idx) => idx > 0 && l.joinBefore !== '\n');
-  const alignW = aw && !wrapped ? Math.min(maxW, Math.max(0, ...lines.map((l) => l.width))) : maxW;
+  const alignW = aw && !wrapped ? Math.min(maxW, Math.max(0, ...lines.map((l) => l.x0 + l.width))) : maxW;
   // Like CSS line boxes: the strut is never smaller than the box's own font
   // size; pictures (formulas) sit on its baseline and grow the line only by
   // what sticks out above or below it.
@@ -218,7 +238,8 @@ async function drawRich(page, fonts, { html, text, ff, b, i, u, fs, color, x, y,
     const by = ly + base;
     // a display formula alone on its line is centred
     const alone = line.runs.some((r) => r.disp && r.img) && line.runs.every((r) => r.disp || !r.t.trim());
-    const dx = al === 'center' || alone ? (alignW - line.width) / 2 : al === 'right' ? alignW - line.width : 0;
+    const free = alignW - line.x0 - line.width;
+    const dx = line.x0 + (al === 'center' || alone ? free / 2 : al === 'right' ? free : 0);
     for (const run of line.runs) {
       if (run.img) {
         const ix = x + dx + run.x - run.img.pad, top = by - run.img.baseline;

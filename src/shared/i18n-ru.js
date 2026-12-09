@@ -158,7 +158,7 @@ const words = {
   'Add a page (or keep scrolling down)': 'Добавить страницу (или продолжайте прокручивать вниз)',
 
   // ---------- text bar & selection ----------
-  'Text formatting': 'Форматирование текста', 'Text colour': 'Цвет текста', 'Font': 'Шрифт', 'Bullet list': 'Маркированный список',
+  'Text formatting': 'Форматирование текста', 'Text colour': 'Цвет текста', 'Font': 'Шрифт', 'Bullet list': 'Маркированный список', 'Numbered list': 'Нумерованный список',
   'Text box style': 'Стиль текстового поля', 'Box style': 'Стиль поля', 'No box': 'Без рамки', 'Corners': 'Углы', 'Square': 'Прямые',
   'Round': 'Скруглённые', 'Extra round': 'Сильно скруглённые', 'Border': 'Рамка', 'Bring to front': 'На передний план', 'Send to back': 'На задний план',
   'Paste formatting as plain text': 'Вставлять без форматирования', 'Cut (Ctrl+X)': 'Вырезать (Ctrl+X)', 'Copy (Ctrl+C)': 'Копировать (Ctrl+C)',

@@ -1,6 +1,8 @@
 // Text bar: the size arrows step on every click (whole box and selected words),
-// and bullets behave like a word processor's (Enter continues, empty bullet
-// ends the list, Backspace removes it; the list button works per paragraph).
+// and lists behave like a word processor's (Enter continues, empty bullet
+// ends the list, Backspace removes it; the list button works per paragraph;
+// levels with Tab, numbers counted per level, one Ctrl+Z per change, the same
+// hanging indent in the editor and in the PDF).
 // usage: node test/e2e/text-size-bullets.js   (ONLY=A,B limits sections)
 const path = require('path');
 const fs = require('fs');
@@ -190,12 +192,12 @@ const on = (s) => !only || only.includes(s);
       await listButton.click();
       let t = await boxData(id);
       check('C: a selected box gets one bullet per paragraph, none for a line break inside one',
-        t.html === '• Intro<div>• Alpha<br>soft line</div><div><b>• Beta</b> <i>tail</i></div><div>• Gamma</div>', t.html);
+        t.html === '<div data-li="1">• Intro</div><div data-li="1">• Alpha<br>soft line</div><div data-li="1"><b>• Beta</b> <i>tail</i></div><div data-li="1">• Gamma</div>', t.html);
       check('C: the plain text of the box reads with the bullets', t.text === '• Intro\n• Alpha\nsoft line\n• Beta tail\n• Gamma', JSON.stringify(t.text));
       check('C: the list button shows it is on', await listButton.evaluate((b) => b.classList.contains('active')));
       await listButton.click();
       t = await boxData(id);
-      check('C: clicking again takes the bullets off and restores the box', t.html === html, t.html);
+      check('C: clicking again takes the bullets off and restores the paragraphs (as blocks)', t.html === '<div>Intro</div><div>Alpha<br>soft line</div><div><b>Beta</b> <i>tail</i></div><div>Gamma</div>' && t.text === 'Intro\nAlpha\nsoft line\nBeta tail\nGamma', t.html);
 
       // only the selected paragraphs while editing
       await ed(([tid]) => {
@@ -523,6 +525,224 @@ const on = (s) => !only || only.includes(s);
       await win.keyboard.press('Escape');
       const cell = await ed((tid) => { const e = window.__app.active; return e.pageData(e.pages[0].id).items.find((x) => x.id === tid).cells[0][0].t; }, tableId);
       check('G: Enter, Enter, x in a table cell stores three lines', cell === 'c1\n\nx', JSON.stringify(cell));
+    }
+
+    // ---- L: list levels and numbers ----
+    if (on('L')) {
+      const numButton = win.locator('.text-bar').getByRole('button', { name: 'Numbered list', exact: true });
+      const listButton = win.locator('.text-bar').getByRole('button', { name: 'Bullet list', exact: true });
+      const startEdit = async (id) => {
+        await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid); }, id);
+        await win.waitForTimeout(150);
+      };
+      const caretAtEnd = (tid) => ed((x) => {
+        const el = document.querySelector(`.textbox[data-id="${x}"]`);
+        el.focus();
+        const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }, tid);
+      // the caret at the end (or start) of `word`; with `to`: a selection from there to the end of `to`
+      const place = (tid, word, { start = false, to = null } = {}) => ed(([x, w, st, t2]) => {
+        const el = document.querySelector(`.textbox[data-id="${x}"]`);
+        el.focus();
+        const find = (s) => { const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = tw.nextNode(); n; n = tw.nextNode()) { const at = n.nodeValue.indexOf(s); if (at >= 0) return [n, at]; } return null; };
+        const a = find(w);
+        if (!a) return false;
+        const r = document.createRange();
+        r.setStart(a[0], st ? a[1] : a[1] + w.length);
+        if (t2) { const b = find(t2); r.setEnd(b[0], b[1] + t2.length); } else r.collapse(true);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        window.__app.active.textBar.update();
+        return true;
+      }, [tid, word, start, to]);
+      const stored = async (id) => { const t = await boxData(id); return { text: t.text, html: t.html || '' }; };
+      const levels = (id) => ed((x) => [...document.querySelectorAll(`.textbox[data-id="${x}"] div`)].map((d) => Number(d.dataset.li || 0)), id);
+      // Ctrl+Z until the box reads `text` (typing may undo in one or more steps) -> how many, or -1
+      const undoUntil = async (id, text, max = 8) => {
+        let n = 0;
+        for (; n < max && (await boxData(id)).text !== text; n++) await win.keyboard.press('Control+z');
+        return (await boxData(id)).text === text ? n : -1;
+      };
+
+      // the numbered list button, Enter continues the numbers
+      const id = await newBox('Apples');
+      await startEdit(id);
+      await caretAtEnd(id);
+      await numButton.click();
+      check('L: the numbered list button numbers the paragraph', (await stored(id)).text === '1. Apples', JSON.stringify(await stored(id)));
+      check('L: the numbered list button shows it is on (and the bullet button off)', await numButton.evaluate((b) => b.classList.contains('active')) && !(await listButton.evaluate((b) => b.classList.contains('active'))));
+      await caretAtEnd(id);
+      for (const w of ['Pears', 'Plums', 'Figs']) { await win.keyboard.press('Enter'); await win.keyboard.type(w); }
+      let t = await stored(id);
+      check('L: Enter continues with the next number', t.text === '1. Apples\n2. Pears\n3. Plums\n4. Figs', JSON.stringify(t));
+
+      // Tab / Shift+Tab, numbers per level, one undo step with the numbers
+      await place(id, 'Plums');
+      await win.keyboard.press('Tab');
+      t = await stored(id);
+      check('L: Tab moves the item one level deeper, each level counts on its own', t.text === '1. Apples\n2. Pears\na. Plums\n3. Figs' && t.html.includes('<div data-li="2">a. Plums</div>'), JSON.stringify(t));
+      check('L: the caret stays in the item after Tab', await ed(() => getSelection().anchorNode.textContent.includes('Plums')));
+      await win.keyboard.type(' ripe');
+      t = await stored(id);
+      check('L: typing goes on where the caret was', t.text === '1. Apples\n2. Pears\na. Plums ripe\n3. Figs', JSON.stringify(t));
+      const typingSteps = await undoUntil(id, '1. Apples\n2. Pears\na. Plums\n3. Figs');
+      check('L: Ctrl+Z undoes the typing after the Tab first', typingSteps > 0, JSON.stringify(await stored(id)));
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('L: one more Ctrl+Z undoes the level and the numbers together', t.text === '1. Apples\n2. Pears\n3. Plums\n4. Figs' && JSON.stringify(await levels(id)) === '[1,1,1,1]', JSON.stringify([t, await levels(id)]));
+      await win.keyboard.press('Control+y');
+      t = await stored(id);
+      check('L: Ctrl+Y redoes it', t.text === '1. Apples\n2. Pears\na. Plums\n3. Figs' && JSON.stringify(await levels(id)) === '[1,1,2,1]', JSON.stringify([t, await levels(id)]));
+      for (let i = 0; i < typingSteps; i++) await win.keyboard.press('Control+y');
+      t = await stored(id);
+      check('L: …and Ctrl+Y again the typing', t.text === '1. Apples\n2. Pears\na. Plums ripe\n3. Figs', JSON.stringify(t));
+      await place(id, 'ripe');
+      await win.keyboard.press('Shift+Tab');
+      t = await stored(id);
+      check('L: Shift+Tab moves it back up', t.text === '1. Apples\n2. Pears\n3. Plums ripe\n4. Figs', JSON.stringify(t));
+
+      // Enter on an empty item: one level up, at level 1 the list ends
+      await place(id, 'Figs');
+      await win.keyboard.press('Enter');
+      await win.keyboard.press('Tab');
+      t = await stored(id);
+      check('L: Enter then Tab: an empty item one level deeper', t.text.endsWith('4. Figs\na. '), JSON.stringify(t));
+      await win.keyboard.press('Enter');
+      t = await stored(id);
+      check('L: Enter on an empty item of level 2 moves it to level 1', t.text.endsWith('4. Figs\n5. ') && (await levels(id)).at(-1) === 1, JSON.stringify(t));
+      await win.keyboard.press('Enter');
+      t = await stored(id);
+      check('L: Enter on an empty item of level 1 ends the list', t.text === '1. Apples\n2. Pears\n3. Plums ripe\n4. Figs\n', JSON.stringify(t));
+      await win.keyboard.type('After the list');
+      t = await stored(id);
+      check('L: what is typed after it is a plain paragraph', t.text.endsWith('\nAfter the list') && (await levels(id)).at(-1) === 0, JSON.stringify([t, await levels(id)]));
+
+      // Enter in the middle renumbers the rest; one Ctrl+Z restores text and markup
+      const dom0 = await ed((x) => document.querySelector(`.textbox[data-id="${x}"]`).innerHTML, id);
+      const s0 = await stored(id);
+      await place(id, 'Apples');
+      await win.keyboard.press('Enter');
+      t = await stored(id);
+      check('L: Enter in the middle of a list renumbers what follows', t.text.startsWith('1. Apples\n2. \n3. Pears\n4. Plums ripe\n5. Figs'), JSON.stringify(t));
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('L: one Ctrl+Z undoes the new item and the new numbers', t.text === s0.text && t.html === s0.html && await ed((x) => document.querySelector(`.textbox[data-id="${x}"]`).innerHTML, id) === dom0, JSON.stringify(t));
+
+      // deleting an item renumbers; one Ctrl+Z brings both back
+      await place(id, 'Apples', { to: 'Pears' });
+      await win.keyboard.press('Backspace');
+      t = await stored(id);
+      check('L: deleting an item renumbers the rest', t.text.startsWith('1. Apples\n2. Plums ripe\n3. Figs'), JSON.stringify(t));
+      await win.keyboard.press('Control+z');
+      t = await stored(id);
+      check('L: one Ctrl+Z restores the item and its numbers', t.text === s0.text, JSON.stringify(t));
+
+      // several selected items move together; bullets get the glyph of their level
+      await place(id, 'Pears', { start: true, to: 'Plums' });
+      await listButton.click();
+      t = await stored(id);
+      check('L: the bullet button turns the selected numbered items into bullets', t.text.startsWith('1. Apples\n• Pears\n• Plums ripe\n1. Figs'), JSON.stringify(t));
+      await place(id, 'Pears', { start: true, to: 'Plums' });
+      await win.keyboard.press('Tab');
+      t = await stored(id);
+      check('L: Tab on several selected items moves them all', t.text.startsWith('1. Apples\n◦ Pears\n◦ Plums ripe\n2. Figs'), JSON.stringify(t));
+      await win.keyboard.press('Shift+Tab');
+      await win.keyboard.press('Shift+Tab');
+      t = await stored(id);
+      check('L: Shift+Tab at level 1 stays at level 1', t.text.startsWith('1. Apples\n• Pears\n• Plums ripe\n1. Figs'), JSON.stringify(t));
+      await place(id, 'Pears');
+      await win.keyboard.press('Tab');
+      await win.keyboard.press('Escape');
+      await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.applyHeading({ pageId: e.pages[0].id, ids: [tid], editing: false }, 2); }, id);
+      t = await stored(id);
+      check('L: a heading on a list box keeps its levels and markers', t.html.includes('data-heading="2"') && t.html.includes('<div data-li="2">') && t.text.startsWith('1. Apples\n◦ Pears\n• Plums ripe'), JSON.stringify(t));
+      await ed(() => window.__app.active.undo());
+
+      // "1. text" typed in a plain paragraph, Enter: a numbered list
+      const id2 = await newBox('Shopping');
+      await startEdit(id2);
+      await caretAtEnd(id2);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('1. Milk');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Bread');
+      t = await stored(id2);
+      check('L: "1. " typed at the start of a paragraph and Enter continue with "2. "', t.text === 'Shopping\n1. Milk\n2. Bread' && t.html.includes('data-li="1"'), JSON.stringify(t));
+      const undone = await undoUntil(id2, 'Shopping\n1. Milk\n2. ');
+      await win.keyboard.press('Control+z');
+      t = await stored(id2);
+      check('L: Ctrl+Z after the typing takes back that Enter and the list in one step', undone >= 0 && t.text === 'Shopping\n1. Milk' && !t.html.includes('data-li'), JSON.stringify(t));
+      await win.keyboard.press('Escape');
+
+      // a box from before: Enter on a plain line wraps it in a block; the bullets after it still continue
+      const id3 = await newBox('x\n• one');
+      await startEdit(id3);
+      await place(id3, 'x');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('y');
+      await place(id3, 'one');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('two');
+      t = await stored(id3);
+      check('L: in an older plain box the bullet continues after a native Enter on a plain line', t.text === 'x\ny\n• one\n• two', JSON.stringify([t, await ed((x) => document.querySelector(`.textbox[data-id="${x}"]`).innerHTML, id3)]));
+      await win.keyboard.press('Escape');
+
+      // Tab in a table cell still moves to the next cell
+      const tableId = await ed(async () => {
+        const e = window.__app.active;
+        await e.pasteData({ text: 'k1\tk2\nk3\tk4', html: '', files: [] });
+        return e.pageData(e.pages[0].id).items.at(-1).id;
+      });
+      await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.editCell(e.pages[0].id, tid, 0, 0); }, tableId);
+      await win.keyboard.press('Tab');
+      await win.waitForTimeout(150);
+      check('L: Tab in a table cell moves to the next cell', await ed(() => document.activeElement && document.activeElement.textContent === 'k2'), await ed(() => document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
+      await win.keyboard.press('Escape');
+
+      // hanging indent: the editor and the PDF start the lines at the same places (the box alone on its page)
+      const fsz = 20;
+      const html = '<div data-li="1">1. Short</div><div data-li="2">a. A second level item that is long enough to wrap onto more lines</div>';
+      const id4 = await newBox('placeholder');
+      await ed(([tid, h, f]) => {
+        const e = window.__app.active, pid = e.pages[0].id, before = e.pageData(pid);
+        e.commit(pid, before, { ...before, items: [], texts: before.texts.filter((x) => x.id === tid).map((x) => (x.id === tid ? { ...x, html: h, text: '1. Short\na. A second level item that is long enough to wrap onto more lines', w: 260, fs: f, ff: 'sans', aw: false, x: 60, y: 500 } : x)) });
+        e.finishEditing(true);
+      }, [id4, html, fsz]);
+      await win.waitForTimeout(300);
+      const onScreen = await ed((tid) => {
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const zoom = window.__app.active.viewer.zoom;
+        const starts = [];
+        for (const div of el.querySelectorAll('div')) {
+          const r = document.createRange(); r.selectNodeContents(div);
+          const tops = new Map();
+          for (const q of r.getClientRects()) { if (q.width < 1) continue; const k = Math.round(q.top); tops.set(k, Math.min(tops.get(k) ?? Infinity, q.left)); }
+          for (const k of [...tops.keys()].sort((a, b) => a - b)) starts.push(tops.get(k) / zoom);
+        }
+        return starts.map((x) => x - starts[0]);
+      }, id4);
+      const file = path.join(tmp, 'lists.pdf');
+      await ed(async (f) => { const e = window.__app.active; await e.flush(); await window.api.exportTo(e.rel, [e.pages[0].id], f); }, file);
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)), disableFontFace: true }).promise;
+      const pdfPage = await doc.getPage(1);
+      const pageH = pdfPage.getViewport({ scale: 1 }).height;
+      const content = await pdfPage.getTextContent();
+      const rows = [];
+      for (const it of content.items) {
+        if (!it.str.trim()) continue;
+        const y = pageH - it.transform[5], x0 = it.transform[4];
+        if (x0 < 0) continue;
+        let row = rows.find((r) => Math.abs(r.y - y) < fsz * 0.4);
+        if (!row) rows.push(row = { y, x: Infinity, s: '' });
+        row.x = Math.min(row.x, it.transform[4]); row.s += it.str;
+      }
+      const listRows = rows.sort((a, b) => a.y - b.y);
+      const inPdf = listRows.map((r) => r.x - listRows[0].x);
+      const same = inPdf.length === onScreen.length && inPdf.every((v, i) => Math.abs(v - onScreen[i]) < 1.5);
+      check('L: a level indents the item and its wrapped lines hang after the marker – the same in the editor and the PDF',
+        same && onScreen.length >= 3 && Math.abs(onScreen[1] - 1.5 * fsz) < 1.5 && onScreen[2] > onScreen[1] + 5,
+        JSON.stringify({ onScreen: onScreen.map(Math.round), inPdf: inPdf.map(Math.round) }));
     }
 
     // ---- H: a touch on the text bar does not let it slide away at once ----

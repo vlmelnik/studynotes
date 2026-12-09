@@ -216,7 +216,8 @@ export class TextBar {
     const [t] = boxes;
     const v = this.displayed(t);
     const level = ed.currentHeading(target, boxes);
-    const listOn = ed.currentList(target, boxes);
+    const listOn = ed.currentList(target, boxes, 'bullet');
+    const numOn = ed.currentList(target, boxes, 'number');
     const apply = (change) => ed.applyTextStyle(change); // (redraws this bar)
     const btn = (ic, title, fn, active = false, cls = '') => h('button', {
       class: `tb-btn${active ? ' active' : ''} ${cls}`, title, 'aria-label': title,
@@ -253,7 +254,8 @@ export class TextBar {
         onclick: () => { ed.applyHeading(target, level === n ? 0 : n); this.update(); },
       }, `H${n}`)),
       btn(ALIGN_ICON[v.al], `Alignment: ${v.al}`, () => apply({ al: ALIGN_NEXT[v.al] })),
-      btn('list', 'Bullet list', () => apply({ list: !listOn }), listOn),
+      btn('list', 'Bullet list', () => apply({ list: listOn ? false : 'bullet' }), listOn),
+      btn('listNum', 'Numbered list', () => apply({ list: numOn ? false : 'number' }), numOn),
       btn('formatPaint', 'Format painter: copy this style, then select other text', () => {
         ed.formatPainter = { ff: v.ff, size: v.fs, color: v.c, b: !!v.b, i: !!v.i, u: !!v.u };
         ed.el.classList.add('painting');

@@ -122,6 +122,7 @@ Object.assign(P, {
   alignLeft: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>',
   alignCenter: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>',
   alignRight: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
+  listNum: '<path d="M4 4.5h1.3v4.5M4 9h2.6M3.8 14c.2-.9 2.8-1 2.8.5 0 1.2-2.8 1.8-2.8 3.5h2.9M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/>',
   list: '<circle cx="5" cy="6.5" r="1.2" fill="currentColor"/><circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="5" cy="17.5" r="1.2" fill="currentColor"/><path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/>',
   boxStyle: '<rect x="4" y="4" width="16" height="16" rx="2.5" stroke-dasharray="3 2.5"/><path d="M8 16L16 8"/>',
   moon: F('M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z') + '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',

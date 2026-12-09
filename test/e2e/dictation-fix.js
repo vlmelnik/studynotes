@@ -25,7 +25,7 @@ const { wav } = require('./harness/voice');
     tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${path.join(tmp, 'voice.wav')}`],
   });
 
-  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : []);
   const asked = () => log().filter((e) => e.prompt);
   const until = async (ok, ms = 15000) => { const end = Date.now() + ms; while (!(await ok())) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 50)); } return true; };
   const hold = () => fs.writeFileSync(holdFile, '');
