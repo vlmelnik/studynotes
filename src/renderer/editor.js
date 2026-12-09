@@ -137,7 +137,7 @@ export class Editor {
     this.viewer.onZoomChange = (z) => this.onZoomChange(z);
     this.tools = new Tools(this);
     this.tools.watchAltKey();
-    this.viewer.scroller.addEventListener('scroll', () => this.textBar.schedulePosition(), { passive: true });
+    this.viewer.scroller.addEventListener('scroll', () => this.textBar.release(), { passive: true });
     // Show the style of the words under the cursor while editing text.
     this._onSelChange = () => {
       if (!this.textEdit || this.destroyed) return;
@@ -1184,7 +1184,7 @@ export class Editor {
     if (this.zoomLabel) this.zoomLabel.textContent = Math.round(z * 100) + '%';
     if (this._mounted) this.showZoomPill();
     if (this.tools && this.tools.sel) this.tools.clearSelection();
-    if (this.textBar) this.textBar.schedulePosition();
+    if (this.textBar) this.textBar.release();
     if (!this.readOnly) {
       this.nbDirty = true;
       this.saveSoon();

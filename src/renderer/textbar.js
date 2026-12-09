@@ -137,14 +137,16 @@ export class TextBar {
     this.el = h('div', { class: 'text-bar', role: 'toolbar', 'aria-label': 'Text formatting' });
     // Keep the text selection when clicking buttons (inputs still get focus).
     this.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input, select')) e.preventDefault(); });
-    this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.el.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.pressed = true; });
     this.boxButton = h('button', { title: 'Text box style', 'aria-label': 'Text box style' });
     this.target = null; // { pageId, ids, editing }
     this.raf = 0;
     this.placedKey = null; // which box(es) the bar was last placed for
-    // The bar slides after the box while its text grows. With the pointer on it, it
-    // waits there instead: the next click on the size arrows must still hit them.
-    this.el.addEventListener('pointerleave', () => this.schedulePosition());
+    // The bar slides after the box while its text grows. After a press on it, it waits
+    // where it is until the pointer leaves, a key is typed in the box or the page moves: the
+    // next click on the size arrows must still hit them.
+    this.pressed = false;
+    this.el.addEventListener('pointerleave', () => this.release());
   }
 
   mount(host) { host.append(this.el); }
@@ -169,6 +171,7 @@ export class TextBar {
     closeMenuIn(this.el);
     this.el.classList.remove('show');
     this.placedKey = null;
+    this.pressed = false;
   }
 
   update() {
@@ -276,7 +279,7 @@ export class TextBar {
     const host = this.el.parentElement;
     if (!v || !host) { this.hide(); return; }
     const key = t.pageId + ':' + t.ids.join(',');
-    if (key === this.placedKey && this.el.matches(':hover')) return;
+    if (this.pressed && key === this.placedKey) return;
     let r = null;
     for (const id of t.ids) {
       const wrap = v.el.querySelector(`.textbox-wrap[data-id="${id}"]`);
@@ -294,6 +297,12 @@ export class TextBar {
     y = Math.max(8, Math.min(y, hr.height - bh - 8));
     this.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     this.placedKey = key;
+  }
+
+  // The pointer left the bar, or the box / page changed under it: it may move again.
+  release() {
+    this.pressed = false;
+    this.schedulePosition();
   }
 
   schedulePosition() {

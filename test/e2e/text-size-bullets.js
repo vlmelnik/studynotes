@@ -44,7 +44,7 @@ const on = (s) => !only || only.includes(s);
       const s0 = (await boxData(id)).fs;
       // The pointer stays where it is, like a real click series: the bar must not slide away from it.
       const up = step('Increase size'), down = step('Decrease size');
-      const centre = async (loc) => { const b = await loc.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const centre = async (loc) => { await win.waitForTimeout(150); await loc.waitFor(); const b = await loc.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
       const press = async (pt) => { await win.mouse.move(...pt, { steps: 4 }); await win.waitForTimeout(120); await win.mouse.down(); await win.mouse.up(); await win.waitForTimeout(150); };
       const upPoint = await centre(up);
       for (let i = 1; i <= 4; i++) await press(upPoint);
@@ -245,6 +245,87 @@ const on = (s) => !only || only.includes(s);
       // the stored text is still plain "• " text: search and export read it
       const found = await ed(async () => { const e = window.__app.active; return JSON.stringify(e.pageData(e.pages[0].id).texts.map((x) => x.text)); });
       check('C: the stored text uses the literal bullet prefix', found.includes('• Delta'), found);
+    }
+
+    // ---- D: keys inside a formula edited in place are not list keys ----
+    if (on('D')) {
+      const id = await newBox('• $x+1$ tail');
+      await win.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur());
+      await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid); }, id);
+      const box = win.locator(`.textbox[data-id="${id}"]`);
+      const formula = box.locator('[data-x="rich-paste:math"]');
+      await formula.locator('.katex-html').waitFor();
+      const r = await formula.boundingBox();
+      await win.mouse.click(r.x + r.width - 3, r.y + r.height / 2);
+      const field = formula.locator('math-field');
+      await field.waitFor();
+      await win.waitForFunction(() => document.activeElement && document.activeElement.tagName === 'MATH-FIELD');
+      await win.keyboard.press('Home');
+      await win.keyboard.press('Backspace');
+      await win.keyboard.press('Enter');
+      await field.waitFor({ state: 'detached' });
+      await win.keyboard.press('Escape');
+      await win.waitForTimeout(300);
+      const t = await boxData(id);
+      check('D: Backspace / Enter inside a formula being edited do not touch the paragraph\'s bullet', t.text.startsWith('• ') && !t.text.includes('\n'), JSON.stringify(t.text));
+    }
+
+    // ---- E: the bar gets out of the way of a growing box while the pointer rests on it ----
+    if (on('E')) {
+      const editAtEnd = async (tid) => {
+        await ed((x) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, x); }, tid);
+        await win.waitForTimeout(250);
+        await ed((x) => { const el = document.querySelector(`.textbox[data-id="${x}"]`); el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, tid);
+      };
+      const id = await newBox('Short line');
+      await sizeField.waitFor();
+      const up = step('Increase size');
+      const b = await up.boundingBox();
+      await win.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+      await win.waitForTimeout(150);
+      await win.mouse.down(); await win.mouse.up();
+      await win.waitForTimeout(150);
+      await editAtEnd(id);
+      for (let i = 0; i < 6; i++) { await win.keyboard.press('Enter'); await win.keyboard.type('More text on a new line'); }
+      await win.waitForTimeout(400);
+      const overlap = await ed((tid) => {
+        const bar = document.querySelector('.text-bar').getBoundingClientRect();
+        const box = document.querySelector(`.textbox-wrap[data-id="${tid}"]`).getBoundingClientRect();
+        const w = Math.min(box.right, bar.right) - Math.max(box.left, bar.left), h = Math.min(box.bottom, bar.bottom) - Math.max(box.top, bar.top);
+        return w > 0 && h > 0 ? Math.round(h) : 0;
+      }, id);
+      check('E: typing with the pointer left on the bar: the bar does not cover the growing box', overlap === 0, `bar and box overlap by ${overlap}px`);
+      await win.keyboard.press('Escape');
+    }
+
+    // ---- F: the lines of a plain box are paragraphs for Enter ----
+    if (on('F')) {
+      const editAtEnd = async (tid) => {
+        await ed((x) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, x); }, tid);
+        await win.waitForTimeout(250);
+        await ed((x) => { const el = document.querySelector(`.textbox[data-id="${x}"]`); el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, tid);
+      };
+      const id = await newBox('• alpha\nbeta');
+      await ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid); }, id);
+      await win.waitForTimeout(250);
+      await ed((tid) => { const el = document.querySelector(`.textbox[data-id="${tid}"]`); el.focus(); const r = document.createRange(); r.setStart(el.firstChild, 7); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, id);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('x');
+      let t = await boxData(id);
+      const dom = await ed((x) => document.querySelector(`.textbox[data-id="${x}"]`).innerHTML, id);
+      check('F: Enter at the end of "• alpha" in a two-line box: the new paragraph is its own block, the next line is not pulled into it', t.text === '• alpha\n• x\nbeta' && !/• x<br>/.test(dom), JSON.stringify([t.text, dom]));
+      await ed((tid) => { const el = document.querySelector(`.textbox[data-id="${tid}"]`); const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let last; for (let n = w.nextNode(); n; n = w.nextNode()) last = n; const r = document.createRange(); r.setStart(last, last.nodeValue.length); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, id);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('y');
+      t = await boxData(id);
+      check('F: Enter at the end of the unbulleted line "beta" starts an unbulleted paragraph', t.text === '• alpha\n• x\nbeta\ny', JSON.stringify(t.text));
+      await win.keyboard.press('Escape');
+      const id2 = await newBox('• one\ntwo');
+      await editAtEnd(id2);
+      await win.keyboard.press('Enter');
+      t = await boxData(id2);
+      check('F: Enter at the end of the last line of a plain box adds no bullet to a non-bulleted line', t.text === '• one\ntwo\n', JSON.stringify(t.text));
+      await win.keyboard.press('Escape');
     }
   } catch (err) {
     errors.push('script: ' + (err && err.stack || err));

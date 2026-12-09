@@ -726,6 +726,7 @@ export const objectsMixin = {
       this.finishTextEdit();
     });
     el.addEventListener('keydown', (e) => {
+      this.textBar.release(); // typing: the bar may follow the growing box again
       if (e.key === 'Escape') { e.preventDefault(); el.blur(); }
       else if ((e.key === 'Enter' || e.key === 'Backspace') && listKey(e, el)) e.preventDefault(); // bullets like a word processor
       e.stopPropagation(); // don't trigger tool shortcuts while typing
