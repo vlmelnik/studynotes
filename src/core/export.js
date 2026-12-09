@@ -135,8 +135,11 @@ const sourceOf = (run) => {
   return String(t).replace(/\s+/g, ' ').trim();
 };
 
-// The source of an inline picture as invisible text over its width: the words are squeezed,
-// the gaps between them stay wide enough for text extraction to keep them (\cdot d ≠ \cdotd).
+// The source of an inline picture as invisible text over its width. The gaps between words
+// stay wide enough for text extraction to keep them (\cdot d ≠ \cdotd). The letters are
+// squeezed at most to 60 % and otherwise set smaller: squeezed harder, two equal letters
+// in a row ("rr", "}}") overlap and text extraction drops one as a duplicate.
+const MIN_SQUEEZE = 0.6, WORD_GAP = 0.3;
 function drawSource(page, run, chain, rfs, x0, by, map, rot, turn, k) {
   const words = sourceOf(run).split(' ').filter(Boolean);
   const iw = run.img.width - 2 * run.img.pad;
@@ -145,15 +148,19 @@ function drawSource(page, run, chain, rfs, x0, by, map, rot, turn, k) {
   const widthOf = (ps) => ps.reduce((sum, part) => sum + part.font.pdfFont.widthOfTextAtSize(part.t, rfs), 0);
   const tw = parts.reduce((sum, ps) => sum + widthOf(ps), 0);
   if (!(tw > 0)) return;
-  const gap = words.length > 1 ? Math.min(rfs * 0.3, (iw * 0.5) / (words.length - 1)) : 0;
-  const squeeze = (iw - gap * (words.length - 1)) / tw;
+  // at full size: iw = squeeze·tw + gaps; below MIN_SQUEEZE the size f shrinks instead
+  const gaps = WORD_GAP * rfs * (words.length - 1);
+  const fit = iw / (tw + gaps);
+  let squeeze, f;
+  if (fit >= 1) { f = 1; squeeze = (iw - gaps) / tw; } else { squeeze = Math.max(MIN_SQUEEZE, fit); f = iw / (squeeze * tw + gaps); }
+  const size = rfs * f, gap = WORD_GAP * size;
   page.pushOperators(pushGraphicsState(), setCharacterSqueeze(100 * squeeze));
   let cx = x0;
   for (const ps of parts) {
     for (const part of ps) {
       const [u, v] = map(cx, by);
-      page.drawText(part.t, { x: u, y: v, size: rfs * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
-      cx += part.font.pdfFont.widthOfTextAtSize(part.t, rfs) * squeeze;
+      page.drawText(part.t, { x: u, y: v, size: size * k, font: part.font.pdfFont, opacity: 0, rotate: degrees(normRotation(rot) - (turn || 0)) });
+      cx += part.font.pdfFont.widthOfTextAtSize(part.t, size) * squeeze;
     }
     cx += gap;
   }
