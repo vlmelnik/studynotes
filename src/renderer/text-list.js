@@ -85,7 +85,7 @@ function select(range) {
 /** A key pressed in a text box being edited. True when it was handled here (the caller stops the default). */
 export function listKey(e, el) {
   if (e.target !== el) return false; // a formula edited in place (MathLive) has its own keys
-  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) return false; // (229: an input method, e.g. Android keyboards without isComposing)
   const sel = window.getSelection();
   if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode) || !el.textContent.includes('•')) return false;
   const at = caretPoint(sel.getRangeAt(0));
