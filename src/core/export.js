@@ -9,7 +9,7 @@ const { fillFormInPlace } = require('./pdf-form');
 // Ligatures would be drawn as one glyph that PDF readers can't copy/search ("ti" in "Wichtig" vanished).
 const NO_LIGATURES = { liga: false, clig: false, calt: false, rlig: false, dlig: false };
 const { getOutline, getSizedOutline, outlineToSvgPath, strokeLook, lighten, isClosedShape } = require('../shared/ink');
-const { paperGeometry, pageBackground, isDark } = require('../shared/paper');
+const { paperGeometry, pageBackground, exportDark, cellInk } = require('../shared/paper');
 const { boxWarp, applyH, colourAt, validStops } = require('../shared/warp');
 const { boxStyle, roundedRect, softOf, textMaxWidth, BOX_PAD_X, BOX_PAD_Y, BOX_BORDER } = require('../shared/textbox');
 const { stacked } = require('../shared/stacking');
@@ -424,8 +424,6 @@ async function drawTable(page, it, map, rot, k, fonts, inline = null, dark = fal
   const rows = it.cells || [];
   const fs = it.fs || 12;
   const border = it.border || (dark ? '#5d6472' : '#9aa7b8');
-  // dark paper: like on screen, black text turns light
-  const ink = (c) => (dark && (!c || isDark(c)) ? '#e6e7ea' : c || '#1c1c1e');
   // Row heights: measured on screen; recompute if missing.
   let y = it.y;
   for (let r = 0; r < rows.length; r++) {
@@ -438,7 +436,7 @@ async function drawTable(page, it, map, rot, k, fonts, inline = null, dark = fal
       if (cell.h || cell.t) {
         await drawRich(page, fonts, {
           html: cell.h, text: cell.t, ff: it.ff, b: cell.b || (it.hdr && r === 0), i: cell.i, u: cell.u,
-          fs, color: cell.c && !(dark && isDark(cell.c)) ? cell.c : ink(it.c), x: x + CELL_PAD, y: y + CELL_PAD, w: cw[c] - CELL_PAD * 2, inline,
+          fs, color: cellInk(cell, it, dark), x: x + CELL_PAD, y: y + CELL_PAD, w: cw[c] - CELL_PAD * 2, inline,
         }, map, rot, k);
       }
       x += cw[c];
@@ -725,7 +723,7 @@ async function exportNotebook(args) {
       const page = out.addPage([pg.w, pg.h]);
       const map = (x, y) => [x, pg.h - y];
       drawPaper(page, pg, map, 1);
-      await drawContent(page, data, map, 0, { ...ctx, dark: isDark(pageBackground({ kind: 'paper', ...pg }, true)), pageInfo: { kind: 'paper', w: pg.w, ox: pg.ox || 0 } });
+      await drawContent(page, data, map, 0, { ...ctx, dark: exportDark(pg), pageInfo: { kind: 'paper', w: pg.w, ox: pg.ox || 0 } });
       await inkText(page, pg, map);
     }
   }

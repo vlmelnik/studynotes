@@ -37,3 +37,22 @@ test('formulaBox rounds the picture up to whole pixels and keeps the baseline in
   assert.equal(box.height, 5);
   assert.ok(box.baseline > 0 && box.baseline < box.height);
 });
+
+test('formulaBox grows the margin by the real ink overhang, the layout box does not change', async () => {
+  const { formulaBox } = await load();
+  const args = { struts: [{ left: 0, right: 0, top: 0, bottom: 40 }], bases: [{ left: 0, right: 80, top: 0, bottom: 40 }], baseline: 30, scale: 4 };
+  const plain = formulaBox(args);
+  assert.equal(plain.pad, 0.5);
+  // ink 6 px (1.5 units) beyond the right edge, 2 px above the top: the margin follows the worst side
+  const over = formulaBox({ ...args, ink: { left: 1, right: 86, top: -2, bottom: 38 } });
+  assert.equal(over.pad, 0.5 + 6 / 4);
+  const p = over.pad * 4;
+  assert.equal(over.px.left, -p);
+  assert.equal(over.px.top, -p);
+  assert.ok(over.px.left + over.px.width >= 86 + 2, 'the ink keeps a clear margin on the right');
+  assert.equal(over.width - 2 * over.pad, plain.width - 2 * plain.pad, 'the layout size does not depend on the margin');
+  assert.equal(over.height - 2 * over.pad, plain.height - 2 * plain.pad);
+  assert.ok(Math.abs(over.baseline - over.pad - (plain.baseline - plain.pad)) < 1e-9, 'the baseline keeps its place relative to the layout box');
+  // ink inside the layout box changes nothing
+  assert.deepEqual(formulaBox({ ...args, ink: { left: 3, right: 70, top: 4, bottom: 36 } }), plain);
+});

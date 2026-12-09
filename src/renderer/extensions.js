@@ -10,7 +10,7 @@ import { buildContext } from '../shared/ai-context.js';
 import { checkPlan, applyPlan, describePlan, PLAN_SCHEMA } from '../shared/ai-plan.js';
 import { uid } from './tools.js';
 import { t as tr } from './i18n.js';
-import { inlineKey } from '../shared/richtext.js';
+import { inlineKey, parseRich } from '../shared/richtext.js';
 import { manifestProblem } from '../shared/addon-manifest.js';
 
 const API_VERSION = 2; // 1: paste, inline, menus, view, settings, ui; 2: + ai, notebook
@@ -363,15 +363,14 @@ class ExtensionHost {
     const out = {};
     for (const { html, fs, color } of boxes) {
       if (!html || !html.includes('data-x')) continue;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      for (const el of tmp.querySelectorAll('span[data-x]')) {
-        const kind = el.dataset.x, value = el.dataset.v || '', display = el.dataset.display === '1';
+      // (the export reads the same runs, with the same merged size and colour of
+      // all enclosing spans, so the keys always match)
+      for (const run of parseRich(html).flat()) {
+        if (!run.ix) continue;
+        const kind = run.ix, value = run.iv, display = run.disp;
         const x = this.inline.get(kind);
         if (!x || typeof x.def.exportImage !== 'function') continue;
-        const st = el.closest('span[data-fs], span[data-c]');
-        const fontSize = parseFloat(st && st.dataset.fs) || fs;
-        const c = (st && st.dataset.c) || color;
+        const fontSize = run.fs || fs, c = run.c || color;
         const key = inlineKey(kind, value, display, fontSize, c);
         if (out[key]) continue;
         let img = this.imageCache.get(key);

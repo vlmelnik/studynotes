@@ -15,7 +15,7 @@ import { OCR_DATA_ERROR, OCR_TIMEOUT_ERROR } from '../shared/ocr-errors.js';
 import { forgetLayouts } from './pdf-text.js';
 import { normalize, fold } from '../main/search.js';
 import { round2, BOX_SHAPES, LINE_SHAPES, mapCuts, strokeHit } from '../shared/geometry.js';
-import { PAPERS, PAGE_SIZES } from '../shared/paper.js';
+import { PAPERS, PAGE_SIZES, exportDark, cellInk } from '../shared/paper.js';
 import { templatePicker } from './template-picker.js';
 import { PEN_STYLES } from '../shared/ink.js';
 import { FONTS, fontCss } from '../shared/fonts.js';
@@ -1413,8 +1413,10 @@ export class Editor {
     for (const p of this.pages) {
       if (want && !want.has(p.id)) continue;
       const d = this.pageData(p.id);
-      for (const t of d.texts || []) if (t.html && t.html.includes('data-x')) boxes.push({ html: t.html, fs: t.fs, color: t.c });
-      for (const it of d.items || []) for (const row of it.cells || []) for (const c of row || []) if (c && c.h && c.h.includes('data-x')) boxes.push({ html: c.h, fs: it.fs || 12, color: c.c || it.c || '#1c1c1e' });
+      // (the size and colour as the export draws them: the formula's picture is looked up by them)
+      const dark = exportDark(p);
+      for (const t of d.texts || []) if (t.html && t.html.includes('data-x')) boxes.push({ html: t.html, fs: t.fs || 14, color: t.c });
+      for (const it of d.items || []) for (const row of it.cells || []) for (const c of row || []) if (c && c.h && c.h.includes('data-x')) boxes.push({ html: c.h, fs: it.fs || 12, color: cellInk(c, it, dark) });
     }
     return boxes.length ? extensions.exportImages(boxes) : null;
   }

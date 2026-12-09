@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseRich, richToPlain, layoutRich, plainToHtml } = require('../../../src/shared/richtext');
+const { parseRich, richToPlain, layoutRich, plainToHtml, inlineKey } = require('../../../src/shared/richtext');
 
 test('rich text: parse, plain text, wrapping', () => {
   const p = parseRich('Hello <b>bold <i>both</i></b> <u>u</u><div>second</div><div><br></div><div>x &amp; y</div>');
@@ -84,4 +84,12 @@ test('layoutRich keeps closing punctuation with a formula and an opening bracket
   assert.strictEqual(lines[0].width, 40);
   // nothing to carry: a line made only of glued pieces still breaks
   assert.deepStrictEqual(text(layoutRich(parseRich(`${f}).`), 20, measure)), ['[F]', ').']);
+});
+
+test('an inline element inside nested spans: the run carries the merged size and colour (the export picture is looked up by them)', () => {
+  const html = '<span data-c="#D62828">a<span data-fs="20">b <span data-x="rich-paste:math" data-v="x^2">x</span></span></span>';
+  const run = parseRich(html)[0].find((r) => r.ix);
+  assert.equal(run.fs, 20);
+  assert.equal(run.c, '#d62828');
+  assert.equal(inlineKey(run.ix, run.iv, run.disp, run.fs || 14, run.c || '#000000'), 'rich-paste:math|x^2|0|20|#d62828');
 });
