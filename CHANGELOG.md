@@ -4,6 +4,8 @@
 
 - PDF export: formulas are typeset in the PDF as on screen (no LaTeX source in the page), and selecting or copying a formula in the PDF gives its LaTeX; PDF search finds it too.
 
+- Dictation, text while speaking: the lighter words follow the caret and formatting changes, the caret stays visible, they step aside while an input method is composing, they also show in the AI chat message box (never sent), and a new text box that is dropped when you click away before the first phrase is put back instead of losing the text.
+
 - Dictation: text appears in the text box while you are still speaking, in a lighter colour, and is replaced by the final words at each pause. On a computer too slow for this it arrives phrase by phrase as before; "Show text while speaking" turns it off. Undo takes back one phrase at a time.
 
 - Dictation: with the automatic language, each phrase now arrives faster (about a third less time with the Base and Small models) with the same text, and the notebook's headings, bold words and table headings help to spell names and course terms.
