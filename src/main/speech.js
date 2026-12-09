@@ -100,6 +100,8 @@ class Speech {
     if (onePassLangs && !this.fake && samples.length <= WINDOW && canSteer(asr.model?.generation_config)) {
       ({ text, language: lang } = await onePass(asr, samples, onePassLangs, previous, terms, aborted));
     } else {
+      // the regular pipeline cannot be stopped midway, so a live pass would hold up the final one
+      if (live && !this.fake) throw new Error('Stale live pass');
       if (allowed.length > 1) lang = pickLanguage(this.fake ? {} : await languageScores(asr, samples), allowed, previous, seconds);
       if (this.fake) text = `fake transcript: ${seconds.toFixed(1)} s, ${lang}, ${model}`;
       else text = String((await asr(samples, transcribeOptions(model, lang)))?.text || '').trim();

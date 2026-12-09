@@ -45,6 +45,9 @@ test('live: one pass at a time, and not more often than every ~0.8 s', async () 
   assert.strictEqual(s.calls.length, 1, 'the first one still runs');
   await s.answer('one', 0);
   s.next('a', 3.2);
+  assert.strictEqual(s.calls.length, 1, 'a rest of half the 900 ms pass');
+  s.time += 450;
+  s.next('a', 3.3);
   assert.strictEqual(s.calls.length, 2);
   await s.answer('two', 100);
   s.next('a', 3.6);
@@ -207,9 +210,25 @@ test('live: a first pass that takes longer than its audio does not stop the pass
   const s = setup();
   s.next('a', 1.0);
   await s.answer('one', 1500);
-  s.next('a', 2.5); // 1.5 s were gained while it ran
+  s.time += 750; // its rest
+  s.next('a', 3.25); // 2.25 s were gained since it started
   assert.strictEqual(s.calls.length, 2);
   await s.answer('one two', 1600);
-  s.next('a', 4.1);
+  s.time += 800;
+  s.next('a', 5.65);
   assert.strictEqual(s.calls.length, 3, 'a steady pace keeps up');
+});
+
+test('live: after each pass Whisper rests half as long (busy at most 2/3 of the time on a slow machine)', async () => {
+  const s = setup();
+  s.next('a', 1.0);
+  await s.answer('one', 2000); // a first pass is only limited by MAX_PASS
+  s.next('a', 3.5);
+  assert.strictEqual(s.calls.length, 1, 'resting');
+  s.time += 999;
+  s.next('a', 3.6);
+  assert.strictEqual(s.calls.length, 1, 'still resting');
+  s.time += 1;
+  s.next('a', 3.7);
+  assert.strictEqual(s.calls.length, 2);
 });

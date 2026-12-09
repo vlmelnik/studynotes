@@ -31,6 +31,7 @@ function livePasses({ recognise, show, now = () => Date.now(), rate = 16000 }) {
   let epoch = 0; // results of an earlier phrase are stale
   let running = false;
   let started = -Infinity;
+  let rested = -Infinity; // after a pass, Whisper rests half as long as it took
   let finals = 0; // phrases waiting for their final pass
   let shown = false;
   let cancelled = false;
@@ -46,7 +47,7 @@ function livePasses({ recognise, show, now = () => Date.now(), rate = 16000 }) {
         reset(key);
         if (!finals) clear(); // the cutter dropped a sound too short for a phrase
       }
-      if (!part || slow || running || finals || now() - started < PASS_EVERY) return;
+      if (!part || slow || running || finals || now() - started < PASS_EVERY || now() < rested) return;
       const spoken = part.length - part.quiet; // up to the last sound
       if (spoken < FIRST_AUDIO * rate || spoken <= heard) return;
 
@@ -58,7 +59,8 @@ function livePasses({ recognise, show, now = () => Date.now(), rate = 16000 }) {
       started = now();
       running = true;
       new Promise((resolve) => resolve(recognise(samples, language))).then((r) => {
-        if (mine !== epoch || !r || r.stale) return;
+        if (mine !== epoch || !r || r.stale) return; // dropped for a final pass: no rest needed
+        rested = now() + (now() - started) / 2;
         // slower than real time: leave this phrase to the final pass
         if (now() - started > Math.min(MAX_PASS, gained + SLACK)) slow = true;
         if (samples.length >= SURE_LANGUAGE * rate && r.language) language = r.language;
