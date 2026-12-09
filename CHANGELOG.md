@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Text bar: the size arrows keep working when the text grows (the bar used to slide away from the pointer after the first click).
+
+- Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.
+
 - Dictation: text appears in the text box while you are still speaking, in a lighter colour, and is replaced by the final words at each pause. On a computer too slow for this it arrives phrase by phrase as before; "Show text while speaking" turns it off. Undo takes back one phrase at a time.
 
 - Dictation: with the automatic language, each phrase now arrives faster (about a third less time with the Base and Small models) with the same text, and the notebook's headings, bold words and table headings help to spell names and course terms.

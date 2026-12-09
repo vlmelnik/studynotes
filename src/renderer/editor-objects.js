@@ -6,6 +6,8 @@ import { uid, textBBox, itemBBox } from './tools.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
 import { parseRich, richToPlain, plainToHtml } from '../shared/richtext.js';
+import { selectedParagraphs, setBullets, setBulletLines, bulletsState, bulletLinesState } from '../shared/bullets.js';
+import { listKey } from './text-list.js';
 import { headingSize, notesStyle } from '../shared/notes-layout.js';
 import { LINE_H, escHtml } from '../shared/util.js';
 import { FONTS, DEFAULT_FONT, fontCss } from '../shared/fonts.js';
@@ -295,7 +297,8 @@ export function setBoxHtml(el, t) {
 
 // Insert selection markers in a clone so the sanitizer and rich-text parser
 // count Enter, Shift+Enter and inline formulas the same way as they do on save.
-function headingSelection(el) {
+// -> { html (sanitised, with the markers as text), a, b ('' for a caret) } or null
+function markedSelection(el) {
   const selection = window.getSelection();
   const range = selection.rangeCount && selection.getRangeAt(0);
   if (!range || !el.contains(range.commonAncestorContainer)) return null;
@@ -314,7 +317,14 @@ function headingSelection(el) {
   const a = crypto.randomUUID(), b = range.collapsed ? '' : crypto.randomUUID();
   if (b) insert(end, range.endOffset, b);
   insert(start, range.startOffset, a);
-  const paras = parseRich(sanitizeHtml(copy.innerHTML));
+  return { html: sanitizeHtml(copy.innerHTML), a, b };
+}
+
+function headingSelection(el) {
+  const marked = markedSelection(el);
+  if (!marked) return null;
+  const { a, b } = marked;
+  const paras = parseRich(marked.html);
   const positions = new Map();
   let offset = 0;
   paras.forEach((runs, index) => {
@@ -333,6 +343,44 @@ function headingSelection(el) {
   const from = positions.get(a), to = b ? positions.get(b) : from;
   if (!from || !to) return null;
   return { paras, first: from.index, last: to.index - (to.column === 0 && to.index > from.index ? 1 : 0), offsets: [from.offset, to.offset] };
+}
+
+// The bullets of the box being edited, read from what is on screen: the markup with the
+// selection marks, which paragraphs the selected words touch (null: no words selected –
+// the whole box), and the marks to hand to the bullet helpers.
+function listView(el) {
+  const marked = markedSelection(el);
+  const html = marked ? marked.html : sanitizeHtml(el.innerHTML);
+  const marks = marked ? [marked.a, marked.b].filter(Boolean) : [];
+  const range = marked && marked.b ? selectedParagraphs(html, marked.a, marked.b) : null;
+  return { html, marks, range, marked };
+}
+
+// After the box's markup was replaced: select the same words again (the marks put in the
+// markup stand where the selection began and ended) and take the marks out.
+function restoreMarks(el, marked) {
+  if (!marked) return;
+  const take = (mark) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const at = n.nodeValue.indexOf(mark);
+      if (at < 0) continue;
+      n.nodeValue = n.nodeValue.replace(mark, '');
+      if (n.nodeValue) return [n, at];
+      const place = [n.parentNode, [...n.parentNode.childNodes].indexOf(n)]; // (no empty text node left behind)
+      n.remove();
+      return place;
+    }
+    return null;
+  };
+  const from = take(marked.a), to = marked.b ? take(marked.b) : from;
+  if (!from || !to) return;
+  const r = document.createRange();
+  r.setStart(...from);
+  r.setEnd(...to);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
 }
 
 function boxParagraphs(box) {
@@ -679,6 +727,7 @@ export const objectsMixin = {
     });
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); el.blur(); }
+      else if ((e.key === 'Enter' || e.key === 'Backspace') && listKey(e, el)) e.preventDefault(); // bullets like a word processor
       e.stopPropagation(); // don't trigger tool shortcuts while typing
     });
     el.addEventListener('paste', (e) => {
@@ -832,6 +881,18 @@ export const objectsMixin = {
     return headingLevel(selected ? selected.paras.slice(selected.first, selected.last + 1) : boxes.flatMap(boxParagraphs));
   },
 
+  // Is the list on for what the bar shows: every non-empty paragraph (of the selected words,
+  // else of the box / every selected box) starts with a bullet?
+  currentList(target, boxes) {
+    const el = target.editing && this.viewer.viewById(target.pageId)?.el.querySelector(`.textbox[data-id="${target.ids[0]}"]`);
+    if (el && boxes.length === 1) { // what is on screen: the selected words, else the whole box
+      const view = listView(el);
+      return bulletsState(view.html, view.range, { marks: view.marks });
+    }
+    const states = boxes.filter((box) => !box.contents).map((box) => (box.html ? bulletsState(box.html) : bulletLinesState(box.text)));
+    return states.length > 0 && states.every(Boolean);
+  },
+
   applyHeading(target, level) {
     const { pageId, ids, editing } = target;
     const page = this.pages.find((p) => p.id === pageId);
@@ -889,7 +950,10 @@ export const objectsMixin = {
 
     const te = this.textEdit;
     const el = te && this.viewer.viewById(te.pageId)?.el.querySelector(`.textbox[data-id="${te.id}"]`);
-    if (el) {
+    if (el && change.list !== undefined) {
+      this.setListInBox(te.pageId, te.id, el, change.list);
+      el.focus();
+    } else if (el) {
       const range = this.textRangeIn(el);
       const inline = range && (change.ff || change.size || change.color || change.b !== undefined || change.i !== undefined || change.u !== undefined);
       if (inline) this.styleRange(el, change);
@@ -903,6 +967,17 @@ export const objectsMixin = {
     this.renderOptions();
     if (this.textBar) this.textBar.update(); // the bar shows the new size / font … whoever asked for it
     this.app.saveToolState();
+  },
+
+  // Bullets in the box being edited: on the paragraphs the selected words touch, else on all.
+  // The selection stays (it still covers the same words).
+  setListInBox(pageId, id, el, on) {
+    const { html, marks, range, marked } = listView(el);
+    el.innerHTML = sanitizeHtml(setBullets(html, on, range, { marks }));
+    restoreMarks(el, marked);
+    const t = this.pageData(pageId).texts.find((q) => q.id === id);
+    if (t) extensions.renderInline(el, { color: t.c, fontSize: t.fs });
+    this.syncTextFromDom(pageId, id, el);
   },
 
   // The current non-empty text selection inside `el`, or null.
@@ -994,25 +1069,9 @@ export const objectsMixin = {
         }
       }
       if (change.list !== undefined) {
-        const lines = (n.html ? null : String(n.text || '').split('\n'));
-        if (lines) {
-          n.text = lines.map((l) => (change.list ? (l.startsWith('• ') ? l : '• ' + l) : l.replace(/^• /, ''))).join('\n');
-        } else {
-          const toggle = (node) => {
-            const tw = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-            const first = tw.nextNode();
-            if (!first) return;
-            if (change.list && !first.nodeValue.startsWith('• ')) first.nodeValue = '• ' + first.nodeValue;
-            if (!change.list) first.nodeValue = first.nodeValue.replace(/^• /, '');
-          };
-          // one bullet per paragraph: split on <br> / <div>
-          const parts = n.html.split(/(<br>|<\/?div>)/i);
-          n.html = parts.map((part) => {
-            if (/^(<br>|<\/?div>)$/i.test(part) || !part) return part;
-            const d = document.createElement('div'); d.innerHTML = safeHtml(part); toggle(d); return d.innerHTML;
-          }).join('');
-          n.text = richToPlain(n.html);
-        }
+        // one bullet per paragraph, not per line break
+        if (n.html) { n.html = setBullets(n.html, change.list); n.text = richToPlain(n.html); }
+        else n.text = setBulletLines(n.text, change.list);
       }
       if (n.html) {
         n.html = strip(n.html, keys);

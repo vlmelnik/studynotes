@@ -93,6 +93,159 @@ const on = (s) => !only || only.includes(s);
       check('A: the down arrow works on the selected word, too', (await wordSize()) === base + 2);
       await win.keyboard.press('Escape');
     }
+
+    // ---- B: bullets like a word processor ----
+    if (on('B')) {
+      const listButton = win.locator('.text-bar').getByRole('button', { name: 'Bullet list', exact: true });
+      const caretAtEnd = (tid) => ed((x) => {
+        const el = document.querySelector(`.textbox[data-id="${x}"]`);
+        el.focus();
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        r.collapse(false);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }, tid);
+      const textOf = async (id) => (await boxData(id)).text;
+      const startEdit = (id) => ed((tid) => { const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid); }, id);
+
+      // typing a list: the button, then Enter continues it, an empty bullet ends it
+      const id = await newBox('Item one');
+      await startEdit(id);
+      await caretAtEnd(id);
+      await listButton.click();
+      check('B: the list button puts a bullet before the text', await textOf(id) === '• Item one', JSON.stringify(await textOf(id)));
+      check('B: the list button shows it is on', await listButton.evaluate((b) => b.classList.contains('active')));
+      await caretAtEnd(id);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Item two');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Item three');
+      await win.keyboard.press('Enter');
+      check('B: Enter at the end of a bulleted paragraph starts the next one with a bullet', await textOf(id) === '• Item one\n• Item two\n• Item three\n• ', JSON.stringify(await textOf(id)));
+      await win.keyboard.press('Enter');
+      check('B: Enter on an empty bullet removes it and ends the list', await textOf(id) === '• Item one\n• Item two\n• Item three\n', JSON.stringify(await textOf(id)));
+      await win.keyboard.type('Plain paragraph');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Another plain one');
+      check('B: Enter in a paragraph without a bullet is unchanged', await textOf(id) === '• Item one\n• Item two\n• Item three\nPlain paragraph\nAnother plain one', JSON.stringify(await textOf(id)));
+
+      // Enter in the middle of a bulleted paragraph splits it, the rest gets a bullet
+      await ed((tid) => {
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const at = n.nodeValue.indexOf('Item two');
+          if (at < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, at + 4); r.collapse(true); // "Item| two"
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          return;
+        }
+      }, id);
+      await win.keyboard.press('Enter');
+      check('B: Enter in the middle of a bulleted paragraph carries the bullet to the rest', (await textOf(id)).includes('• Item\n•  two\n'), JSON.stringify(await textOf(id)));
+
+      // Backspace right after the bullet removes it, in one undo step
+      const placeAfterBullet = (tid, word) => ed(([x, w]) => {
+        const el = document.querySelector(`.textbox[data-id="${x}"]`);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const at = n.nodeValue.indexOf('• ' + w);
+          if (at < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, at + 2); r.collapse(true);
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          return true;
+        }
+        return false;
+      }, [tid, word]);
+      check('B: (found the bullet of "Item one")', await placeAfterBullet(id, 'Item one'));
+      await win.keyboard.press('Backspace');
+      check('B: Backspace right after the bullet removes only the bullet', (await textOf(id)).startsWith('Item one\n• Item\n'), JSON.stringify(await textOf(id)));
+      await win.keyboard.press('Control+z');
+      check('B: one undo brings the bullet back', (await textOf(id)).startsWith('• Item one\n• Item\n'), JSON.stringify(await textOf(id)));
+      await win.keyboard.press('Control+y');
+      await win.keyboard.press('Control+z');
+      // Backspace elsewhere is still an ordinary Backspace
+      await placeAfterBullet(id, 'Item one');
+      await win.keyboard.press('ArrowRight');
+      await win.keyboard.press('Backspace');
+      check('B: Backspace inside the text of a bulleted paragraph deletes a letter as usual', (await textOf(id)).startsWith('• tem one'), JSON.stringify(await textOf(id)));
+      await win.keyboard.press('Escape');
+    }
+
+    // ---- C: the list button works per paragraph ----
+    if (on('C')) {
+      const listButton = win.locator('.text-bar').getByRole('button', { name: 'Bullet list', exact: true });
+      const html = 'Intro<div>Alpha<br>soft line</div><div><b>Beta</b> <i>tail</i></div><div>Gamma</div>';
+      const id = await newBox('placeholder');
+      await ed(([tid, h]) => {
+        const e = window.__app.active, pid = e.pages[0].id, before = e.pageData(pid);
+        const plain = 'Intro\nAlpha\nsoft line\nBeta tail\nGamma';
+        e.commit(pid, before, { ...before, texts: before.texts.map((t) => (t.id === tid ? { ...t, html: h, text: plain } : t)) });
+        e.finishEditing(true);
+        e.tools.select(0, pid, new Set(), new Set([tid]));
+      }, [id, html]);
+      await listButton.waitFor();
+      await listButton.click();
+      let t = await boxData(id);
+      check('C: a selected box gets one bullet per paragraph, none for a line break inside one',
+        t.html === '• Intro<div>• Alpha<br>soft line</div><div><b>• Beta</b> <i>tail</i></div><div>• Gamma</div>', t.html);
+      check('C: the plain text of the box reads with the bullets', t.text === '• Intro\n• Alpha\nsoft line\n• Beta tail\n• Gamma', JSON.stringify(t.text));
+      check('C: the list button shows it is on', await listButton.evaluate((b) => b.classList.contains('active')));
+      await listButton.click();
+      t = await boxData(id);
+      check('C: clicking again takes the bullets off and restores the box', t.html === html, t.html);
+
+      // only the selected paragraphs while editing
+      await ed(([tid]) => {
+        const e = window.__app.active;
+        e.setTool('text');
+        e.editText(e.pages[0].id, tid);
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const find = (s) => { walker.currentNode = el; for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeValue.includes(s)) return n; };
+        const a = find('Alpha'), b = find('Beta');
+        const r = document.createRange();
+        r.setStart(a, 2); r.setEnd(b, 2);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        e.textBar.update();
+      }, [id]);
+      await listButton.click();
+      t = await boxData(id);
+      check('C: with words selected only the paragraphs they touch get a bullet', t.text === 'Intro\n• Alpha\nsoft line\n• Beta tail\nGamma', JSON.stringify(t.text));
+      check('C: inline formatting stays whole', /<b>• Beta<\/b>/.test(t.html) && !/<b>[^<]*<br>/.test(t.html), t.html);
+      check('C: the button shows the selected paragraphs have the list', await listButton.evaluate((b) => b.classList.contains('active')));
+      await listButton.click();
+      t = await boxData(id);
+      check('C: toggling off affects the same paragraphs only', t.text === 'Intro\nAlpha\nsoft line\nBeta tail\nGamma' && !t.html.includes('•'), t.html);
+      await win.keyboard.press('Escape');
+
+      // Enter inside a rich (block) box
+      await ed(([tid]) => {
+        const e = window.__app.active; e.finishEditing(true); e.setTool('text'); e.editText(e.pages[0].id, tid);
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        e.textBar.update();
+      }, [id]);
+      await listButton.click(); // (whole box selected: every paragraph)
+      await ed(([tid]) => {
+        const el = document.querySelector(`.textbox[data-id="${tid}"]`);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let last; for (let n = walker.nextNode(); n; n = walker.nextNode()) last = n;
+        const r = document.createRange(); r.setStart(last, last.nodeValue.length); r.collapse(true);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }, [id]);
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('Delta');
+      t = await boxData(id);
+      check('C: Enter after the last paragraph of a block box continues the list', t.text.endsWith('• Gamma\n• Delta'), JSON.stringify(t.text));
+      await win.keyboard.press('Escape');
+
+      // the stored text is still plain "• " text: search and export read it
+      const found = await ed(async () => { const e = window.__app.active; return JSON.stringify(e.pageData(e.pages[0].id).texts.map((x) => x.text)); });
+      check('C: the stored text uses the literal bullet prefix', found.includes('• Delta'), found);
+    }
   } catch (err) {
     errors.push('script: ' + (err && err.stack || err));
   } finally {
