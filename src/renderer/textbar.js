@@ -141,6 +141,10 @@ export class TextBar {
     this.boxButton = h('button', { title: 'Text box style', 'aria-label': 'Text box style' });
     this.target = null; // { pageId, ids, editing }
     this.raf = 0;
+    this.placedKey = null; // which box(es) the bar was last placed for
+    // The bar slides after the box while its text grows. With the pointer on it, it
+    // waits there instead: the next click on the size arrows must still hit them.
+    this.el.addEventListener('pointerleave', () => this.schedulePosition());
   }
 
   mount(host) { host.append(this.el); }
@@ -164,6 +168,7 @@ export class TextBar {
   hide() {
     closeMenuIn(this.el);
     this.el.classList.remove('show');
+    this.placedKey = null;
   }
 
   update() {
@@ -207,7 +212,7 @@ export class TextBar {
     const [t] = boxes;
     const v = this.displayed(t);
     const level = ed.currentHeading(target, boxes);
-    const apply = (change) => { ed.applyTextStyle(change); this.update(); };
+    const apply = (change) => ed.applyTextStyle(change); // (redraws this bar)
     const btn = (ic, title, fn, active = false, cls = '') => h('button', {
       class: `tb-btn${active ? ' active' : ''} ${cls}`, title, 'aria-label': title,
       html: typeof ic === 'string' && ic.startsWith('<') ? ic : icon(ic, 20), onclick: fn,
@@ -269,6 +274,8 @@ export class TextBar {
     const v = this.editor.viewer.viewById(t.pageId);
     const host = this.el.parentElement;
     if (!v || !host) { this.hide(); return; }
+    const key = t.pageId + ':' + t.ids.join(',');
+    if (key === this.placedKey && this.el.matches(':hover')) return;
     let r = null;
     for (const id of t.ids) {
       const wrap = v.el.querySelector(`.textbox-wrap[data-id="${id}"]`);
@@ -285,6 +292,7 @@ export class TextBar {
     x = Math.max(8, Math.min(x, hr.width - bw - 8));
     y = Math.max(8, Math.min(y, hr.height - bh - 8));
     this.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    this.placedKey = key;
   }
 
   schedulePosition() {

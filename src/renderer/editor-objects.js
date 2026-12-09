@@ -901,6 +901,7 @@ export const objectsMixin = {
       this.styleWholeBox(sel.pageId, [...sel.textIds], change, null, true);
     }
     this.renderOptions();
+    if (this.textBar) this.textBar.update(); // the bar shows the new size / font … whoever asked for it
     this.app.saveToolState();
   },
 
