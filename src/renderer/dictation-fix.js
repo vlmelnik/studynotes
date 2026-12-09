@@ -80,6 +80,7 @@ export class DictationFixes {
     this.editor = editor;
     this.queue = Promise.resolve();
     this.waiting = new Set();
+    this.undone = new WeakMap(); // box element → its texts from before a correction
   }
 
   get allowed() { return !!window.api.dictationFix && fixAllowed(this.editor.app.settings); }
@@ -172,13 +173,22 @@ export class DictationFixes {
     scroller.scrollLeft = scroll[0];
     scroller.scrollTop = scroll[1];
     e.checkpointTextEdit();
-    // the browser's undo leaves the restored words selected: typing would replace them
-    const restored = (ev) => {
-      if (ev.inputType !== 'historyUndo' || read(el).text !== was) return;
-      el.removeEventListener('input', restored);
-      if (!sel.isCollapsed) sel.collapseToEnd();
-    };
-    el.addEventListener('input', restored);
+    this.watchUndo(el, was);
+  }
+
+  // The browser's undo leaves the restored words selected: typing would replace
+  // them. One listener per box, which reads the box only on an undo.
+  watchUndo(el, was) {
+    let texts = this.undone.get(el);
+    if (!texts) {
+      this.undone.set(el, texts = new Set());
+      el.addEventListener('input', (ev) => {
+        if (ev.inputType !== 'historyUndo' || !texts.delete(read(el).text)) return;
+        const sel = window.getSelection();
+        if (!sel.isCollapsed) sel.collapseToEnd();
+      });
+    }
+    texts.add(was);
   }
 
   // Not being typed in: the words are swapped in the box, with an undo step.

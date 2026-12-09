@@ -72,19 +72,41 @@ function distance(a, b) {
   return prev[b.length];
 }
 
+// A negation added, lost or exchanged turns the meaning around, however few
+// letters it takes ("can" / "can't", "ein" / "kein"): the reply must have the same.
+const NEGATIONS = new Set(('not no never none nor neither without cannot cant dont doesnt didnt isnt arent wasnt werent wont wouldnt couldnt shouldnt hasnt havent hadnt '
+  + 'nicht nichts nie niemals nein ohne kein keine keinen keinem keiner keines не ни нет нельзя без никогда никто ничего').split(' '));
+const negations = (words) => words.filter((w) => NEGATIONS.has(w)).map((w) => (w === 'cannot' ? 'not' : w)).join(' ');
+
+// Punctuation a correction may put in; any other symbol (markup, emoji, arrows)
+// only as often as the phrase had it.
+const PUNCTUATION = new Set('.,;:!?…«»"\'’‘“”„()–—-');
+function addsSymbols(raw, text) {
+  const count = (s) => (s.match(/[^\p{L}\p{M}\p{N}\s]/gu) || []).reduce((m, c) => m.set(c, (m.get(c) || 0) + 1), new Map());
+  const had = count(raw);
+  return [...count(text)].some(([c, n]) => !PUNCTUATION.has(c) && n > (had.get(c) || 0));
+}
+
+// a Latin term the recogniser spelled in Cyrillic ("моз фет" for MOSFET)
+const LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+
 // How different may two pieces be to count as the same words misheard?
 // merged: one word against several (a split or joined word), much stricter,
 // or a short word added next to a long one would pass.
-function sounds(x, y, merged) {
+function sounds(x, y, merged, terms) {
   if (x === y) return 0;
-  const long = Math.max(x.length, y.length);
+  const latin = /^[а-я]+$/.test(x) && /^[a-z0-9]+$/.test(y);
+  const heard = latin ? x.replace(/./g, (c) => LATIN[c] ?? c) : x;
+  const long = Math.max(heard.length, y.length);
   const limit = merged ? (long <= 4 ? 0 : Math.max(1, Math.floor(long * 0.15))) : (long <= 3 ? 1 : Math.floor(long * 0.4));
-  const d = distance(x, y);
-  return d <= limit ? d : Infinity;
+  const d = distance(heard, y);
+  if (d <= limit) return d;
+  // a term of the notebook may be spelled further from how it was heard
+  return latin && terms.has(y) && d <= Math.ceil(long / 2) ? 1 : Infinity;
 }
 
 // The cheapest way to read b as the words of a, each of them kept; Infinity: none.
-function align(a, b) {
+function align(a, b, terms) {
   const cost = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(Infinity));
   cost[0][0] = 0;
   for (let i = 1; i <= a.length; i++) {
@@ -93,7 +115,7 @@ function align(a, b) {
       if (dropped) cost[i][j] = cost[i - 1][j];
       for (const [n, m] of [[1, 1], [2, 1], [3, 1], [1, 2], [1, 3]]) {
         if (n > i || m > j || cost[i - n][j - m] === Infinity) continue;
-        const c = cost[i - n][j - m] + sounds(a.slice(i - n, i).join(''), b.slice(j - m, j).join(''), n + m > 2);
+        const c = cost[i - n][j - m] + sounds(a.slice(i - n, i).join(''), b.slice(j - m, j).join(''), n + m > 2, terms);
         if (c < cost[i][j]) cost[i][j] = c;
       }
     }
@@ -104,21 +126,24 @@ function align(a, b) {
 /**
  * The model's reply for the phrase `raw` → the text to put there, or null:
  * nothing to change, or the reply differs too much (added or lost words, a
- * translation, an answer, other numbers).
+ * translation, an answer, other numbers or symbols, a negation more or less).
+ * terms: the notebook's words, as sent with the phrase.
  */
-function acceptCorrection(raw, reply) {
+function acceptCorrection(raw, reply, terms = []) {
   if (typeof raw !== 'string' || typeof reply !== 'string' || raw.length > MAX_PHRASE || reply.length > raw.length * 2 + 40) return null;
   let text = reply.trim().replace(/^<phrase>\s*/, '').replace(/\s*<\/phrase>$/, '');
   for (const [open, close] of QUOTES) {
     if (text.length > 1 && text.startsWith(open) && text.endsWith(close) && !raw.trim().startsWith(open)) text = text.slice(1, -1).trim();
   }
-  if (!text || text === raw.trim() || /[\r\n]/.test(text)) return null;
+  if (!text || text === raw.trim() || /[\r\n]/.test(text) || addsSymbols(raw, text)) return null;
   const a = wordsOf(raw), b = wordsOf(text);
   if (!a.length || !b.length) return null;
   const was = a.join(''), is = b.join('');
   if (was.replace(/\P{N}/gu, '') !== is.replace(/\P{N}/gu, '')) return null;
   if (was === is) return text; // punctuation, capitals, spaces
-  return align(a, b) <= Math.ceil(was.length * 0.25) ? text : null;
+  if (negations(a) !== negations(b)) return null;
+  const known = new Set((Array.isArray(terms) ? terms : []).flatMap((t) => { const w = wordsOf(String(t)); return [w.join(''), ...w]; }));
+  return align(a, b, known) <= Math.ceil(was.length * 0.25) ? text : null;
 }
 
 // ---------- where the phrase is when the answer arrives ----------

@@ -97,3 +97,13 @@ test('a CLI that cannot be started gives no answer', { timeout: 30000 }, async (
   await fixer.prepare('claude');
   assert.strictEqual(await fixer.correct('claude', request('words')), null);
 });
+
+test('quit() also ends the process that is answering', { timeout: 30000 }, async (t) => {
+  const { fixer, log } = setup(t, { timeout: 20000 });
+  const answer = fixer.correct('claude', request('slowphrase'));
+  await until(() => log().some((e) => e.prompt));
+  const t0 = Date.now();
+  fixer.quit();
+  assert.strictEqual(await answer, null);
+  assert.ok(Date.now() - t0 < 10000);
+});

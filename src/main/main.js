@@ -1021,7 +1021,7 @@ handle('dictation:fix', (req) => {
   return bin && typeof req?.phrase === 'string' ? fixerInst().correct(bin, req) : null;
 });
 handle('dictation:fixStop', () => fixer?.stop());
-app.on('will-quit', () => fixer?.stop());
+app.on('will-quit', () => fixer?.quit());
 // Speech to text on this computer (src/main/speech.js in its own process via
 // src/main/speech-proc.js), for dictation and audio in the chat
 const { SpeechClient } = require('./speech-proc');

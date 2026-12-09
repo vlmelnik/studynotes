@@ -139,3 +139,28 @@ test('allowed only with an AI assistant set up on Claude Code, and not switched 
   }
   assert.strictEqual(fixAllowed(undefined), false);
 });
+
+test('rejects a reply that flips the meaning by adding or removing a negation', () => {
+  for (const [raw, reply] of [
+    ['I can do it', "I can't do it."],
+    ['I do not agree', 'I do now agree.'],
+    ['das ist ein test', 'Das ist kein Test.'],
+    ['das ist nicht richtig', 'Das ist recht richtig.'],
+    ['это не так', 'Это на так.'],
+    ['он ни разу', 'Он на разу.'],
+  ]) assert.strictEqual(acceptCorrection(raw, reply), null, reply);
+  assert.strictEqual(acceptCorrection('i dont know', "I don't know."), "I don't know.");
+});
+
+test('accepts a Cyrillic spelling of a Latin term', () => {
+  assert.strictEqual(acceptCorrection('транзистор моз фет', 'транзистор MOSFET'), 'транзистор MOSFET');
+  assert.strictEqual(acceptCorrection('пишем на пайтон', 'пишем на Python', ['Python']), 'пишем на Python');
+  assert.strictEqual(acceptCorrection('рыжий кот спит', 'рыжий MOSFET спит', ['MOSFET']), null);
+});
+
+test('rejects markup, emoji and other symbols the phrase did not have', () => {
+  for (const reply of ['hello world 👍', 'hello world ✓', 'hello world → !', '**hello world**', '`hello world`', '# Hello world', 'hello_ world']) {
+    assert.strictEqual(acceptCorrection('hello world', reply), null, reply);
+  }
+  assert.strictEqual(acceptCorrection('the value is 5 % here', 'The value is 5 % here.'), 'The value is 5 % here.');
+});

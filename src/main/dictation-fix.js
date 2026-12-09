@@ -23,6 +23,7 @@ class DictationFixer {
   constructor({ dir, launch = launchCli, timeout = TIMEOUT, idle = IDLE }) {
     Object.assign(this, { dir, launch, timeout, idle });
     this.standby = null;
+    this.busy = new Set(); // processes answering a phrase
     this.active = false; // dictating: keep a process ready
     this.timer = null;
   }
@@ -86,10 +87,12 @@ class DictationFixer {
     try { worker.p?.stdin.end(JSON.stringify(message) + '\n'); } catch { /* ended meanwhile */ }
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), this.timeout); });
+    this.busy.add(worker);
     const reply = await Promise.race([worker.reply, late]);
+    this.busy.delete(worker);
     clearTimeout(timer);
     if (reply === null && worker.p) killTree(worker.p);
-    return reply === null ? null : acceptCorrection(request.phrase, reply);
+    return reply === null ? null : acceptCorrection(request.phrase, reply, request.terms);
   }
 
   drop() {
@@ -98,11 +101,17 @@ class DictationFixer {
     if (worker?.p) killTree(worker.p);
   }
 
-  /** Dictation ended (or the app quits). */
+  /** Dictation ended. */
   stop() {
     this.active = false;
     clearTimeout(this.timer);
     this.drop();
+  }
+
+  /** The app quits: nothing is left running, an answer on the way included. */
+  quit() {
+    this.stop();
+    for (const worker of this.busy) if (worker.p) killTree(worker.p);
   }
 }
 
