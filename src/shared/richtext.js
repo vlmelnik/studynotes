@@ -51,7 +51,12 @@ function inlineOf(attrs) {
 // same way in the renderer, which draws it, and in the export, which places it).
 const inlineKey = (kind, value, display, fontSize, color) => [kind, value, display ? 1 : 0, Math.round((fontSize || 0) * 100) / 100, (color || '').toLowerCase()].join('|');
 
-// html -> paragraphs: [[{ t, b, i, u, fs?, ff?, c? }]]
+// The list level of a block (<div data-li="2">, shared/bullets.js), 0 = none.
+const listLevelOf = (attrs) => { const m = /\bdata-li\s*=\s*["']?([1-5])\b/i.exec(attrs || ''); return m ? Number(m[1]) : 0; };
+
+// html -> paragraphs: [[{ t, b, i, u, fs?, ff?, c? }]]. A paragraph in a block with a list
+// level carries it (para.li); the lines after its first (line breaks inside the block)
+// are marked para.cont – they start where the text after the marker starts.
 function parseRich(html, base = {}) {
   const paras = [[]];
   const stack = []; // 'b' | 'i' | 'u' | { span style }
@@ -67,6 +72,20 @@ function parseRich(html, base = {}) {
   const re = /<(\/?)(b|i|u|br|div|span)\b([^>]*)>|<\/?[a-z][^>]*>|([^<]+)|(<)/gi;
   let m;
   let divOpen = 0;
+  const levels = []; // the list levels of the open <div>s
+  let ended = false; // a block just closed: what follows starts a new line
+  const newPara = (cont) => {
+    const p = [];
+    const li = levels[levels.length - 1];
+    if (li) { p.li = li; if (cont) p.cont = true; }
+    paras.push(p);
+    ended = false;
+  };
+  // A <br> makes a new line only when something follows in its block: the one that ends
+  // a block (<div>a<br></div>, <div><br></div>) is no line of its own, like in the browser.
+  let brk = false;
+  const flushBr = () => { if (brk) { brk = false; newPara(true); } };
+  const last = () => { if (ended) newPara(false); flushBr(); return paras[paras.length - 1]; };
   // An extension's inline element (<span data-x="kind" data-v="value">fallback</span>,
   // docs/EXTENSIONS.md) is one atomic run: its text is the fallback, x / v / disp
   // tell the export which picture replaces it (runs: ix = kind, iv = value).
@@ -74,7 +93,7 @@ function parseRich(html, base = {}) {
   while ((m = re.exec(String(html || '')))) {
     if (inline) {
       if (m[2] && m[2].toLowerCase() === 'span' && m[1] === '/') {
-        paras[paras.length - 1].push({ ...style(), t: inline.t, ix: inline.x, iv: inline.v, disp: inline.disp });
+        last().push({ ...style(), t: inline.t, ix: inline.x, iv: inline.v, disp: inline.disp });
         inline = null;
       } else if (m[4] !== undefined || m[5] !== undefined) inline.t += decode(m[4] ?? '<').replace(/\n/g, ' ');
       continue;
@@ -87,22 +106,34 @@ function parseRich(html, base = {}) {
       const t = decode(m[4] ?? '<');
       const parts = t.split('\n');
       parts.forEach((part, k) => {
-        if (k > 0) paras.push([]);
-        if (part) paras[paras.length - 1].push({ t: part, ...style() });
+        if (k > 0) { flushBr(); newPara(true); }
+        if (part) last().push({ t: part, ...style() });
       });
       continue;
     }
     if (!m[2]) continue; // unknown tag
     const close = m[1] === '/';
     const tag = m[2].toLowerCase();
-    if (tag === 'br') { paras.push([]); continue; }
+    if (tag === 'br') { if (ended) newPara(false); flushBr(); brk = true; continue; }
     if (tag === 'div') {
       if (!close) {
+        levels.push(listLevelOf(m[3]));
         // A <div> starts a new line unless we're at the start of an empty one.
-        if (paras[paras.length - 1].length || divOpen) paras.push([]);
+        const cur = paras[paras.length - 1];
+        const broken = brk;
+        brk = false;
+        if (cur.length || divOpen || broken || ended) newPara(false);
+        else {
+          ended = false;
+          delete cur.cont;
+          if (levels[levels.length - 1]) cur.li = levels[levels.length - 1]; else delete cur.li;
+        }
         divOpen++;
       } else {
         divOpen = Math.max(0, divOpen - 1);
+        levels.pop();
+        brk = false;
+        ended = true;
       }
       continue;
     }
@@ -121,7 +152,8 @@ function parseRich(html, base = {}) {
       stack.push(tag);
     }
   }
-  if (inline) paras[paras.length - 1].push({ ...style(), t: inline.t, ix: inline.x, iv: inline.v, disp: inline.disp }); // unclosed
+  flushBr();
+  if (inline) last().push({ ...style(), t: inline.t, ix: inline.x, iv: inline.v, disp: inline.disp }); // unclosed
   // "<div>a</div><div><br></div>" style empty paragraphs collapse sensibly.
   return paras;
 }
@@ -208,13 +240,19 @@ function lineBox({ size, lh, asc, desc, imgs = [] }) {
 /**
  * Word-wrap paragraphs of styled runs.
  * measure(text, style) -> width. Each line also keeps its preceding separator
- * (a paragraph break, whitespace dropped by wrapping, or no separator).
+ * (a paragraph break, whitespace dropped by wrapping, or no separator) and its
+ * start x0: a list paragraph (para.indent, para.hang) starts at its indent, its
+ * other lines (and a para.cont) after the marker – a hanging indent.
  */
 function layoutRich(paras, maxWidth, measure) {
   const lines = [];
   for (const para of paras) {
-    let line = { runs: [], width: 0, joinBefore: '\n' };
-    const push = (joinBefore = '') => { lines.push(line); line = { runs: [], width: 0, joinBefore }; };
+    const indent = para.indent || 0, hang = para.hang || 0;
+    let first = !para.cont;
+    const x0 = () => indent + (first ? 0 : hang);
+    let line = { runs: [], width: 0, joinBefore: '\n', x0: x0() };
+    const push = (joinBefore = '') => { lines.push(line); first = false; line = { runs: [], width: 0, joinBefore, x0: x0() }; };
+    const room = () => Math.max(1, maxWidth - line.x0);
     // Split into words keeping spaces attached to the following word boundary.
     const tokens = [];
     for (const run of para) {
@@ -224,7 +262,7 @@ function layoutRich(paras, maxWidth, measure) {
     for (const tok of tokens) {
       const isSpace = /^\s+$/.test(tok.t);
       let w = measure(tok.t, tok);
-      if (!isSpace && line.width + w > maxWidth && line.runs.length) {
+      if (!isSpace && line.width + w > room() && line.runs.length) {
         // Like the browser: no break between an inline element and the closing
         // punctuation after it, or an opening bracket and the element after it –
         // those move to the next line together (unless that would empty this one).
@@ -247,10 +285,10 @@ function layoutRich(paras, maxWidth, measure) {
       // Words longer than a whole line are broken by characters (code points:
       // half a surrogate pair has no glyph in any font).
       let cps = Array.from(t);
-      while (!isSpace && !tok.ix && w > maxWidth && cps.length > 1) {
+      while (!isSpace && !tok.ix && w > room() && cps.length > 1) {
         let k = cps.length - 1;
-        while (k > 1 && measure(cps.slice(0, k).join(''), tok) > maxWidth - line.width) k--;
-        if (line.runs.length && measure(cps.slice(0, k).join(''), tok) > maxWidth - line.width) { push(); continue; }
+        while (k > 1 && measure(cps.slice(0, k).join(''), tok) > room() - line.width) k--;
+        if (line.runs.length && measure(cps.slice(0, k).join(''), tok) > room() - line.width) { push(); continue; }
         const head = cps.slice(0, k).join('');
         const hw = measure(head, tok);
         line.runs.push({ ...tok, t: head, x: line.width, w: hw });
@@ -268,4 +306,4 @@ function layoutRich(paras, maxWidth, measure) {
   return lines;
 }
 
-module.exports = { inlineKey, inlineOf, parseRich, richToPlain, editedPlain, plainToHtml, plainFromParas, layoutRich, lineBox, decode };
+module.exports = { listLevelOf, inlineKey, inlineOf, parseRich, richToPlain, editedPlain, plainToHtml, plainFromParas, layoutRich, lineBox, decode };

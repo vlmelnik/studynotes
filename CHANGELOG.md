@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Lists with levels and numbers: a numbered-list button next to the bullet button, Tab and Shift+Tab move list items one level deeper or higher (five levels: • ◦ ▪, 1. a. i.), and numbers count again when you add, delete or move an item. Typing "1. " and some text, then Enter, starts a numbered list. Enter on an empty item moves it one level up, and on the first level ends the list. Wrapped lines of an item start after its marker, in the editor and in the PDF export. Ctrl+Z undoes a level or number change in one step together with the text. Older versions show the items without their indent and keep all text.
+
+- Bullets: Enter on a bulleted line of an older box without formatting continues the list again after a plain line was split with Enter.
+
 - Text bar: the size arrows keep working when the text grows (the bar used to slide away from the pointer after the first click).
 
 - Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.
