@@ -825,7 +825,7 @@ class App {
       return pane;
     };
     for (const [key, label, ic] of sections) {
-      nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: key === 'pro' ? 'settings-ic pro-nav-ic' : 'settings-ic', html: icon(ic, key === 'pro' ? 14 : 18) }), h('span', {}, label)));
+      nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: key === 'pro' ? 'settings-ic pro-nav-ic' : 'settings-ic', html: icon(ic, key === 'pro' ? 14 : 18) }), h('span', { class: key === 'pro' ? 'no-i18n' : '' }, label)));
     }
     this.showSettingsSection = show;
     const refreshPro = () => { if (current === 'pro') show('pro'); };

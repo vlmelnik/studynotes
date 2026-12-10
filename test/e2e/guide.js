@@ -87,7 +87,9 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     check('an unreachable screenshot says so', await picture.count() === 0);
 
     unreachable = false;
-    for (const { id, media } of GUIDE_ENTRIES.filter(({ media }) => media !== 'scribble-erase.webm')) {
+    // (study sessions are Windows only: elsewhere the Guide does not list that topic)
+    const listed = GUIDE_ENTRIES.filter(({ id, media }) => media !== 'scribble-erase.webm' && (id !== 'study-capture' || process.platform === 'win32'));
+    for (const { id, media } of listed) {
       await ed((id) => window.__app.openGuide(id), id);
       const detail = settings.locator(`.guide-detail[data-id="${id}"]`);
       if (media.endsWith('.webm')) {
