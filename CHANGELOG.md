@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Chat: choose the assistant, model and reasoning effort right under the message box (for example "Sonnet 5.5 High"). Claude Code and Codex installed on the computer are found by themselves: the AI button appears and the assistant starts with one click, after a short note about what is sent where – no trip to Settings. The list shows only the models and levels your installed program reports, and your choice is remembered. (If you had switched the AI button off before and it shows again, switch it off once more in Settings → AI assistant.)
+
 - Settings → Add-ons: an add-on's page no longer stays without its state line when it is opened before the state is known.
 
 - Lists with levels and numbers: a numbered-list button next to the bullet button, Tab and Shift+Tab move list items one level deeper or higher (five levels: • ◦ ▪, 1. a. i.), and numbers count again when you add, delete or move an item. Typing "1. " and some text, then Enter, starts a numbered list. Enter on an empty item moves it one level up, and on the first level ends the list. Wrapped lines of an item start after its marker, in the editor and in the PDF export. Ctrl+Z undoes a level or number change in one step together with the text. Older versions show the items without their indent and keep all text.

@@ -25,7 +25,7 @@ function findCodex(configured) {
 const toml = (v) => JSON.stringify(String(v)); // a TOML basic string is a JSON string
 
 /** The command line of one turn (pure, for tests). */
-function codexArgs({ bridge, sessionId, model, images = [] }) {
+function codexArgs({ bridge, sessionId, model, effort, images = [] }) {
   const args = ['exec'];
   if (sessionId && /^[\w-]+$/.test(sessionId)) args.push('resume', sessionId);
   args.push('--json', '--skip-git-repo-check', '--sandbox', 'read-only',
@@ -34,6 +34,7 @@ function codexArgs({ bridge, sessionId, model, images = [] }) {
     '-c', `mcp_servers.studynotes.args=[${(bridge.args || []).map(toml).join(',')}]`,
     '-c', `mcp_servers.studynotes.env={${Object.entries(bridge.env || {}).map(([k, v]) => `${k}=${toml(v)}`).join(',')}}`);
   if (model && /^[\w.-]+$/.test(model)) args.push('--model', model);
+  if (effort && /^[a-z]+$/.test(effort)) args.push('-c', `model_reasoning_effort=${toml(effort)}`);
   for (const f of images) args.push('--image', f);
   args.push('-'); // the prompt comes on stdin
   return args;
@@ -79,13 +80,13 @@ class CodexChat extends ChatRunner {
     return images;
   }
 
-  async send(id, { prompt, sessionId, model, bin: configured, attachments }, emit) {
+  async send(id, { prompt, sessionId, model, effort, bin: configured, attachments }, emit) {
     const bin = findCodex(configured);
     if (!bin) { emit({ kind: 'done', error: 'Codex was not found. Install it (npm install -g @openai/codex), run "codex" once in a terminal and sign in with your ChatGPT account, or set its path in Settings → AI assistant.' }); return; }
     const list = Array.isArray(attachments) ? attachments : [];
     const images = await this.prepare(list);
     const pdfs = list.filter((a) => a && a.mime === 'application/pdf').length;
-    const args = codexArgs({ bridge: this.bridge(), sessionId, model, images });
+    const args = codexArgs({ bridge: this.bridge(), sessionId, model, effort, images });
     const stdin = prompt + (pdfs ? `\n\n(${pdfs} PDF attachment(s) cannot be passed to Codex – ask the user to paste the text.)` : '');
     this.run({
       id, name: 'Codex', bin, args, cwd: this.dir, sessionId: sessionId || null, stdin, emit,

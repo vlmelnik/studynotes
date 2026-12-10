@@ -997,6 +997,25 @@ const chatInst = (engine) => (engine === 'codex'
     : (chat ||= new ClaudeCodeChat({ dir: path.join(app.getPath('userData'), 'claude-chat'), bridge: mcpEntry })));
 const chatEngine = new Map(); // run id → engine (for Stop)
 handle('chat:info', (bin, engine) => chatInst(engine).info(bin));
+// which assistants are on this computer (files only, nothing is started)
+const chatBins = { claude: require('./claude-code').findClaude, codex: require('./codex-chat').findCodex, agy: require('./agy-chat').findAgy };
+handle('chat:detect', (paths) => Object.fromEntries(Object.entries(chatBins).map(([engine, find]) => [engine, !!find(paths && paths[engine])])));
+// the models and efforts of one assistant, asked once and kept for a while
+const { askClaude, askCodex, askAgy } = require('./chat-models');
+const chatModels = new Map();
+handle('chat:models', async (engine, configured) => {
+  const bin = Object.hasOwn(chatBins, engine) ? chatBins[engine](configured) : null;
+  if (!bin) return null;
+  const key = `${engine} ${bin}`;
+  let known = chatModels.get(key);
+  if (!known || Date.now() - known.at > 10 * 60e3) {
+    const dir = path.join(app.getPath('userData'), engine === 'codex' ? 'codex-chat' : 'claude-chat');
+    known = { at: Date.now(), list: (engine === 'codex' ? askCodex(bin, dir) : engine === 'agy' ? askAgy(bin) : askClaude(bin, dir))
+      .catch((err) => { console.warn('chat models:', err.message); chatModels.delete(key); return null; }) };
+    chatModels.set(key, known);
+  }
+  return known.list;
+});
 handle('chat:send', (id, req) => {
   chatEngine.set(id, req && req.engine);
   chatInst(req && req.engine).send(id, req, (ev) => { if (win && !win.isDestroyed()) win.webContents.send('chat:event', id, ev); }).catch((err) => {
