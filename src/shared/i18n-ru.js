@@ -580,10 +580,33 @@ const words = {
   'The study shortcut is unavailable.': 'Сочетание для учебной сессии недоступно.',
   'Could not save the shortcut.': 'Не удалось сохранить сочетание клавиш.',
   'Invalid keyboard shortcuts.': 'Некорректные сочетания клавиш.',
+
+  // Settings → Keyboard shortcuts
+  'StudyNotes features': 'Функции StudyNotes', 'Tools': 'Инструменты', 'Fixed shortcuts and gestures': 'Неизменяемые сочетания и жесты',
+  'Search shortcuts': 'Поиск сочетаний', 'No matching shortcuts': 'Ничего не найдено', 'Press shortcut': 'Нажмите сочетание',
+  'Already used by': 'Уже используется:', 'Click a key to change it. Esc cancels.': 'Нажмите на клавишу, чтобы изменить её. Esc – отмена.',
+
+  // Settings → StudyNotes Pro: the comparison
+  'Pen, highlighter, shapes and lasso': 'Ручка, маркер, фигуры и лассо', 'PDF import, annotation and export': 'Импорт, разметка и экспорт PDF',
+  'Text boxes, tables and pictures': 'Текстовые поля, таблицы и картинки', 'Search in scanned pages (OCR)': 'Поиск по сканам (OCR)',
+  'Selected handwriting to text': 'Выделенный почерк в текст', 'Study sessions': 'Учебные сессии',
+  'Feature': 'Функция', 'Free': 'Бесплатно', 'Included': 'Входит', 'Not included': 'Не входит',
+  'One purchase unlocks Pro for good.': 'Одна покупка открывает Pro навсегда.',
+
+  // Guide media
+  'Loading the clip…': 'Загрузка видео…', 'Loading the picture…': 'Загрузка картинки…',
+  'The picture needs an internet connection': 'Для просмотра картинки нужен интернет',
+
+  // Notes style
+  'Marker behind headings': 'Маркер под заголовками', 'Classic': 'Классика', 'Pastel markers': 'Пастельные маркеры', 'Night pastel': 'Ночная пастель',
+  'Colours': 'Цвета', 'Notes style preset': 'Набор стиля конспектов', 'Text with a': 'Текст с', '← side note': '← пометка', 'warning': 'внимание',
+  'Marker heading 1': 'Маркер заголовка 1', 'Marker heading 2': 'Маркер заголовка 2', 'Formulas': 'Формулы', 'Side notes': 'Пометки', 'Warnings': 'Предупреждения',
 };
 
 // Texts with numbers / names. [regex, replacement or function]
 const patterns = [
+  // a colour of the notes style, e.g. "Heading 1 (white paper)" (before the tool pattern: both match "Text (…)")
+  [/^(.+) \((white|dark) paper\)$/, (_m, label, tone) => `${words[label] || label} (${tone === 'white' ? 'белая' : 'тёмная'} бумага)`],
   [/^(Select & move|Lasso|Pen|Highlighter|Eraser|Text|Shapes|Laser pointer|AI assistant) \(([^()]+)\)$/, (_m, label, key) => `${words[label]} (${key})`],
   [/^Select text or copy a picture · Ctrl \+ drag: a region · Alt \+ click: a window · Alt\+S: the screen · (.+): pause$/, 'Выделите текст или скопируйте картинку · Ctrl + перетаскивание: область · Alt + клик: окно · Alt+S: экран · $1: пауза'],
   [/^Update to StudyNotes ([\w.-]+)\?$/, 'Обновить StudyNotes до $1?'],

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Settings window: bigger – it uses the screen, with a margin around it.
+
+- Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
+
+- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro.
+
+- Guide: every topic about a feature now has a clip or a picture that shows where to find it, with a loading animation while it downloads.
+
+- Notes style (Settings → AI assistant and the chat settings): preset cards that show their colours, a tidier font and size list, paper previews and compact colour fields.
+
 - Settings → Add-ons: an add-on's page no longer stays without its state line when it is opened before the state is known.
 
 - Lists with levels and numbers: a numbered-list button next to the bullet button, Tab and Shift+Tab move list items one level deeper or higher (five levels: • ◦ ▪, 1. a. i.), and numbers count again when you add, delete or move an item. Typing "1. " and some text, then Enter, starts a numbered list. Enter on an empty item moves it one level up, and on the first level ends the list. Wrapped lines of an item start after its marker, in the editor and in the PDF export. Ctrl+Z undoes a level or number change in one step together with the text. Older versions show the items without their indent and keep all text.

@@ -21,7 +21,8 @@ import { shortcutTable } from './shortcut-settings.js';
 import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
-import { showProWindow, onProTransition } from './pro-window.js';
+import { onProTransition } from './pro-window.js';
+import { proSection } from './pro-section.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
@@ -35,15 +36,14 @@ class App {
   /** StudyNotes Pro: an activated key, a test build or development. */
   hasPro() { return !!(this.info && this.info.pro && this.info.pro.pro); }
 
+  /** Settings → StudyNotes Pro. */
   openPro() {
     if (this.agreementPending) { this.deferredShowcase = true; return; }
-    showProWindow(this.info.pro, { openKey: () => {
-      if (this.showSettingsSection) this.showSettingsSection('about').querySelector('.pro-key').focus();
-      else this.showSettings('about');
-    } });
+    if (this.showSettingsSection) this.showSettingsSection('pro');
+    else this.showSettings('pro');
   }
 
-  /** Start a Pro feature or offer a link to the Pro window. */
+  /** Start a Pro feature or offer a link to the Pro section. */
   needPro(id) {
     if (this.hasPro()) return true;
     const f = proFeature(id);
@@ -151,6 +151,7 @@ class App {
       editor.renderOptions();
     }
     if (!p.pro && this.settings.mcp) this.mcp.setEnabled(false).catch(() => {});
+    this.refreshProSection?.();
     if (this.agreementPending) this.deferredUnlock = p.pro;
     else onProTransition(p);
   }
@@ -768,6 +769,7 @@ class App {
           : `StudyNotes ${this.info.version}.`),
         this.proField(),
       ]],
+      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus())]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
     const built = new Map();
@@ -775,6 +777,7 @@ class App {
     let hasPro = this.hasPro();
     let claude = fixMod.claudeAssistant(this.settings);
     let guide;
+    let current;
     const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
@@ -782,6 +785,8 @@ class App {
       guide?.dispose();
       guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
       built.delete('guide');
+      built.delete('pro');
+      current = sec[0];
       if (this.hasPro() !== hasPro) {
         built.delete('ai');
         built.delete('addons');
@@ -789,34 +794,37 @@ class App {
       }
       // the dictation card says whether its AI correction can run
       if (fixMod.claudeAssistant(this.settings) !== claude) { built.delete('addons'); claude = !claude; }
-      if (!built.has(sec[0])) built.set(sec[0], h('div', { class: 'settings-section' }, h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
+      // (the Pro section has its own headline)
+      if (!built.has(sec[0])) built.set(sec[0], h('div', { class: `settings-section section-${sec[0]}` },
+        sec[0] === 'pro' ? null : h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
       pane.replaceChildren(built.get(sec[0]));
       if (sec[0] === 'about') pane.querySelector('.pro-key').setAttribute('aria-label', tr('StudyNotes Pro key'));
       pane.scrollTop = 0;
       for (const b of nav.children) b.classList.toggle('active', b.dataset.key === sec[0]);
+      // The button that led here may be gone with its section.
+      if (sec[0] === 'pro') nav.querySelector('[data-key=pro]').focus({ preventScroll: true });
       guide?.focus();
       return pane;
     };
     for (const [key, label, ic] of sections) {
-      nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: 'settings-ic', html: icon(ic, 18) }), h('span', {}, label)));
+      nav.append(h('button', { class: 'settings-tab', dataset: { key }, onclick: () => show(key) }, h('span', { class: key === 'pro' ? 'settings-ic pro-nav-ic' : 'settings-ic', html: icon(ic, key === 'pro' ? 14 : 18) }), h('span', {}, label)));
     }
-    nav.append(h('button', { class: 'settings-tab', dataset: { key: 'pro' }, onclick: openPro },
-      h('span', { class: 'settings-ic', html: icon('star', 18) }), h('span', { class: 'no-i18n' }, 'StudyNotes Pro')));
     this.showSettingsSection = show;
+    const refreshPro = () => { if (current === 'pro') show('pro'); };
+    this.refreshProSection = refreshPro;
     show(tab, guideId);
     modal({
       title: 'Settings',
-      width: 920,
       body: h('div', { class: 'settings' }, nav, pane),
       actions: [{ label: 'Done', primary: true, result: true }],
       onClose: () => {
         if (this.showSettingsSection === show) this.showSettingsSection = null;
+        if (this.refreshProSection === refreshPro) this.refreshProSection = null;
         guide?.dispose();
         this.shortcutCapture?.stop();
       },
     });
-    if (tab === 'pro') openPro();
-    else guide?.focus();
+    guide?.focus();
   }
 
   // ---------- AI assistant (Settings → AI assistant) ----------
