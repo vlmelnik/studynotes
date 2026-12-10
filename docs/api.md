@@ -186,12 +186,21 @@ Each method registers a listener and returns nothing. They are plain
 | `aiRequest` | `{ provider, model, baseUrl, monthlyLimit }`, `{ system, user }` | `{ text, model, usage }` | One AI request (counted and logged without content). | needed |
 | `chatInfo` | `path` (optional) | `{ found, path, version }` | Finds the user's Claude Code (`claude`). | desktop-only |
 | `chatSend` | `id`, `{ prompt, sessionId, model, bin, attachments? }` | `true` | One chat turn with Claude Code; events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
-| `speechInfo` | – | `{ models, details, languages }` | Speech-to-text models (`base`, `small`, `medium`, `large-v3-turbo`, `distil-small-en`), their metadata (`name`, `label`, `sizeMB`, `multilingual`) and languages. | desktop-only |
-| `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
-| `speechDownload` | `model`, `progressId` | status | Downloads a model once with Pro (progress through `onSpeechProgress`). | desktop-only |
-| `speechRemove` | `model` | – | Deletes a downloaded model. | desktop-only |
-| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ model, language, languages, previous, terms, detail }`, `progressId` | text, or `{ text, language }` with `detail` | Transcribes on this computer with Pro (Whisper). With several `languages` it picks one, leaning towards `previous`; for up to 30 s of such audio, `terms` (words from the notebook) are a spelling hint. | needed |
-| `onSpeechProgress` | `(id, fraction, file)` | – | Download progress. | desktop-only |
+| `speechStatus` | – | `{ supported, ready, modelId, model, size, supportsStreaming, streaming, languages, tier, gpus, loaded, downloading }` | The speech model in use (the chosen one, else the best downloaded or suggested one for the user's languages), whether it is on this computer and which graphics cards the engine sees. | desktop-only |
+| `speechModels` | – | `{ models, selectedId, suggestedId, tier, gpus }` | The model catalogue (transcribe.cpp GGUF models with languages, size, licence, reference benchmarks) with each model's `state` (`downloadable`, `downloading`, `verifying`, `installed`), `downloaded` bytes, `linkedFrom` and `active`. | desktop-only |
+| `speechDownload` | `id`, `progressId` | `{ cancelled }` | Downloads a model once with Pro from Hugging Face, resumable and checked by SHA-256 (progress through `onSpeechProgress`). | desktop-only |
+| `speechCancelDownload` | `id` | – | Stops a running download; the part already loaded is kept for the next try. | desktop-only |
+| `speechRemove` | `id` | – | Deletes a downloaded model, or stops using a linked file (which stays on disk). | desktop-only |
+| `speechLink` | `path` | `[id]` | Uses model files already on this computer (a `.gguf` file or a folder) in place, after checking them against the catalogue. | desktop-only |
+| `speechOldModels` | – | `{ bytes }` | Size of the speech models older versions downloaded (Whisper). | desktop-only |
+| `speechRemoveOldModels` | – | – | Deletes them. | desktop-only |
+| `speechUnload` | – | `true` if unloaded, `false` while in use | Frees the memory of the loaded model. | desktop-only |
+| `speechBegin` | `{ raw }` | `{ streaming }` | Starts a dictation with Pro; `streaming` says whether the model shows text while speaking. `raw` keeps filler words. | desktop-only |
+| `speechFeed` | `Float32Array` (16 kHz mono) | `{ committed, tentative }` or `null` | Adds audio to the dictation; streaming models answer with the text so far. | desktop-only |
+| `speechFinish` | – | text | Ends the dictation and returns its text. | desktop-only |
+| `speechCancel` | – | – | Ends the dictation without text. | desktop-only |
+| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ raw }` | `{ text, language }` | Transcribes a recording on this computer with Pro (transcribe.cpp, on the graphics card when there is one). `language` is the fixed language, or `null` for automatic. | needed |
+| `onSpeechProgress` | `(id, bytes, verifying)` | – | Download progress. | desktop-only |
 | `stickerPack` | link or name | `{ name, title, stickers: [{ file, emoji, kind, w, h }] }` | A Telegram sticker pack through the StudyNotes worker; kept in userData/stickers. | needed |
 | `stickerPicture` | file id | `{ bytes, mime }` | One sticker picture (kept after the first download). | needed |
 | `stickerRemove` | name | – | Forgets a kept pack. | needed |
@@ -229,9 +238,6 @@ Each method registers a listener and returns nothing. They are plain
 | `chatSave` | `chat` | – | Saves a chat (`id`, `title`, `notebook`, `sessionId`, `messages`). | needed |
 | `chatDelete` | `id` | – | Deletes a saved chat. | needed |
 | `chatStop` | `id` | nothing | Stops a running chat turn. | desktop-only |
-| `dictationFixStart` | – | `true` if a process was prepared | Dictation starts: has the Claude Code CLI ready for the first phrase (Pro, AI assistant on Claude Code, not switched off). | desktop-only |
-| `dictationFix` | `{ phrase, page, terms }` | the corrected phrase, or `null` to keep it | Corrects a dictated phrase with the user's Claude Code (Haiku, no tools, no MCP). `page` is nearby page text, sent as context. | desktop-only |
-| `dictationFixStop` | – | nothing | Ends the prepared process. | desktop-only |
 | `onChatEvent` | `fn(id, { kind: 'session' \| 'text' \| 'tool' \| 'done', … })` | nothing | Events of a chat turn. | desktop-only |
 | `mcpSetEnabled` | `on` | `true` when the pipe for Claude is open | Opens or closes the local connection for Claude (MCP), see `src/main/mcp-server.js`. | desktop-only |
 | `mcpInstallClaude` | – | `{ file, files }` | Adds StudyNotes to Claude Desktop's MCP servers in every config copy (normal and Microsoft Store build), keeps a `.bak`. | desktop-only |

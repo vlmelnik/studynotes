@@ -492,8 +492,8 @@ test('stubbed desktop-only, later and gap methods behave safely as renderer expe
     assert.deepEqual(await api.backupSnapshotNow(), { saved: [] });
     assert.equal((await api.ocrStatus()).installed, false);
     assert.equal((await api.chatInfo()).found, false);
-    assert.equal((await api.speechStatus('base')).downloaded, false);
-    assert.ok((await api.speechInfo()).models.base);
+    assert.equal((await api.speechStatus()).supported, false);
+    assert.deepEqual((await api.speechModels()).models, []);
     assert.deepEqual((await api.aiInfo()).keys, {});
     assert.equal(await api.studyState(), null);
     assert.equal(await api.readerPick(), null);

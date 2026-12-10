@@ -25,8 +25,7 @@ import { extensions } from './extensions.js';
 import { AiPanel } from './ai-panel.js';
 import { micButton } from './dictation.js';
 import { showProvisional } from './dictation-ghost.js';
-import { DictationFixes } from './dictation-fix.js';
-import liveMod from '../shared/live-dictation.js';
+import speechMod from '../shared/speech-models.js';
 import { notebookTerms } from '../shared/notebook-terms.js';
 import { stickerPanel } from './stickers.js';
 import { LiveInk } from './live-ink.js';
@@ -273,7 +272,6 @@ export class Editor {
 
   // When a tab becomes active again.
   activate() {
-    this.activations = (this.activations || 0) + 1; // a dictation correction of before is dropped
     this.viewer.computeLayout();
     // while the tab was hidden its scroll position was lost (detached
     // elements forget it): back to the exact place, scroll and zoom it was
@@ -957,10 +955,7 @@ export class Editor {
       fresh = t;
     }
     const find = () => { const v = this.viewer.viewById(ref.pageId); return v && v.el.querySelector(`.textbox[data-id="${ref.id}"]`); };
-    const fixes = this.dictationFixes ||= new DictationFixes(this);
     return {
-      begin: () => fixes.begin(),
-      end: () => fixes.end(),
       provisional: (text) => { const el = find(); if (el) showProvisional(el, text); },
       insert: (text) => {
         const lost = () => toast(`Dictation: the text box is gone, this text could not be placed: ${text}`, { error: true, timeout: 9000 });
@@ -977,11 +972,10 @@ export class Editor {
           const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
           const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
         }
-        // one undo step per phrase; what was typed since the last one is its own
+        // one undo step per dictation; what was typed before is its own
         this.checkpointTextEdit();
-        document.execCommand('insertText', false, liveMod.joinSpoken(el.textContent || '', text));
+        document.execCommand('insertText', false, speechMod.joinSpoken(el.textContent || '', text));
         this.checkpointTextEdit();
-        fixes.heard(ref.pageId, ref.id, el, text);
         fresh = null; // it holds text now: deleting it later is the user's choice
       },
     };

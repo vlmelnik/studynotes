@@ -28,7 +28,12 @@ const parts = [
   ['yauzl', 'MIT', nm('yauzl/LICENSE'), 'https://github.com/thejoshwolfe/yauzl'],
   ['yazl', 'MIT', nm('yazl/LICENSE'), 'https://github.com/thejoshwolfe/yazl'],
   ['ISNet background-removal model (DIS)', 'Apache-2.0', lic('isnet-LICENSE'), 'https://github.com/xuebinqin/DIS – see also assets/models/NOTICE.txt'],
-  ['Silero VAD (v5.1.2)', 'MIT', lic('silero-vad-LICENSE'), 'https://github.com/snakers4/silero-vad – see also assets/models/NOTICE.txt'],
+  ['transcribe.cpp (transcribe-cpp, @transcribe-cpp/* – speech to text)', 'MIT', nm('transcribe-cpp/LICENSE'), 'https://github.com/handy-computer/transcribe.cpp'],
+  ['ggml (in the transcribe.cpp libraries)', 'MIT', lic('ggml-LICENSE'), 'https://github.com/ggml-org/ggml'],
+  ['miniz (in the transcribe.cpp libraries)', 'MIT', lic('miniz-LICENSE'), 'https://github.com/richgel999/miniz'],
+  ['Koffi', 'MIT', nm('koffi/LICENSE.txt'), 'https://github.com/Koromix/koffi'],
+  ['T3 Code (speech engine, model store and model list ported from it; the model catalog from @handy-computer/models, MIT)', 'MIT', lic('t3code-LICENSE'), 'https://github.com/pingdotgg/t3code'],
+  ['Silero VAD (v6.2, GGUF, downloaded with the first speech model)', 'MIT', lic('silero-vad-LICENSE'), 'https://github.com/snakers4/silero-vad, https://huggingface.co/handy-computer/silero-vad-v6.2-gguf'],
   ['Carlito font', 'SIL OFL 1.1', lic('carlito-OFL.txt'), 'https://github.com/googlefonts/carlito'],
   ['Liberation fonts (Sans, Serif, Mono)', 'SIL OFL 1.1', lic('liberation-LICENSE'), 'https://github.com/liberationfonts/liberation-fonts'],
   ...[['Caladea', 'caladea'], ['Gelasio', 'gelasio'], ['Open Sans', 'open-sans'], ['Roboto', 'roboto'], ['Inter', 'inter'], ['Lato', 'lato'], ['Source Sans 3', 'source-sans-3'], ['Fira Sans', 'fira-sans'], ['Montserrat', 'montserrat'], ['Noto Sans', 'noto-sans'], ['Noto Serif', 'noto-serif'], ['EB Garamond', 'eb-garamond'], ['PT Sans', 'pt-sans'], ['PT Serif', 'pt-serif'], ['Caveat', 'caveat'], ['Pangolin', 'pangolin'], ['Marck Script', 'marck-script'], ['Bad Script', 'bad-script']]

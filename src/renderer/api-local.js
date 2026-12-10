@@ -10,7 +10,6 @@ import memoryMod from '../platform/memory.js';
 import paths from '../shared/paths.js';
 import capabilitiesMod from '../shared/capabilities.js';
 import shortcutsMod from '../shared/shortcuts.js';
-import speechModelsMod from '../shared/speech-models.js';
 import fontsMod from '../shared/fonts.js';
 import licenceMod from '../shared/licence.js';
 import { setLibUrlResolver, setOpenLibNotebooksHandler } from './lib-url.js';
@@ -27,7 +26,6 @@ const { searchLibrary } = searchMod;
 const { createMemoryPlatform } = memoryMod;
 const { allOffCapabilities } = capabilitiesMod;
 const { bindingError } = shortcutsMod;
-const { speechInfoPayload } = speechModelsMod;
 const { USER_FILE } = fontsMod;
 const { licenceState } = licenceMod;
 
@@ -1040,14 +1038,21 @@ export async function createLocalApi({
     },
     chatDelete: (id) => writeChats((chats) => chats.filter((c) => c.id !== id)),
     chatStop: async () => {},
-    dictationFixStart: async () => false,
-    dictationFix: async () => null,
-    dictationFixStop: async () => {},
     onChatEvent: (fn) => { if (typeof fn === 'function') listeners.chatEvent.add(fn); },
-    speechInfo: async () => speechInfoPayload(),
-    speechStatus: async () => ({ downloaded: false, size: 0 }),
+    // speech to text runs on the desktop only (transcribe.cpp)
+    speechStatus: async () => ({ supported: false }),
+    speechModels: async () => ({ models: [], selectedId: null, suggestedId: null, tier: 'cpu', gpus: [] }),
     speechDownload: () => notSupported('speechDownload'),
+    speechCancelDownload: async () => {},
     speechRemove: async () => {},
+    speechLink: () => notSupported('speechLink'),
+    speechOldModels: async () => ({ bytes: 0 }),
+    speechRemoveOldModels: async () => {},
+    speechUnload: async () => true,
+    speechBegin: () => notSupported('speechBegin'),
+    speechFeed: () => notSupported('speechFeed'),
+    speechFinish: () => notSupported('speechFinish'),
+    speechCancel: async () => {},
     speechTranscribe: () => notSupported('speechTranscribe'),
     onSpeechProgress: noopListener,
     stickerPack: () => notSupported('stickerPack'),
