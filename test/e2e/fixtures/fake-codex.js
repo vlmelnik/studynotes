@@ -10,8 +10,26 @@ for (let i = 0; i < args.length; i++) if (args[i] === '-c') { const [k, ...v] = 
 const toml = (v) => JSON.parse(v.replace(/^\{(.*)\}$/, (m, b) => '{' + b.replace(/(\w+)=/g, '"$1":') + '}'));
 let prompt = '';
 process.stdin.setEncoding('utf8');
+if (args[0] === 'app-server') {
+  const efforts = (list) => list.map((reasoningEffort) => ({ reasoningEffort }));
+  const data = [
+    { model: 'gpt-t-sol', displayName: 'GPT-T Sol', hidden: false, isDefault: true, supportedReasoningEfforts: efforts(['low', 'medium', 'high']), defaultReasoningEffort: 'low' },
+    { model: 'gpt-t-luna', displayName: 'GPT-T Luna', hidden: false, supportedReasoningEfforts: efforts(['low', 'medium']), defaultReasoningEffort: 'medium' },
+    { model: 'gpt-t-hidden', displayName: 'Hidden', hidden: true, supportedReasoningEfforts: [] },
+  ];
+  let buf = '';
+  process.stdin.on('data', (chunk) => {
+    buf += chunk;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (m.id == null) continue;
+      out({ id: m.id, result: m.method === 'model/list' ? { data } : m.method === 'config/read' ? { config: { model_reasoning_effort: 'medium' } } : {} });
+    }
+  });
+}
 process.stdin.on('data', (c) => { prompt += c; });
 process.stdin.on('end', async () => {
+  if (args[0] === 'app-server') return;
   const thread = args[1] === 'resume' ? args[2] : 'thread-1';
   out({ type: 'thread.started', thread_id: thread });
   out({ type: 'turn.started' });
@@ -25,7 +43,7 @@ process.stdin.on('end', async () => {
   out({ type: 'item.started', item: { id: 'i1', type: 'mcp_tool_call', server: 'studynotes', tool: 'list_notebooks', arguments: {}, status: 'in_progress' } });
   const r = await rpc('tools/call', { name: 'list_notebooks', arguments: {} });
   const text = r.result ? r.result.content.map((c) => c.text).join('\n') : r.error.message;
-  out({ type: 'item.completed', item: { id: 'i2', type: 'agent_message', text: `codex: images=${args.filter((a) => a === '--image').length} sandbox=${args[args.indexOf('--sandbox') + 1]} resumed=${args[1] === 'resume'} ${text.split('\n')[0]}` } });
+  out({ type: 'item.completed', item: { id: 'i2', type: 'agent_message', text: `codex: images=${args.filter((a) => a === '--image').length} sandbox=${args[args.indexOf('--sandbox') + 1]} resumed=${args[1] === 'resume'} model=${args.includes('--model') ? args[args.indexOf('--model') + 1] : 'none'} effort=${(conf.model_reasoning_effort || '"none"').slice(1, -1)} ${text.split('\n')[0]}` } });
   out({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
   srv.kill();
   process.exit(0);

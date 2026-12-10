@@ -1017,6 +1017,8 @@ export async function createLocalApi({
     aiModels: () => notSupported('aiModels'),
     aiRequest: () => notSupported('aiRequest'),
     chatInfo: async () => ({ found: false, path: '', version: '' }),
+    chatDetect: async () => ({}),
+    chatModels: async () => null,
     chatSend: async (id) => {
       queueMicrotask(() => {
         for (const fn of listeners.chatEvent) {

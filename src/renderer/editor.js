@@ -717,7 +717,7 @@ export class Editor {
     foldable.forEach((f, i) => { f.el.hidden = hidden.has(i); });
   }
 
-  showAiButton() { return !this.app.hasPro() || !!this.settings.ai?.enabled; }
+  showAiButton() { return !this.app.hasPro() || this.app.aiButtonOn(); }
 
   updateUndoButtons() {
     if (!this.undoBtn) return;

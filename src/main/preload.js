@@ -112,6 +112,8 @@ contextBridge.exposeInMainWorld('api', {
   aiRequest: invoke('ai:request'),
   // Chat with the user's Claude Code (subscription), events per message id
   chatInfo: invoke('chat:info'),
+  chatDetect: invoke('chat:detect'),
+  chatModels: invoke('chat:models'),
   chatSend: invoke('chat:send'),
   chatList: invoke('chat:list'),
   studyStart: invoke('study:start'),
