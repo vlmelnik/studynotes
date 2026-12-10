@@ -70,3 +70,90 @@ test('engine: half the cores decode (at least two)', () => {
   const w = new SpeechWorker(fake);
   assert.ok(w.nThreads >= 2);
 });
+
+// ---- review fixes ----
+const withHooks = (hooks, fn) => async () => {
+  const old = { ...fake.hooks };
+  Object.assign(fake.hooks, hooks);
+  try { await fn(); } finally { for (const k of Object.keys(fake.hooks)) delete fake.hooks[k]; Object.assign(fake.hooks, old); }
+};
+const secsIn = (t) => [...t.matchAll(/fake transcript (\d+\.\d) s/g)].reduce((n, m) => n + Number(m[1]), 0);
+
+test('engine: a repetition loop (OutputRepetition, a kind of OutputTruncated) splits the audio and keeps every word', withHooks({ repeatAbove: 12000 }, async () => {
+  const w = new SpeechWorker(fake);
+  const text = await w.transcribe(tone(2), req({ filterSilence: false }));
+  assert.strictEqual(secsIn(text), 2, text);
+  assert.ok(!/repeat/.test(text), text);
+}));
+
+test('engine: a loop that does not go away keeps the partial words, never the whole recording lost', withHooks({ repeatAbove: 0 }, async () => {
+  const w = new SpeechWorker(fake);
+  assert.match(await w.transcribe(tone(1), req({ filterSilence: false })), /partial words/);
+  // the same in a dictation
+  await w.begin(req({ filterSilence: false }));
+  await w.feed(tone(1));
+  assert.match(await w.finish(), /partial words/);
+}));
+
+test('engine: the error classes are checked with instanceof (the library\'s subclass names differ)', () => {
+  const e = new fake.OutputRepetition('loop');
+  assert.ok(e instanceof fake.OutputTruncated);
+  assert.strictEqual(e.constructor.name, 'OutputRepetition');
+});
+
+test('engine: when decoding fails for good, the text already transcribed is kept', withHooks({}, async () => {
+  const w = new SpeechWorker(fake);
+  await w.begin(req({ modelPath: STREAMING, streaming: false }));
+  // a model without long-form audio decodes piece by piece while recording
+  for (let i = 0; i < 8; i++) await w.feed(join(tone(4), quiet(2)));
+  const done = [...w.live.rec.texts];
+  fake.hooks.failRun = () => true;
+  const text = await w.finish();
+  assert.ok(done.length > 0 && text.startsWith(done.join(' ').trim()), JSON.stringify([done, text]));
+  // the next recording starts clean
+  fake.hooks.failRun = null;
+  await w.begin(req({ filterSilence: false }));
+  await w.feed(tone(1));
+  assert.match(await w.finish(), /^fake transcript 1\.0 s/);
+}));
+
+test('engine: a chat recording transcribed during a dictation leaves the dictation running', async () => {
+  const w = new SpeechWorker(fake);
+  await w.begin(req({ modelPath: STREAMING }));
+  await w.feed(tone(1));
+  assert.match(await w.transcribe(tone(2), req({ modelPath: STREAMING, streaming: false })), /^fake transcript 2\.0 s/);
+  const u = await w.feed(tone(1));
+  assert.ok(u.preview, JSON.stringify(u));
+  assert.match(await w.finish(), /^fake streamed 2\.0 s CPU\.$/);
+  // also when the recording needs another model: the dictation goes on with all its audio
+  await w.begin(req({ modelPath: STREAMING }));
+  await w.feed(tone(1));
+  assert.match(await w.transcribe(tone(1), req()), /^fake transcript 1\.0 s/);
+  await w.feed(tone(1));
+  assert.match(await w.finish(), /^fake streamed 2\.0 s CPU\.$/);
+});
+
+test('engine: silence gives no words, also without the speech filter (Whisper invents text for silence)', async () => {
+  const w = new SpeechWorker(fake);
+  assert.strictEqual(await w.transcribe(quiet(3), req({ vadPath: null })), '');
+  assert.strictEqual(await w.transcribe(quiet(3), req({ filterSilence: false })), '');
+  const hum = Float32Array.from({ length: 48000 }, (_, i) => 0.001 * Math.sin(i / 3));
+  assert.strictEqual(await w.transcribe(hum, req({ vadPath: null })), '');
+  assert.match(await w.transcribe(join(quiet(1), tone(1)), req({ vadPath: null })), /^fake transcript/);
+  await w.begin(req({ vadPath: null }));
+  await w.feed(quiet(2));
+  assert.strictEqual(await w.finish(), '');
+});
+
+test('engine: after a failed finish the next recording can fall back to the processor again', withEnv({ STUDYNOTES_SPEECH_FAKE_GPU: '1', STUDYNOTES_SPEECH_FAKE_GPU_FAIL: '1' }, withHooks({}, async () => {
+  const w = new SpeechWorker(fake);
+  await w.begin(req({ modelPath: STREAMING }));
+  await w.feed(tone(1)); // fails on the GPU, goes on on the CPU
+  fake.hooks.failFinalize = () => true;
+  await w.finish().catch(() => null); // (fails, or keeps the words heard so far)
+  fake.hooks.failFinalize = null;
+  // another model, again on the graphics card first
+  await w.begin(req({ filterSilence: false }));
+  await w.feed(tone(1));
+  assert.match(await w.finish(), / CPU\.$/);
+})));

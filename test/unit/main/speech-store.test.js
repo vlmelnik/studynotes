@@ -14,11 +14,14 @@ const B = bytes(70000, 2);
 const modelA = { id: 'org/a-gguf', revision: 'r1', filename: 'a-Q8_0.gguf', size: A.length, sha256: sha(A), name: 'A', description: 'Model A', license: 'mit', languages: ['de', 'en'], benchmark: {}, supportsStreaming: false };
 const modelB = { id: 'org/b-gguf', revision: 'r2', filename: 'b-Q8_0.gguf', size: B.length, sha256: sha(B), name: 'B', description: 'Model B', license: 'mit', languages: ['en'], benchmark: {}, supportsStreaming: true };
 
-function setup({ serve = {}, slow = false } = {}) {
+function setup({ serve = {}, slow = false, hang = [], opts = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-speech-store-'));
   const calls = [];
   const fetch = async (url, { headers = {}, signal } = {}) => {
     calls.push({ url, range: headers.Range });
+    if (hang.some((h) => url.endsWith(h))) {
+      return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason || new Error('aborted'))));
+    }
     const name = Object.keys(serve).find((k) => url.endsWith(k));
     if (!name) return new Response('missing', { status: 404 });
     const data = serve[name];
@@ -37,7 +40,7 @@ function setup({ serve = {}, slow = false } = {}) {
     });
     return new Response(stream, { status: m ? 206 : 200, headers: { 'content-length': String(body.length), ...(m ? { 'content-range': `bytes ${from}-${data.length - 1}/${data.length}` } : {}) } });
   };
-  const store = new SpeechStore({ dir: path.join(root, 'models'), catalog: { models: [modelA, modelB] }, home: path.join(root, 'home'), appData: path.join(root, 'appdata'), fetch, oldDir: path.join(root, 'old') });
+  const store = new SpeechStore({ dir: path.join(root, 'models'), catalog: { models: [modelA, modelB] }, home: path.join(root, 'home'), appData: path.join(root, 'appdata'), fetch, oldDir: path.join(root, 'old'), ...opts });
   return { root, store, calls };
 }
 
@@ -129,4 +132,30 @@ test('old Whisper files: their size, deleted only when asked', async () => {
   await store.removeOldModels();
   assert.deepStrictEqual(await store.oldModels(), { bytes: 0 });
   assert.ok(fs.existsSync(root));
+});
+
+test('the speech filter: a download that hangs is given up after its time, and not tried again for a while', async () => {
+  const { store, calls } = setup({ hang: [SILERO_VAD.filename], opts: { vadTimeoutMs: 60, vadRetryMs: 400 } });
+  const t0 = Date.now();
+  assert.strictEqual(await store.vadPath(), null);
+  assert.ok(Date.now() - t0 < 2000);
+  const tries = () => calls.filter((c) => c.url.endsWith(SILERO_VAD.filename)).length;
+  assert.strictEqual(tries(), 1);
+  assert.strictEqual(await store.vadPath(), null);
+  assert.strictEqual(tries(), 1, 'no new try during the back-off');
+  await new Promise((r) => setTimeout(r, 450));
+  await store.vadPath();
+  assert.strictEqual(tries(), 2);
+});
+
+test('a cancelled download leaves its part, which Settings shows and can delete', async () => {
+  const { store } = setup({ serve: { 'b-Q8_0.gguf': B, [SILERO_VAD.filename]: Buffer.alloc(0) }, slow: true });
+  const p = store.download(modelB.id);
+  await new Promise((r) => setTimeout(r, 70));
+  store.cancel(modelB.id);
+  assert.deepStrictEqual(await p, { cancelled: true });
+  const row = (await store.list()).find((m) => m.id === modelB.id);
+  assert.ok(row.state === 'downloadable' && row.partial > 0 && row.partial < B.length, JSON.stringify(row));
+  await store.remove(modelB.id);
+  assert.ok(!(await store.list()).find((m) => m.id === modelB.id).partial);
 });

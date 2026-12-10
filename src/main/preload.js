@@ -162,6 +162,7 @@ contextBridge.exposeInMainWorld('api', {
   speechFinish: invoke('speech:finish'),
   speechCancel: invoke('speech:cancel'),
   speechTranscribe: invoke('speech:transcribe'),
+  speechTranscribeCancel: invoke('speech:transcribeCancel'),
   onSpeechProgress: (cb) => ipcRenderer.on('speech:progress', (_e, id, n, verifying) => cb(id, n, verifying)),
   chatGet: invoke('chat:get'),
   chatSave: invoke('chat:save'),

@@ -2,8 +2,8 @@
 // Speech to text on this computer with transcribe.cpp (GGUF models on the
 // graphics card through Vulkan, or on the processor). Runs in its own
 // utilityProcess (src/main/speech-proc.js starts it), so a long decode never
-// blocks the app and a hung one can be killed. One recording at a time: a
-// stream (begin, feed audio, finish) or one transcription of a whole file.
+// blocks the app and a hung one can be killed. One dictation (begin, feed
+// audio, finish) and, also meanwhile, transcriptions of audio-file pieces.
 // Silence is filtered with Silero VAD and long audio is cut at its pauses
 // (speech-audio.js). The worker logic is ported from T3 Code
 // (apps/server/src/speech/native.ts and SpeechService.ts, MIT, Copyright (c)
@@ -37,13 +37,36 @@ async function loadSpeechModule() {
 
 const isGpu = (d) => d.deviceType === 'gpu' || d.deviceType === 'igpu';
 
-/**
- * One loaded model and the recording going through it (T3's native worker).
- * device: 'auto' | 'cpu' | 'gpu'.
- */
+// Some sound at all: a 32 ms frame louder than the hum of a quiet room. Whisper
+// models write words for silence, so silent pieces never reach the model (also
+// without the optional speech filter).
+const SOUND_RMS = 0.005;
+function hasSound(pcm) {
+  for (let at = 0; at < pcm.length; at += FRAME) {
+    const end = Math.min(pcm.length, at + FRAME);
+    let sum = 0;
+    for (let i = at; i < end; i++) sum += pcm[i] * pcm[i];
+    if (Math.sqrt(sum / (end - at)) > SOUND_RMS) return true;
+  }
+  return false;
+}
+
+// err is the library's error class `name` or a subclass of it (OutputRepetition
+// extends OutputTruncated: a check of the class name alone misses it)
+function isKind(speech, err, name) {
+  const C = speech && speech[name];
+  if (typeof C === 'function' && err instanceof C) return true;
+  for (let p = err && Object.getPrototypeOf(err); p; p = Object.getPrototypeOf(p)) if (p.constructor && p.constructor.name === name) return true;
+  return false;
+}
+
+const SPLIT_MIN = 4000; // 0.25 s: a piece this short is not split again
+
+/** One loaded model (and the speech filter's model) on one device. */
 class NativeSpeech {
   constructor(speech) { this.speech = speech; }
 
+  /** device: 'auto' | 'cpu' | 'gpu'. */
   async load(file, device, nThreads) {
     const { TranscribeModel, getAvailableBackends } = this.speech;
     let opts = { backend: device === 'cpu' ? 'cpu' : 'auto' };
@@ -67,10 +90,66 @@ class NativeSpeech {
 
   get backend() { return this.model?.backend || ''; }
 
-  resetAsr() {
-    if (this.stream) this.stream.reset();
-    if (this.session) this.session.dispose();
-    this.stream = this.session = undefined;
+  /** A speech-filter session of its own; the filter's model is loaded once. */
+  async vadSession(vadPath) {
+    if (!this.vadModel || this.vadPath !== vadPath) {
+      this.disposeVad();
+      const m = await this.speech.TranscribeModel.load(vadPath, { backend: 'cpu' });
+      if (m.vadInfo.sampleRate !== 16000 || m.vadInfo.frameSamples !== FRAME) {
+        try { m.dispose(); } catch { /* gone */ }
+        throw new Error('Unsupported Silero model frames.');
+      }
+      this.vadModel = m;
+      this.vadPath = vadPath;
+    }
+    return this.vadModel.createVadSession({ nThreads: 1 });
+  }
+
+  disposeVad() {
+    try { this.vadModel?.dispose(); } catch { /* gone */ }
+    this.vadModel = this.vadPath = undefined;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.disposeVad();
+    try { this.model?.dispose(); } catch { /* gone */ }
+    this.model = undefined;
+  }
+}
+
+/**
+ * One recording through a loaded model (T3's native worker): a dictation, or
+ * an audio file of the chat. Each has its own audio, speech-filter session and
+ * decoder, so a file transcribed during a dictation leaves the dictation alone.
+ */
+class Recording {
+  constructor(native, { options, filterSilence, vadPath, live }) {
+    this.native = native;
+    this.speech = native.speech;
+    this.model = native.model;
+    this.options = options;
+    this.filterSilence = !!filterSilence;
+    this.vadPath = vadPath;
+    this.nativeStreaming = !!live && this.model.capabilities.supportsStreaming;
+    this.texts = [];
+    this.scored = this.revision = 0;
+    this.heardAudio = false;
+  }
+
+  async open() {
+    this.useVad = !!this.vadPath && (this.filterSilence || (!this.nativeStreaming && !this.model.supports('long_form')));
+    if (this.useVad) {
+      try {
+        this.vad = await this.native.vadSession(this.vadPath);
+        await this.vad.streamReset();
+      } catch {
+        this.disposeVad();
+        this.useVad = false;
+      }
+    }
+    this.audio = this.newAudio(this.useVad && this.filterSilence);
+    await this.openAsr();
   }
 
   newAudio(filterSilence) {
@@ -82,66 +161,54 @@ class NativeSpeech {
 
   async openAsr() {
     if (this.nativeStreaming) {
-      this.session = this.model.createSession(this.threads);
+      this.session = this.model.createSession(this.native.threads);
       this.stream = await this.session.stream(this.options);
     }
   }
 
-  async begin({ options, filterSilence, vadPath, live }) {
-    this.resetAsr();
-    this.options = options;
-    this.nativeStreaming = !!live && this.model.capabilities.supportsStreaming;
-    this.texts = [];
-    this.scored = this.revision = 0;
-    this.heardAudio = false;
-    this.useVad = !!vadPath && (filterSilence || (!this.nativeStreaming && !this.model.supports('long_form')));
-    if (this.useVad) {
-      try {
-        if (!this.vadModel || this.vadPath !== vadPath) {
-          this.disposeVad();
-          this.vadModel = await this.speech.TranscribeModel.load(vadPath, { backend: 'cpu' });
-          if (this.vadModel.vadInfo.sampleRate !== 16000 || this.vadModel.vadInfo.frameSamples !== FRAME) throw new Error('Unsupported Silero model frames.');
-          this.vad = this.vadModel.createVadSession({ nThreads: 1 });
-          this.vadPath = vadPath;
-        }
-        await this.vad.streamReset();
-      } catch {
-        this.disposeVad();
-        this.useVad = false;
-      }
-    }
-    this.audio = this.newAudio(this.useVad && filterSilence);
-    await this.openAsr();
+  resetAsr() {
+    try { if (this.stream) this.stream.reset(); } catch { /* gone */ }
+    try { if (this.session) this.session.dispose(); } catch { /* gone */ }
+    this.stream = this.session = undefined;
   }
 
   disposeVad() {
     try { this.vad?.dispose(); } catch { /* gone */ }
-    try { this.vadModel?.dispose(); } catch { /* gone */ }
-    this.vad = this.vadModel = this.vadPath = undefined;
+    this.vad = undefined;
   }
 
   async transcribePiece(pcm) {
     try {
       // model.transcribe would open its session with the library's default thread count
-      const offline = this.model.createSession(this.threads);
+      const offline = this.model.createSession(this.native.threads);
       try {
         this.texts.push((await offline.run(pcm, this.options)).text);
       } finally {
         offline.dispose();
       }
     } catch (err) {
-      const name = err?.constructor?.name;
-      if ((name !== 'OutputTruncated' && name !== 'InputTooLong') || pcm.length <= 4000) throw err;
-      const middle = Math.floor(pcm.length / 2);
-      await this.transcribePiece(pcm.subarray(0, middle));
-      await this.transcribePiece(pcm.subarray(middle));
+      // a decode that hit its length cap or began repeating itself: the two halves
+      // on their own; a piece too short to split keeps the words decoded before
+      const truncated = isKind(this.speech, err, 'OutputTruncated');
+      if (!truncated && !isKind(this.speech, err, 'InputTooLong')) {
+        if (isKind(this.speech, err, 'InputTooShort')) return;
+        throw err;
+      }
+      if (pcm.length > SPLIT_MIN) {
+        const middle = Math.floor(pcm.length / 2);
+        await this.transcribePiece(pcm.subarray(0, middle));
+        await this.transcribePiece(pcm.subarray(middle));
+        return;
+      }
+      const partial = String(err.partialResult?.text || '').trim();
+      if (partial) this.texts.push(partial);
     }
   }
 
   async decode(final) {
     let preview = null;
     for (const pcm of this.audio.take(final)) {
-      if (!pcm.length) continue;
+      if (!pcm.length || !hasSound(pcm)) continue;
       this.heardAudio = true;
       if (this.nativeStreaming) {
         const update = await this.stream.feed(pcm);
@@ -181,6 +248,7 @@ class NativeSpeech {
       // the speech filter failed: start over without it, with all the audio so far
       const raw = audio.audio();
       this.useVad = false;
+      this.disposeVad();
       this.resetAsr();
       this.texts = [];
       this.heardAudio = false;
@@ -201,44 +269,43 @@ class NativeSpeech {
   async finish() {
     await this.feed(undefined, true);
     if (this.nativeStreaming && this.heardAudio) await this.stream.finalize();
-    const text = this.nativeStreaming ? (this.heardAudio ? this.stream.text.full : '') : this.texts.join(' ').trim();
-    this.resetAsr();
-    this.audio = undefined;
-    return text;
+    return this.nativeStreaming ? (this.heardAudio ? this.stream.text.full : '') : this.texts.join(' ').trim();
   }
 
-  async reset() {
-    this.resetAsr();
-    if (this.vad) await this.vad.streamReset();
-    this.audio = undefined;
+  /** The words decoded so far (when the rest cannot be decoded). */
+  partialText() {
+    if (!this.nativeStreaming) return this.texts.join(' ').trim();
+    try {
+      const t = this.stream && this.stream.text;
+      return t ? String(t.full || [t.committed, t.tentative].filter(Boolean).join(' ')).trim() : '';
+    } catch { return ''; }
   }
 
-  async transcribe(pcm, { options, filterSilence, vadPath }) {
-    await this.begin({ options, filterSilence, vadPath, live: false });
+  /** A whole recording at once (an audio file). */
+  async run(pcm) {
     await this.feed(pcm, true);
-    const text = this.texts.join(' ').trim();
-    this.audio = undefined;
-    return text;
+    return this.texts.join(' ').trim();
   }
 
   dispose() {
     this.resetAsr();
     this.disposeVad();
-    try { this.model?.dispose(); } catch { /* gone */ }
-    this.model = undefined;
+    this.audio = undefined;
   }
 }
 
 /**
- * What the app asks for: a model (file, device), then a stream or one
- * transcription with the user's options. On 'auto' a failure on the graphics
- * card loads the model on the processor once and goes on with the same audio.
+ * What the app asks for: a model (file, device), then a dictation (begin, feed,
+ * finish) and, also meanwhile, transcriptions of audio files, with the user's
+ * options. On 'auto' a failure on the graphics card loads the model on the
+ * processor and goes on with the same audio.
  */
 class SpeechWorker {
   constructor(speech) {
     this.speech = speech;
     this.native = null;
     this.key = null;
+    this.live = null; // the dictation: { req, rec, received, retried, revisionBase, lastRevision }
     this.autoCpu = new Set(); // models that failed on the graphics card
     const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
     // the library's thread per core spins while waiting; half the cores is much
@@ -296,80 +363,111 @@ class SpeechWorker {
     return (req.removeFillers ? removeFillerWords(t, req.language === 'auto' ? undefined : req.language) : t).trim();
   }
 
-  /** req: { modelPath, vadPath, device, language, filterSilence, removeFillers, streaming } */
-  async begin(req) {
-    await this.prepare(req);
-    this.req = req;
-    this.received = [];
-    this.revisionBase = 0;
-    this.lastRevision = 0;
-    const start = () => this.native.begin({ options: this.options(req), filterSilence: !!req.filterSilence, vadPath: req.vadPath, live: req.streaming !== false });
-    try {
-      await start();
-    } catch (err) {
-      if (!this.canRetryOnCpu(req)) throw err;
-      await this.onCpu(req);
-      await start();
-    }
-    return { streaming: req.streaming !== false && !!this.caps.supportsStreaming, backend: this.caps.backend };
+  async openLive(live) {
+    await this.prepare(live.req);
+    const rec = new Recording(this.native, { options: this.options(live.req), filterSilence: !!live.req.filterSilence, vadPath: live.req.vadPath, live: live.req.streaming !== false });
+    await rec.open();
+    live.rec?.dispose();
+    live.rec = rec;
   }
 
-  async replayOnCpu(err) {
-    const req = this.req;
-    if (!req || this.retried || !this.canRetryOnCpu(req)) throw err;
-    this.retried = true;
-    await this.onCpu(req);
-    await this.native.begin({ options: this.options(req), filterSilence: !!req.filterSilence, vadPath: req.vadPath, live: req.streaming !== false });
+  // the dictation's model is still the one loaded (not replaced for an audio file, or after a failure)
+  current(live) { return !!live.rec && live.rec.native === this.native && !live.rec.native.disposed; }
+
+  /** The dictation again from its first sample, on the model loaded now. */
+  async replay(live) {
+    await this.openLive(live);
     let update;
-    for (const chunk of this.received) update = await this.native.feedUpdate(chunk);
-    this.revisionBase += this.lastRevision;
-    this.lastRevision = 0;
+    for (const chunk of live.received) update = await live.rec.feedUpdate(chunk);
+    live.revisionBase += live.lastRevision;
+    live.lastRevision = 0;
     return update;
   }
 
+  async replayOnCpu(live, err) {
+    if (live.retried || !this.canRetryOnCpu(live.req)) throw err;
+    live.retried = true;
+    await this.onCpu(live.req);
+    return this.replay(live);
+  }
+
+  /** req: { modelPath, vadPath, device, language, filterSilence, removeFillers, streaming } */
+  async begin(req) {
+    this.live?.rec?.dispose();
+    const live = this.live = { req, rec: null, received: [], retried: false, revisionBase: 0, lastRevision: 0 };
+    try {
+      try {
+        await this.openLive(live);
+      } catch (err) {
+        if (!this.canRetryOnCpu(req)) throw err;
+        await this.onCpu(req);
+        await this.openLive(live);
+      }
+    } catch (err) {
+      if (this.live === live) this.live = null;
+      throw err;
+    }
+    return { streaming: live.rec.nativeStreaming, backend: this.caps.backend };
+  }
+
   async feed(pcm) {
-    if (!this.req || !this.native?.audio) throw new Error('Start the recording first.');
-    this.received.push(pcm);
+    const live = this.live;
+    if (!live) throw new Error('Start the recording first.');
+    live.received.push(pcm);
     let update;
     try {
-      update = await this.native.feedUpdate(pcm);
+      update = this.current(live) ? await live.rec.feedUpdate(pcm) : await this.replay(live);
     } catch (err) {
-      update = await this.replayOnCpu(err);
+      update = await this.replayOnCpu(live, err);
     }
-    if (update) this.lastRevision = update.revision;
-    return { revision: this.revisionBase + (update?.revision ?? this.lastRevision), preview: update?.preview ?? null };
+    if (update) live.lastRevision = update.revision;
+    return { revision: live.revisionBase + (update?.revision ?? live.lastRevision), preview: update?.preview ?? null };
   }
 
   async finish() {
-    if (!this.req || !this.native?.audio) throw new Error('Start the recording first.');
-    const req = this.req;
-    let text;
+    const live = this.live;
+    if (!live) throw new Error('Start the recording first.');
     try {
-      text = await this.native.finish();
-    } catch (err) {
-      await this.replayOnCpu(err);
-      text = await this.native.finish();
+      let text;
+      try {
+        if (!this.current(live)) await this.replay(live);
+        text = await live.rec.finish();
+      } catch (err) {
+        try {
+          await this.replayOnCpu(live, err);
+          text = await live.rec.finish();
+        } catch (again) {
+          // never the whole recording lost: the words already decoded
+          text = live.rec ? live.rec.partialText() : '';
+          if (!text) throw again;
+        }
+      }
+      return this.finalText(text, live.req);
+    } finally {
+      live.rec?.dispose();
+      if (this.live === live) this.live = null;
     }
-    this.end();
-    return this.finalText(text, req);
   }
 
   async cancel() {
-    this.end();
-    await this.native?.reset();
+    const live = this.live;
+    this.live = null;
+    live?.rec?.dispose();
   }
 
-  end() {
-    this.req = null;
-    this.received = [];
-    this.retried = false;
-  }
-
-  /** A whole recording (an audio file in the chat). */
+  /** A whole recording (a piece of an audio file in the chat); a dictation goes on meanwhile. */
   async transcribe(pcm, req) {
     if (!(pcm instanceof Float32Array) || !pcm.length) throw new Error('No audio.');
-    await this.prepare(req);
-    const run = () => this.native.transcribe(pcm, { options: this.options(req), filterSilence: !!req.filterSilence, vadPath: req.vadPath });
+    const run = async () => {
+      await this.prepare(req);
+      const rec = new Recording(this.native, { options: this.options(req), filterSilence: !!req.filterSilence, vadPath: req.vadPath, live: false });
+      try {
+        await rec.open();
+        return await rec.run(pcm);
+      } finally {
+        rec.dispose();
+      }
+    };
     let text;
     try {
       text = await run();
@@ -382,31 +480,44 @@ class SpeechWorker {
   }
 }
 
-/** Requests from the main process, one after the other. */
+/**
+ * Requests from the main process, one after the other; those of a dictation go
+ * before pieces of audio files still waiting, so a dictation waits for one piece
+ * at most.
+ */
 function attachSpeechPort(port, getWorker) {
-  let queue = Promise.resolve();
+  const lanes = { live: [], file: [] };
+  let running = false;
+  const handle = async (msg) => {
+    const { id, op } = msg;
+    try {
+      const worker = await getWorker();
+      let res;
+      if (op === 'devices') res = worker.devices();
+      else if (op === 'prepare') res = await worker.prepare(msg.req);
+      else if (op === 'begin') res = await worker.begin(msg.req);
+      else if (op === 'feed') res = await worker.feed(msg.pcm);
+      else if (op === 'finish') res = await worker.finish();
+      else if (op === 'cancel') res = await worker.cancel();
+      else if (op === 'transcribe') res = await worker.transcribe(msg.pcm, msg.req);
+      else if (op === 'unload') res = worker.unload();
+      else throw new Error('Unknown speech request');
+      port.postMessage({ id, res });
+    } catch (err) {
+      port.postMessage({ id, err: String((err && err.message) || err) });
+    }
+  };
+  const run = async () => {
+    if (running) return;
+    running = true;
+    while (lanes.live.length || lanes.file.length) await handle(lanes.live.shift() || lanes.file.shift());
+    running = false;
+  };
   port.on('message', (e) => {
     const msg = e && e.data;
     if (!msg || typeof msg !== 'object') return;
-    const { id, op } = msg;
-    queue = queue.then(async () => {
-      try {
-        const worker = await getWorker();
-        let res;
-        if (op === 'devices') res = worker.devices();
-        else if (op === 'prepare') res = await worker.prepare(msg.req);
-        else if (op === 'begin') res = await worker.begin(msg.req);
-        else if (op === 'feed') res = await worker.feed(msg.pcm);
-        else if (op === 'finish') res = await worker.finish();
-        else if (op === 'cancel') res = await worker.cancel();
-        else if (op === 'transcribe') res = await worker.transcribe(msg.pcm, msg.req);
-        else if (op === 'unload') res = worker.unload();
-        else throw new Error('Unknown speech request');
-        port.postMessage({ id, res });
-      } catch (err) {
-        port.postMessage({ id, err: String(err && err.message || err) });
-      }
-    });
+    (msg.op === 'transcribe' ? lanes.file : lanes.live).push(msg);
+    run();
   });
 }
 
@@ -415,4 +526,4 @@ if (process.parentPort) {
   attachSpeechPort(process.parentPort, async () => (worker ||= new SpeechWorker(await loadSpeechModule())));
 }
 
-module.exports = { NativeSpeech, SpeechWorker, attachSpeechPort, loadSpeechModule };
+module.exports = { NativeSpeech, Recording, SpeechWorker, attachSpeechPort, loadSpeechModule, hasSound };

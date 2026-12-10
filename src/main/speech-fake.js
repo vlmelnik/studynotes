@@ -4,6 +4,10 @@
 // shows "zzlive" words while audio comes in, and the speech filter takes loud
 // frames for speech. STUDYNOTES_SPEECH_FAKE_GPU=1 adds a graphics card,
 // STUDYNOTES_SPEECH_FAKE_GPU_FAIL=1 makes it fail at the first transcription.
+// More test switches: STUDYNOTES_SPEECH_FAKE_LOAD_MS (slow model load),
+// STUDYNOTES_SPEECH_FAKE_RUN_MS (slow decode per second of audio),
+// STUDYNOTES_SPEECH_FAKE_REPEAT=<samples> (a repetition loop above that size);
+// unit tests set the same through `hooks`.
 
 const path = require('path');
 const catalog = require('./speech-catalog.json');
@@ -13,6 +17,19 @@ const CPU = { name: 'CPU', description: 'Fake CPU', kind: 'cpu', deviceType: 'cp
 const GPU = { name: 'Vulkan0', description: 'Fake GPU', kind: 'vulkan', deviceType: 'gpu', deviceId: '0' };
 
 const seconds = (n) => (n / 16000).toFixed(1);
+const num = (v) => (v === undefined || v === '' ? null : Number(v));
+const hooks = {};
+const hook = (name, env) => (name in hooks ? hooks[name] : num(process.env[env]));
+const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : null);
+
+// the library's error classes (transcribe-cpp dist/errors.js)
+class TranscribeError extends Error {
+  constructor(message, status) { super(message); this.name = new.target.name; this.status = status; }
+}
+class InputTooLong extends TranscribeError {}
+class InputTooShort extends TranscribeError {}
+class OutputTruncated extends TranscribeError {}
+class OutputRepetition extends OutputTruncated {}
 
 class FakeVad {
   constructor() { this.frames = 0; this.rest = new Float32Array(0); }
@@ -51,7 +68,11 @@ class FakeModel {
     this.backend = opts?.device ? opts.device.name : opts?.backend === 'cpu' || !gpu() ? 'CPU' : 'Vulkan0';
     this.failing = this.backend !== 'CPU' && process.env.STUDYNOTES_SPEECH_FAKE_GPU_FAIL === '1';
   }
-  static async load(file, opts) { return new FakeModel(file, opts); }
+  static async load(file, opts) {
+    const ms = hook('loadMs', 'STUDYNOTES_SPEECH_FAKE_LOAD_MS');
+    if (ms && !/silero/i.test(file)) await delay(ms);
+    return new FakeModel(file, opts);
+  }
   supports(feature) { return feature === 'long_form' ? !this.streaming : false; }
   createVadSession() { return new FakeVad(); }
   createSession() {
@@ -59,6 +80,13 @@ class FakeModel {
     return {
       async run(pcm, opts) {
         if (model.failing) throw new Error('Fake GPU failure');
+        if (hooks.failRun?.(pcm, model)) throw new Error('Fake decode failure');
+        const ms = hook('runMs', 'STUDYNOTES_SPEECH_FAKE_RUN_MS');
+        if (ms) await delay(ms * pcm.length / 16000);
+        const above = hook('repeatAbove', 'STUDYNOTES_SPEECH_FAKE_REPEAT');
+        if (above != null && pcm.length > above) {
+          throw Object.assign(new OutputRepetition('run stopped: output began repeating'), { partialResult: { text: 'partial words', truncated: true } });
+        }
         return { text: `fake transcript ${seconds(pcm.length)} s${opts?.language ? ` ${opts.language}` : ''} ${model.backend}.` };
       },
       async stream() {
@@ -69,7 +97,10 @@ class FakeModel {
             heard += pcm.length; feeds++;
             return { committedChanged: true, tentativeChanged: true };
           },
-          async finalize() { done = true; return {}; },
+          async finalize() {
+            if (hooks.failFinalize?.()) throw new Error('Fake decode failure');
+            done = true; return {};
+          },
           get text() {
             return done ? { full: `fake streamed ${seconds(heard)} s ${model.backend}.`, committed: '', tentative: '' }
               : { full: '', committed: `zzlive ${feeds}`, tentative: 'zzmore' };
@@ -84,6 +115,8 @@ class FakeModel {
 }
 
 module.exports = {
+  hooks,
+  TranscribeError, InputTooLong, InputTooShort, OutputTruncated, OutputRepetition,
   TranscribeModel: FakeModel,
   getAvailableBackends: () => (gpu() ? [GPU, CPU] : [CPU]),
   artifactDir: () => __dirname,

@@ -4,12 +4,24 @@
 // it has been idle for the "unload" time (frees the model, often hundreds of
 // MB) and starts again on the next request. On the processor alone ("CPU")
 // it starts without the graphics drivers; a process that crashed on "Auto"
-// is started that way too, once.
+// is started that way too, once. A model that does not load in time, or a
+// text that does not come, ends the process with a clear error.
 
 const path = require('path');
 
+// ms: loading a model (also its first use on the graphics card), the text at the
+// end of a dictation (up to 5 minutes of audio on a slow processor), one piece of
+// an audio file (30 s of audio)
+const TIMEOUTS = { load: 2 * 60 * 1000, finish: 3 * 60 * 1000, piece: 2 * 60 * 1000 };
+const TIMEOUT_TEXT = {
+  load: 'Loading the speech model took too long. Try again, or choose the processor in Settings → Add-ons → Speech to text.',
+  finish: 'Speech recognition took too long for this recording.',
+  piece: 'Speech recognition took too long for this recording.',
+};
+
 class SpeechClient {
-  constructor({ fork, idleMs = 15 * 60 * 1000, env = process.env } = {}) {
+  constructor({ fork, idleMs = 15 * 60 * 1000, env = process.env, timeouts = {} } = {}) {
+    this.timeouts = { ...TIMEOUTS, ...timeouts };
     this.idleMs = idleMs;
     this.env = env;
     this.timer = null;
@@ -77,13 +89,25 @@ class SpeechClient {
     if (this.timer.unref) this.timer.unref();
   }
 
-  call(msg, device) {
+  // limit: a key of TIMEOUTS – a request without an answer by then ends the process
+  call(msg, device, limit) {
     clearTimeout(this.timer);
     let proc;
     try { proc = this.ensure(device); } catch (err) { return Promise.reject(err); }
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
-      this.wait.set(id, { proc, resolve, reject });
+      let timer = null;
+      const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
+      this.wait.set(id, { proc, resolve: done(resolve), reject: done(reject) });
+      if (limit) {
+        timer = setTimeout(() => {
+          if (!this.wait.has(id)) return;
+          this.wait.delete(id);
+          reject(new Error(TIMEOUT_TEXT[limit]));
+          if (this.proc === proc) this.stop();
+        }, this.timeouts[limit]);
+        if (timer.unref) timer.unref();
+      }
       try {
         proc.postMessage({ id, ...msg });
       } catch (err) {
@@ -97,14 +121,14 @@ class SpeechClient {
   /** Graphics cards the engine can use: [{ name, kind }]. */
   devices() { return this.call({ op: 'devices' }); }
 
-  prepare(req) { return this.call({ op: 'prepare', req }, req.device); }
+  prepare(req) { return this.call({ op: 'prepare', req }, req.device, 'load'); }
 
   /** A recording starts: → { streaming, backend }. */
   async begin(req) {
     this.streaming = true;
     this.device = req.device;
     try {
-      return await this.call({ op: 'begin', req }, req.device);
+      return await this.call({ op: 'begin', req }, req.device, 'load');
     } catch (err) {
       this.streaming = false;
       this._idle();
@@ -122,7 +146,7 @@ class SpeechClient {
   async finish() {
     if (!this.streaming || !this.proc) throw new Error('The recording was stopped.');
     try {
-      return await this.call({ op: 'finish' }, this.device);
+      return await this.call({ op: 'finish' }, this.device, 'finish');
     } finally {
       this.streaming = false;
       this._idle();
@@ -146,7 +170,7 @@ class SpeechClient {
     }
   }
 
-  transcribe(pcm, req) { return this.call({ op: 'transcribe', pcm: trim(pcm), req }, req.device); }
+  transcribe(pcm, req) { return this.call({ op: 'transcribe', pcm: trim(pcm), req }, req.device, 'piece'); }
 
   /** Frees the model now (Settings → Unload now). */
   unload() {

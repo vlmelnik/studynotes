@@ -164,3 +164,34 @@ test('speech-proc: cancel throws the recording away; a hung process is ended', a
   assert.ok(!spawned[1].parent.killed);
   client.stop();
 });
+
+test('speech-proc: a model that does not load in time, or a final text that does not come, ends the process with a clear error', async () => {
+  const hung = () => new Promise(() => {});
+  const { fork, spawned } = makeHarness((n) => (n === 0 ? { begin: hung, prepare: hung } : n === 1 ? { begin: async () => ({ streaming: false }), finish: hung } : new SpeechWorker(fake)));
+  const client = new SpeechClient({ fork, timeouts: { load: 60, finish: 60, piece: 60 } });
+  await assert.rejects(client.begin(req()), /took too long/);
+  assert.ok(spawned[0].parent.killed);
+  await client.begin(req());
+  await assert.rejects(client.finish(), /took too long/);
+  assert.ok(spawned[1].parent.killed);
+  assert.match(await client.transcribe(tone(1), req()), /^fake transcript/);
+  client.stop();
+});
+
+test('speech-proc: a dictation goes before audio-file pieces waiting in the engine', async () => {
+  const order = [];
+  const slow = () => new Promise((r) => setTimeout(r, 20));
+  const { fork } = makeHarness(() => ({
+    transcribe: async (pcm) => { order.push(`piece ${pcm.length}`); await slow(); return 'x'; },
+    begin: async () => { order.push('begin'); return { streaming: false }; },
+    feed: async () => { order.push('feed'); return null; },
+  }));
+  const client = new SpeechClient({ fork });
+  const a = client.transcribe(new Float32Array(1), req());
+  const b = client.transcribe(new Float32Array(2), req());
+  await settle();
+  // (both sent while the first piece is decoded)
+  await Promise.all([client.begin(req()), client.feed(tone(0.1)), a, b]);
+  assert.deepStrictEqual(order, ['piece 1', 'begin', 'feed', 'piece 2']);
+  client.stop();
+});

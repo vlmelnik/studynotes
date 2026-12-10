@@ -10,6 +10,7 @@ import { speechSettings, downloadModel } from './speech.js';
 import sm from '../shared/speech-models.js';
 
 const RATE = 16000;
+const FLUSH_MS = 350; // after the stop, one more buffer of audio (4096 samples, 256 ms): the end of the last word
 
 class Dictation {
   constructor() {
@@ -19,17 +20,18 @@ class Dictation {
     });
   }
 
-  get on() { return !!this.session?.on; }
+  // recording or still starting (a click then stops it); not while the text is being made
+  get on() { return !!this.session && !this.session.stopping; }
 
   // onLive(text): where the words still being spoken show; '' removes them.
   async start({ settings, pro, onText, onLive, onState = () => {} }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
-    const session = this.session = { cfg, onText, onLive, onState, pending: [], heard: 0, revision: -1, inflight: null };
+    const session = this.session = { cfg, onText, onLive, onState, pending: [], heard: 0, revision: -1, inflight: null, id: null };
     try {
       session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      if (session.discard) throw new Error('stopped');
+      if (session.stopping) throw new Error('stopped');
       session.ctx = new AudioContext({ sampleRate: RATE });
       const src = session.ctx.createMediaStreamSource(session.stream);
       // (ScriptProcessor: no worklet file to load under the app's content policy)
@@ -37,25 +39,34 @@ class Dictation {
       proc.onaudioprocess = (e) => this.audio(session, new Float32Array(e.inputBuffer.getChannelData(0)));
       src.connect(proc);
       proc.connect(session.ctx.destination);
-      // the model loads while the first words are already recorded
-      session.began = window.api.speechBegin({});
-      const r = await session.began;
-      if (session.discard) throw new Error('stopped');
-      session.live = !!(r && r.streaming && onLive);
     } catch (err) {
       await this.release(session);
-      if (session.began) window.api.speechCancel().catch(() => {});
-      if (session.discard) return false;
+      if (this.session === session) this.session = null;
+      if (session.stopping) return false;
       throw err;
     }
-    session.on = true;
+    session.recording = true;
     onState({ on: true });
-    this.pump(session);
+    // the model loads while the first words are already recorded; a click meanwhile stops
+    session.ready = window.api.speechBegin({}).then((r) => {
+      session.id = r.session;
+      session.live = !!(r.streaming && onLive);
+      if (session.discard) { window.api.speechCancel(r.session).catch(() => {}); return false; }
+      this.pump(session);
+      return true;
+    }, (err) => {
+      session.failed = err;
+      if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      this.stop({ discard: true });
+      return false;
+    });
     return true;
   }
 
   audio(session, frame) {
-    if (session.stopping || session.discard) return;
+    if (session.discard) return;
+    if (session.flush) { session.pending.push(frame); session.flush(); return; }
+    if (session.stopping) return;
     session.pending.push(frame);
     session.heard += frame.length;
     let sum = 0;
@@ -67,26 +78,34 @@ class Dictation {
       this.stop();
       return;
     }
-    if (session.on) this.pump(session);
+    this.pump(session);
   }
 
   // one request at a time; what came meanwhile goes along with the next
   pump(session) {
-    if (session.inflight || !session.pending.length || session.failed) return session.inflight;
+    if (session.inflight || !session.pending.length || session.failed || session.taken || session.id == null || session.discard) return session.inflight;
     const parts = session.pending;
     session.pending = [];
     const pcm = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const p of parts) { pcm.set(p, at); at += p.length; }
-    session.inflight = window.api.speechFeed(pcm).then((u) => {
-      if (session.discard || !session.live || !u || u.revision <= session.revision) return;
+    session.inflight = window.api.speechFeed(session.id, pcm).then((u) => {
+      if (session.discard || !u) return;
+      if (u.ended) {
+        // another window started a dictation: this one ends with what was said here
+        session.taken = u.message || tr('Dictation went on in another window; the text said here so far is inserted.');
+        toast(session.taken, { timeout: 6000 });
+        this.stop();
+        return;
+      }
+      if (!session.live || u.revision <= session.revision) return;
       session.revision = u.revision;
       if (u.preview) session.onLive(sm.previewText(u.preview));
     }, (err) => {
       if (session.discard) return;
       session.failed = err;
       toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
-      this.stop({ discard: true });
+      this.stop(); // the words already recognised still come
     }).finally(() => {
       session.inflight = null;
       if (!session.stopping) this.pump(session);
@@ -94,38 +113,49 @@ class Dictation {
     return session.inflight;
   }
 
+  // the microphone and the audio context
   async release(session) {
     if (session.proc) { session.proc.onaudioprocess = null; try { session.proc.disconnect(); } catch { /* gone */ } }
     for (const track of session.stream?.getTracks() || []) track.stop();
     await session.ctx?.close().catch(() => {});
-    if (this.session === session) this.session = null;
+    session.proc = session.ctx = null;
   }
 
   async stop({ discard = false } = {}) {
     const session = this.session;
-    if (!session || session.stopping) return;
-    session.stopping = true;
+    if (!session) return;
     if (discard) session.discard = true;
-    if (!session.on) { session.discard = true; return; } // still starting: start() ends it
-    session.on = false;
-    if (session.proc) session.proc.onaudioprocess = null;
+    if (session.stopping) return;
+    session.stopping = true;
+    if (!session.recording) return; // still asking for the microphone: start() ends it
+    session.recording = false;
+    // the last buffer of audio, then the microphone is free at once
+    if (!session.discard) await new Promise((r) => { session.flush = r; setTimeout(r, FLUSH_MS); });
+    session.flush = null;
+    await this.release(session);
+    session.onState({ on: false, busy: !session.discard });
     let text = '';
     try {
-      if (!session.discard) {
-        session.onState({ busy: true });
+      if (session.discard) {
+        if (session.id != null) await window.api.speechCancel(session.id).catch(() => {});
+      } else if (await session.ready) {
+        // (the model may still be loading: the main process gives up after 2 minutes)
         await session.inflight;
-        session.stopping = false; // the last audio still goes
-        await this.pump(session);
-        session.stopping = true;
-        if (!session.failed && !session.discard) text = await window.api.speechFinish();
-      } else {
-        await window.api.speechCancel().catch(() => {});
+        while (session.pending.length && !session.failed && !session.taken && !session.discard) await this.pump(session);
+        if (!session.discard) {
+          const r = await window.api.speechFinish(session.id);
+          text = r?.text || '';
+          if (r?.ended && !session.taken) toast(tr('Dictation went on in another window; the text said here so far is inserted.'), { timeout: 6000 });
+        } else {
+          await window.api.speechCancel(session.id).catch(() => {});
+        }
       }
     } catch (err) {
       toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      if (session.id != null) window.api.speechCancel(session.id).catch(() => {});
     } finally {
       if (session.live) session.onLive('');
-      await this.release(session);
+      if (this.session === session) this.session = null;
       session.onState({ on: false, busy: false });
     }
     text = String(text || '').trim();
@@ -145,8 +175,8 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
   const btn = h('button', { class: `${className} mic-btn`, title: tr('Dictate (speech to text)'), 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the caret where it is
   btn.addEventListener('click', async () => {
-    if (dictation.on) { await dictation.stop(); return; }
-    if (dictation.session) return; // still starting
+    // a click while recording or still starting stops; while the text is being made it waits
+    if (dictation.session) { if (dictation.on) await dictation.stop(); return; }
     if (!app.needPro('dictation')) return;
     const ok = await setup(app, btn);
     if (!ok) return;

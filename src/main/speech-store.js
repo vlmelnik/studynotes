@@ -32,8 +32,13 @@ class SpeechStore {
    * dir: where StudyNotes keeps its models; home, appData: the user's folders
    * (for copies other apps keep); fetch: net.fetch in the app.
    */
-  constructor({ dir, catalog, home, appData, fetch: fetchFn, oldDir }) {
+  // vadTimeoutMs / vadRetryMs: the speech filter fetched when a recording starts is
+  // given up after 15 s and not tried again for 10 minutes (as T3 Code does)
+  constructor({ dir, catalog, home, appData, fetch: fetchFn, oldDir, vadTimeoutMs = 15000, vadRetryMs = 10 * 60 * 1000 }) {
     this.dir = dir;
+    this.vadTimeoutMs = vadTimeoutMs;
+    this.vadRetryMs = vadRetryMs;
+    this.vadRetryAt = 0;
     this.models = catalog.models;
     this.home = home;
     this.appData = appData;
@@ -165,12 +170,15 @@ class SpeechStore {
     return Promise.all(this.models.map(async (m) => {
       const ready = await this.isReady(m);
       const op = this.op?.id === m.id ? this.op : null;
+      // the bytes of a download that was cancelled or failed (deletable in Settings)
+      const partial = !op && !ready ? (await this.stat(`${this.ownFile(m)}.part`))?.size || 0 : 0;
       return {
         id: m.id, name: m.name, description: m.description, size: m.size, license: m.license,
         languages: m.languages, benchmark: m.benchmark, recommended: m.recommended,
         supportsStreaming: m.supportsStreaming, supportsLanguageDetection: m.supportsLanguageDetection, supportsTranslation: m.supportsTranslation,
         state: op ? (op.verifying ? 'verifying' : 'downloading') : ready ? 'installed' : 'downloadable',
         ...(op ? { downloaded: op.downloaded } : {}),
+        ...(partial ? { partial } : {}),
         ...(ready ? { linkedFrom: await this.linkedFrom(m) } : {}),
         active: ready && m.id === selectedId,
       };
@@ -276,8 +284,19 @@ class SpeechStore {
   /** The speech filter's file, fetched now if it is missing (null when that fails). */
   async vadPath() {
     const have = await this.installedPath(SILERO_VAD);
-    if (have || this.op) return have;
-    try { return await this.downloadFile(SILERO_VAD); } catch { return null; }
+    if (have || this.op || Date.now() < this.vadRetryAt) return have;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error('The speech filter download took too long.')), this.vadTimeoutMs);
+    try {
+      const file = await this.downloadFile(SILERO_VAD, { signal: abort.signal });
+      this.vadRetryAt = 0;
+      return file;
+    } catch {
+      this.vadRetryAt = Date.now() + this.vadRetryMs;
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Removes StudyNotes' own file; for a copy elsewhere only the note of its path. */

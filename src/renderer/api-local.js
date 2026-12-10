@@ -1056,6 +1056,7 @@ export async function createLocalApi({
     speechFinish: () => notSupported('speechFinish'),
     speechCancel: async () => {},
     speechTranscribe: () => notSupported('speechTranscribe'),
+    speechTranscribeCancel: async () => {},
     onSpeechProgress: noopListener,
     stickerPack: () => notSupported('stickerPack'),
     stickerPicture: () => notSupported('stickerPicture'),

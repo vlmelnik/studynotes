@@ -688,6 +688,13 @@ const words = {
   'Listening… click the microphone again to stop.': 'Слушаю… нажмите микрофон ещё раз, чтобы остановить.',
   'Dictate (speech to text)': 'Диктовать (речь в текст)',
   'Dictate': 'Диктовать',
+  // speech to text (transcribe.cpp models, settings, dictation)
+  'Delete the part already downloaded': 'Удалить уже скачанную часть',
+  'Delete partial download': 'Удалить незаконченную загрузку',
+  'Dictation went on in another window; the text said here so far is inserted.': 'Диктовка продолжилась в другом окне; сказанное здесь до этого вставлено.',
+  'Loading the speech model took too long. Try again, or choose the processor in Settings → Add-ons → Speech to text.': 'Речевая модель загружалась слишком долго. Попробуйте ещё раз или выберите процессор в Настройки → Дополнения → Речь в текст.',
+  'Speech recognition took too long for this recording.': 'Распознавание этой записи заняло слишком много времени.',
+  'There is no dictation running.': 'Диктовка сейчас не идёт.',
 };
 
 // Texts with numbers / names. [regex, replacement or function]

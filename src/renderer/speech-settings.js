@@ -20,7 +20,17 @@ const decimal = (n) => (Math.round(n * 100) / 100).toString();
 /** → { state: the line under the add-on's name, settings: its controls } */
 export function speechPanel(app) {
   const s = app.settings;
-  const sp = () => (s.speech = speechSettings(s));
+  // settings.speech, completed in place: other code (the add-on switch, the first
+  // download) keeps and changes the same object, so nothing is lost when saving
+  const sp = () => {
+    const full = speechSettings(s);
+    if (!s.speech || typeof s.speech !== 'object') s.speech = full;
+    else {
+      for (const k of Object.keys(s.speech)) if (!(k in full)) delete s.speech[k];
+      Object.assign(s.speech, full);
+    }
+    return s.speech;
+  };
   const save = () => app.saveSettings();
   // a choice the main process acts on (model, device) is saved at once
   const saveNow = () => Promise.resolve(app.saveSettings.flush ? app.saveSettings.flush() : app.saveSettings()).catch(() => {});
@@ -102,7 +112,12 @@ export function speechPanel(app) {
         if (sp().modelId === m.id) { sp().modelId = null; await saveNow(); }
         refresh();
       },
-    }, m.linkedFrom ? 'Stop using' : 'Delete') : null;
+    }, m.linkedFrom ? 'Stop using' : 'Delete')
+      // what a cancelled or failed download left
+      : m.partial && !busy ? h('button', { class: 'btn ghost small', title: tr('Delete the part already downloaded'), onclick: async () => {
+        try { await window.api.speechRemove(m.id); } catch (err) { toast(String(err.message || err), { error: true }); }
+        refresh();
+      } }, 'Delete partial download') : null;
     return h('div', { class: `sp-model${m.active ? ' active' : ''}`, role: 'listitem', 'data-model': m.id },
       h('div', { class: 'sp-model-main' },
         h('div', { class: 'sp-model-head' }, h('b', { class: 'no-i18n' }, m.name),
@@ -235,5 +250,9 @@ export function speechPanel(app) {
     advanced, old,
   ];
   refresh();
-  return { state, refresh, settings: controls };
+  return {
+    state, refresh, settings: controls,
+    enabled: () => !!sp().enabled,
+    setEnabled: (v) => { sp().enabled = !!v; save(); },
+  };
 }

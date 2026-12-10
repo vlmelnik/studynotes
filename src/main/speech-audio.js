@@ -161,4 +161,27 @@ function createSpeechAudio({ frameSamples: frame, filterSilence, nativeStreaming
   };
 }
 
-module.exports = { createSpeechAudio, RATE };
+/**
+ * An audio file of the chat in pieces of at most `pieceSeconds`, each cut at the
+ * quietest 100 ms of its last `searchSeconds` (a pause between words), so a
+ * dictation started meanwhile waits for one piece at most. → [[start, end]].
+ */
+function splitAudio(pcm, { pieceSeconds = 20, searchSeconds = 4 } = {}) {
+  const piece = Math.round(pieceSeconds * RATE), search = Math.round(searchSeconds * RATE), win = RATE / 10, hop = win / 4;
+  const out = [];
+  let start = 0;
+  while (pcm.length - start > piece) {
+    let cut = start + piece, best = Infinity;
+    for (let at = start + piece - win; at >= start + piece - search; at -= hop) {
+      let sum = 0;
+      for (let i = at; i < at + win; i++) sum += pcm[i] * pcm[i];
+      if (sum < best) { best = sum; cut = at + win / 2; }
+    }
+    out.push([start, cut]);
+    start = cut;
+  }
+  out.push([start, pcm.length]);
+  return out;
+}
+
+module.exports = { createSpeechAudio, splitAudio, RATE };

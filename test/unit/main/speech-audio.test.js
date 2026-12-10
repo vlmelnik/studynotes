@@ -70,3 +70,21 @@ test('scores out of order or out of range are refused', () => {
   assert.throws(() => audio.score(1, [0.5]));
   assert.throws(() => audio.score(0, [1.5]));
 });
+
+const { splitAudio } = require('../../../src/main/speech-audio');
+test('a long audio file is cut into pieces at its quietest moments, covering every sample', () => {
+  const sr = 16000;
+  // 95 s of "speech" with a short pause at 28.5 s and 57 s
+  const pcm = Float32Array.from({ length: 95 * sr }, (_, i) => {
+    const t = i / sr;
+    return (Math.abs(t - 28.5) < 0.15 || Math.abs(t - 57) < 0.15) ? 0 : 0.3 * Math.sin(i / 5);
+  });
+  const pieces = splitAudio(pcm, { pieceSeconds: 30, searchSeconds: 5 });
+  assert.strictEqual(pieces[0][0], 0);
+  assert.strictEqual(pieces.at(-1)[1], pcm.length);
+  for (let i = 1; i < pieces.length; i++) assert.strictEqual(pieces[i][0], pieces[i - 1][1]);
+  assert.ok(pieces.every(([a, b]) => b - a <= 30 * sr), JSON.stringify(pieces));
+  assert.ok(Math.abs(pieces[0][1] / sr - 28.5) < 0.2, String(pieces[0][1] / sr));
+  assert.ok(Math.abs(pieces[1][1] / sr - 57) < 0.2, String(pieces[1][1] / sr));
+  assert.deepStrictEqual(splitAudio(new Float32Array(sr * 10)), [[0, sr * 10]]);
+});

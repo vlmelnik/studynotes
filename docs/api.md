@@ -197,12 +197,13 @@ Each method registers a listener and returns nothing. They are plain
 | `speechOldModels` | – | `{ bytes }` | Size of the speech models older versions downloaded (Whisper). | desktop-only |
 | `speechRemoveOldModels` | – | – | Deletes them. | desktop-only |
 | `speechUnload` | – | `true` if unloaded, `false` while in use | Frees the memory of the loaded model. | desktop-only |
-| `speechBegin` | `{ raw }` | `{ streaming }` | Starts a dictation with Pro; `streaming` says whether the model shows text while speaking. `raw` keeps filler words. | desktop-only |
-| `speechFeed` | `Float32Array` (16 kHz mono) | `{ committed, tentative }` or `null` | Adds audio to the dictation; streaming models answer with the text so far. | desktop-only |
-| `speechFinish` | – | text | Ends the dictation and returns its text. | desktop-only |
-| `speechCancel` | – | – | Ends the dictation without text. | desktop-only |
-| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ raw }` | `{ text, language }` | Transcribes a recording on this computer with Pro (transcribe.cpp, on the graphics card when there is one). `language` is the fixed language, or `null` for automatic. | needed |
-| `onSpeechProgress` | `(id, bytes, verifying)` | – | Download progress. | desktop-only |
+| `speechBegin` | `{ raw }` | `{ session, streaming }` | Starts a dictation with Pro; `streaming` says whether the model shows text while speaking. `raw` keeps filler words. A dictation in another window ends with its text so far. | desktop-only |
+| `speechFeed` | `session`, `Float32Array` (16 kHz mono) | `{ revision, preview: { committed, tentative } }`, or `{ ended, message }` when another window took over | Adds audio to the dictation; streaming models answer with the text so far. | desktop-only |
+| `speechFinish` | `session` | `{ text, ended? }` | Ends the dictation and returns its text (for one another window took over: the text heard before). | desktop-only |
+| `speechCancel` | `session` | – | Ends the dictation without text. | desktop-only |
+| `speechTranscribe` | `Float32Array` (16 kHz mono), `{ raw, job }` | `{ text, language }` or `{ cancelled: true }` | Transcribes a recording on this computer with Pro (transcribe.cpp, on the graphics card when there is one), in pieces of about 30 s so a dictation can go first; progress through `onSpeechProgress(job, fraction)`. `language` is the fixed language, or `null` for automatic. | needed |
+| `speechTranscribeCancel` | `job` | – | Stops the transcription of a recording at its next piece (the file was removed from the chat). | desktop-only |
+| `onSpeechProgress` | `(id, bytes or fraction, verifying)` | – | Download progress (bytes) and transcription progress (fraction of the recording). | desktop-only |
 | `stickerPack` | link or name | `{ name, title, stickers: [{ file, emoji, kind, w, h }] }` | A Telegram sticker pack through the StudyNotes worker; kept in userData/stickers. | needed |
 | `stickerPicture` | file id | `{ bytes, mime }` | One sticker picture (kept after the first download). | needed |
 | `stickerRemove` | name | – | Forgets a kept pack. | needed |

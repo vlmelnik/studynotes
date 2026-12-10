@@ -1101,19 +1101,24 @@ handle('speech:link', (source) => speechStoreInst().link(source));
 handle('speech:oldModels', () => speechStoreInst().oldModels());
 handle('speech:removeOldModels', () => speechStoreInst().removeOldModels());
 handle('speech:unload', () => speechClient?.unload() ?? true);
-handle('speech:begin', async (opts) => {
-  const req = await speechRequest(opts);
-  const client = speechClientInst();
-  if (client.streaming) await client.cancel(); // the newest recording wins
-  return client.begin(req);
+// dictations of all windows (session ids) and audio files of the chat in pieces
+const { SpeechService } = require('./speech-service');
+let speechService = null;
+const speechServiceInst = () => (speechService ||= new SpeechService({ client: speechClientInst(), request: speechRequest }));
+// the engine's own messages (time limits) in the app language
+const speechTr = (p) => p.catch((err) => { throw new Error(tr(String((err && err.message) || err))); });
+handle('speech:begin', (opts) => speechTr(speechServiceInst().begin(opts)));
+handle('speech:feed', async (session, pcm) => {
+  const r = await speechServiceInst().feed(session, pcm);
+  return r && r.ended ? { ...r, message: tr(r.message) } : r;
 });
-handle('speech:feed', (pcm) => speechClientInst().feed(pcm));
-handle('speech:finish', () => speechClientInst().finish());
-handle('speech:cancel', () => speechClient?.cancel());
-handle('speech:transcribe', async (pcm, opts) => {
-  const req = await speechRequest(opts);
-  return { text: await speechClientInst().transcribe(pcm, req), language: req.language === 'auto' ? null : req.language };
-});
+handle('speech:finish', (session) => speechTr(speechServiceInst().finish(session)));
+handle('speech:cancel', (session) => speechServiceInst().cancel(session));
+handle('speech:transcribe', (pcm, opts = {}) => speechTr(speechServiceInst().transcribeFile(pcm, opts, {
+  job: opts.job,
+  progress: (f) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && opts.job) w.webContents.send('speech:progress', opts.job, f, false); },
+})));
+handle('speech:transcribeCancel', (job) => speechServiceInst().cancelFile(job));
 app.on('will-quit', () => { speechClient?.stop(); speechStore?.cancel(); });
 // Telegram sticker packs (src/main/stickers.js)
 const { Stickers } = require('./stickers');

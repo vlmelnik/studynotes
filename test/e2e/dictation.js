@@ -23,15 +23,24 @@ function onDisk(dir) {
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-dict-'));
   wav(path.join(tmp, 'voice.wav'));
+  wav(path.join(tmp, 'lecture.wav'), 80, 1); // 81 s: three pieces
   const { app, win, ed } = await launch({
-    tmp, env: { STUDYNOTES_SPEECH_FAKE: '1' },
+    // slow like a real model: 1.2 s to load, 0.3 s per second of audio
+    tmp, env: { STUDYNOTES_SPEECH_FAKE: '1', STUDYNOTES_SPEECH_FAKE_LOAD_MS: '1200', STUDYNOTES_SPEECH_FAKE_RUN_MS: '300' },
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${path.join(tmp, 'voice.wav')}`],
   });
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
   await ed(async () => { const r = await window.api.createNotebook('', { title: 'Dictation', paper: 'lined', pageCount: 1 }); await window.__app.openNotebook(r); });
   await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
+  // the microphone's tracks, to see when they are released
+  await ed(() => {
+    window.__tracks = [];
+    const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => { const st = await get(c); window.__tracks.push(...st.getTracks()); return st; };
+  });
+  const micFree = () => ed(() => window.__tracks.length > 0 && window.__tracks.every((t) => t.readyState === 'ended'));
   const mic = win.locator('.tb-right .mic-btn');
-  const texts = () => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id).texts.map((t) => ({ y: t.y, text: t.text })); });
+  const texts =() => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id).texts.map((t) => ({ y: t.y, text: t.text })); });
   const stop = async (btn = mic) => {
     await btn.click();
     await win.waitForFunction(() => !document.querySelector('.mic-btn.on') && !document.querySelector('.mic-btn.busy'), null, { timeout: 15000 });
@@ -50,7 +59,11 @@ function onDisk(dir) {
   // ---- a model without streaming: nothing shows while speaking, the text comes at the stop ----
   await win.waitForTimeout(2500);
   check('no words while speaking with a model that does not stream', await ed(() => !document.querySelector('.dict-ghost')));
-  await stop();
+  await mic.click();
+  await win.waitForTimeout(150);
+  const atStop = { free: await micFree(), busy: await ed(() => !!document.querySelector('.tb-right .mic-btn.busy')) };
+  check('the microphone is free as soon as the user stops, while the text is still being made', atStop.free && atStop.busy, JSON.stringify(atStop));
+  await win.waitForFunction(() => !document.querySelector('.mic-btn.on') && !document.querySelector('.mic-btn.busy'), null, { timeout: 15000 });
   await win.keyboard.press('Escape');
   await win.waitForTimeout(400);
   const one = await texts();
@@ -83,6 +96,19 @@ function onDisk(dir) {
   const three = await texts();
   check('a discarded dictation inserts nothing', three.length === 2, JSON.stringify(three));
 
+  // ---- stopped while the model is still loading ----
+  await ed(() => window.api.speechUnload());
+  await ed(() => { window.__tracks = []; });
+  await mic.click();
+  await win.waitForFunction(() => window.__tracks.length > 0, null, { timeout: 10000 });
+  await win.waitForTimeout(150);
+  await mic.click();
+  await win.waitForTimeout(300);
+  const early = { free: await micFree(), on: await ed(() => !!document.querySelector('.tb-right .mic-btn.on')) };
+  check('a click while the model loads stops: the microphone is free at once', early.free && !early.on, JSON.stringify(early));
+  await win.waitForFunction(() => !document.querySelector('.mic-btn.busy'), null, { timeout: 15000 });
+  await win.keyboard.press('Escape');
+
   // ---- into the chat input ----
   await ed(() => { window.__app.settings.ai = { enabled: true, via: 'claudecode' }; });
   await win.keyboard.press('Control+j');
@@ -93,6 +119,23 @@ function onDisk(dir) {
   await win.waitForTimeout(1500);
   await stop(chatMic);
   check('the chat microphone writes into the message box', /^fake streamed [\d.]+ s cpu\.$/i.test(await win.locator('.chat-input').inputValue()), await win.locator('.chat-input').inputValue());
+
+  // ---- a long recording in the chat: a dictation goes first; removing it stops it ----
+  await ed(() => { window.__prog = []; window.api.onSpeechProgress((id, f) => window.__prog.push([id, f, Date.now()])); });
+  await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
+  await win.locator('.chat-files .chat-file-busy').waitFor({ timeout: 10000 });
+  await chatMic.click();
+  await win.waitForFunction(() => document.querySelector('.chat-mic.on'), null, { timeout: 15000 });
+  await win.waitForTimeout(1500);
+  await stop(chatMic);
+  const meanwhile = { input: await win.locator('.chat-input').inputValue(), fileBusy: await win.locator('.chat-files .chat-file-busy').count() };
+  check('a dictation during a long transcription is not kept waiting behind it', (meanwhile.input.match(/fake streamed/g) || []).length === 2 && meanwhile.fileBusy === 1, JSON.stringify(meanwhile));
+  await win.waitForFunction(() => window.__prog.some(([id]) => !/^s/.test(id)), null, { timeout: 30000 });
+  await win.locator('.chat-files .chat-file .icon-btn').click();
+  const removedAt = await ed(() => Date.now());
+  await win.waitForTimeout(12000);
+  const prog = await ed((t) => window.__prog.filter(([id]) => !/^s/.test(id)).map(([, f, at]) => [f, at > t]), removedAt);
+  check('removing the recording stops its transcription', prog.length > 0 && !prog.some(([f]) => f === 1) && prog.filter(([, after]) => after).length <= 1, JSON.stringify(prog));
 
   // ---- Settings → Add-ons → Speech to text ----
   await ed(() => window.__app.showSettings('addons'));
@@ -119,6 +162,15 @@ function onDisk(dir) {
   await win.waitForTimeout(200);
   const english = await win.locator('.sp-model').evaluateAll((els) => els.map((e) => e.dataset.model));
   check('"All languages" also lists single-language models', english.length > 0 && english.every((id) => /moonshine/.test(id)), JSON.stringify(english));
+
+  // the add-on's switch is saved
+  const saved = async () => { await ed(() => window.__app.saveSettings.flush()); return ed(async () => (await window.api.info()).settings.speech.enabled); };
+  await win.getByRole('button', { name: '← All add-ons', exact: true }).click();
+  await card.getByRole('switch').press('Space');
+  const off = await saved();
+  await card.getByRole('switch').press('Space');
+  const on = await saved();
+  check('the add-on\'s on/off switch is saved', off === false && on === true, JSON.stringify([off, on]));
 
   await app.close();
   fs.rmSync(tmp, { recursive: true, force: true });

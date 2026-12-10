@@ -31,9 +31,20 @@ export function downloadModel(id, progress) {
   return window.api.speechDownload(id, key).finally(() => listeners.delete(key));
 }
 
-/** An audio file → { text, language } (language: null for Auto). */
-export async function transcribe(bytes, _settings, progress) {
+/** An id for a transcription (cancel it with window.api.speechTranscribeCancel). */
+export const transcriptionJob = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/**
+ * An audio file → { text, language } (language: null for Auto), or { cancelled: true }
+ * when the job was cancelled. progress(fraction) as its pieces are done.
+ */
+export async function transcribe(bytes, _settings, progress, job = transcriptionJob()) {
   const samples = await decodeAudio(bytes);
   progress?.(0);
-  return window.api.speechTranscribe(samples, {});
+  if (progress) listeners.set(job, (n) => progress(n));
+  try {
+    return await window.api.speechTranscribe(samples, { job });
+  } finally {
+    listeners.delete(job);
+  }
 }
