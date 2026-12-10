@@ -8,8 +8,9 @@ const { lineReader } = require('../shared/mcp-protocol');
 function findBin(name, configured, extraPaths) {
   const names = process.platform === 'win32' ? [name + '.exe', name + '.cmd'] : [name];
   const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  const tries = [configured, process.env[`STUDYNOTES_${name.toUpperCase()}_BIN`],
-    ...dirs.flatMap((dir) => names.map((file) => path.join(dir, file))), ...extraPaths];
+  // under test only a given program counts: a test never starts an installed CLI
+  const installed = process.env.STUDYNOTES_TEST ? [] : [...dirs.flatMap((dir) => names.map((file) => path.join(dir, file))), ...extraPaths];
+  const tries = [configured, process.env[`STUDYNOTES_${name.toUpperCase()}_BIN`], ...installed];
   return tries.filter(Boolean).find((file) => {
     try { return fs.statSync(file).isFile(); } catch { return false; }
   }) || null;

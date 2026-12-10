@@ -389,6 +389,11 @@ select.input { padding-right: 4px; }
   .pro-compare tr.pro-basic th { padding-left: 6px; }
 }
 
+/* (a laptop at 150 % scaling: stuck to the bottom they would hide half of the table) */
+@media (max-height: 600px) {
+  .pro-page .pro-controls { position: static; }
+}
+
 /* The celebration */
 .modal-backdrop.pro-backdrop { animation: none; }
 .modal.pro-window {
@@ -1263,6 +1268,26 @@ pre.notices { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size
 .chat-send:not(:disabled):hover { filter: brightness(.92); }
 :root[data-theme="dark"] .chat-send:not(:disabled):hover { filter: brightness(1.08); }
 .chat-send:disabled { opacity: .35; cursor: default; }
+/* the model picker: provider mark, model, effort (a long name gives way) */
+.chat-model { display: flex; align-items: center; gap: 5px; min-width: 0; height: 30px; margin-left: auto; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.chat-model:hover:not(:disabled), .chat-model[aria-expanded="true"] { background: var(--accent-soft); }
+.chat-model:disabled { opacity: .5; cursor: default; }
+.chat-model + .chat-send { margin-left: 4px; }
+.chat-model-ic, .chat-model-chev { display: inline-flex; flex: none; }
+.chat-model-chev { color: var(--muted); }
+.chat-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.chat-model-effort { flex: none; color: var(--muted); }
+.chat-model-effort:empty { display: none; }
+.chat-model-menu { min-width: 230px; max-width: 300px; }
+.chat-model-menu .mi-icon:not(:empty) { display: grid; }
+.chat-model-menu .mi-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-consent { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); color: var(--muted); line-height: 1.45; cursor: default; }
+.chat-consent[hidden] { display: none; }
+.chat-consent-btns { display: flex; justify-content: flex-end; gap: 6px; }
+.ai-offer { padding-top: 24px; }
+.ai-use { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ai-use .btn { display: inline-flex; align-items: center; gap: 8px; }
+.ai-use-ic { display: inline-flex; padding: 2px; border-radius: 5px; background: #fff; color: #111; }
 
 /* notes style editor */
 .notes-style { display: flex; flex-direction: column; gap: 12px; container-type: inline-size; }

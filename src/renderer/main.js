@@ -28,6 +28,7 @@ import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
 import fixMod from '../shared/dictation-fix.js';
+import { migrateAiButton } from '../shared/chat-models.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -141,6 +142,21 @@ class App {
       binding, h('div', { class: 'row wrap' }, input, activate, local, move, restore), st);
   }
 
+  // the AI button shows when switched on, or when an assistant is installed and it was not switched off
+  aiButtonOn() {
+    const ai = this.settings.ai || {};
+    return !!(ai.enabled || (!ai.buttonOff && Object.values(this.assistants || {}).some(Boolean)));
+  }
+
+  /** Which chat assistants are installed on this computer ({ claude, codex, agy }). */
+  async detectAssistants() {
+    const ai = this.settings.ai || {};
+    const found = await window.api.chatDetect({ claude: ai.ccPath, codex: ai.cxPath, agy: ai.agPath }).catch(() => null);
+    this.assistants = found || {};
+    for (const { editor } of this.editors) editor.fitToolbarButtons();
+    return this.assistants;
+  }
+
   applyProState(p) {
     const changed = this.hasPro() !== p.pro;
     this.info.pro = p;
@@ -172,6 +188,7 @@ class App {
     document.body.classList.toggle('read-only', Boolean(this.info.readOnly));
     // smoothInk: on unless turned off; the page list starts hidden on a phone-sized screen
     this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, smoothInk: true, sidebarHidden: window.innerWidth < 700, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
+    migrateAiButton(this.settings.ai);
     this.applyTheme();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
@@ -194,6 +211,7 @@ class App {
     this.saveToolState = this.saveSettings;
 
     this.editors = []; // { editor, tabEl }
+    this.detectAssistants(); // (decides whether the AI button shows)
     if (!this.info.readOnly && (!this.info.test || this.info.agreementTest) && (this.settings.agreement || 0) < AGREEMENT) {
       this.agreementPending = maybeShowAgreement(this).then(() => {
         this.agreementPending = null;
@@ -840,7 +858,7 @@ class App {
   // an API key, or a model on this computer. Keys stay in the main process.
   aiSettings() {
     const s = this.settings;
-    const ai = s.ai = { provider: '', model: '', baseUrl: '', monthlyLimit: 200, custom: '', enabled: false, ...(s.ai || {}) };
+    const ai = s.ai = { provider: '', model: '', baseUrl: '', monthlyLimit: 200, custom: '', enabled: false, buttonOff: false, ...(s.ai || {}) };
     ai.via ||= ai.provider === 'local' ? 'local' : ai.provider ? 'api' : (s.mcp ? 'claude' : 'api');
     const save = () => this.saveSettings();
     const sw = (on, onChange, label) => h('label', { class: 'switch', title: label },
@@ -933,7 +951,12 @@ class App {
     };
     // Chat with: Claude Code (Claude plan) or ChatGPT through Codex (ChatGPT plan, also Free/Plus)
     const engineSel = dropdown('Chat with', [['claude', 'Claude Code'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Gemini (Antigravity)']],
-      ai.engine, (v) => { ai.engine = v; save(); drawEngine(); ccFind(); });
+      ai.engine, (v) => {
+        ai.engine = v;
+        // chosen here, next to its note: the chat does not ask again
+        if (ai.chatOk) ai.chatOk = [...new Set([...ai.chatOk, v])];
+        save(); drawEngine(); ccFind();
+      });
     const claudeOnly = h('div', {});
     const codexOnly = h('div', {},
       h('ol', { class: 'steps' },
@@ -967,7 +990,9 @@ class App {
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
         h('input', { type: 'text', class: 'ai-base', value: ai.ccPath || '', placeholder: 'found automatically', 'aria-label': 'Claude Code path', onchange: (e) => { ai.ccPath = e.target.value.trim(); save(); } })),
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'),
-        dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']],
+        dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku'],
+          // (any other model chosen in the chat's picker)
+          ...(ai.ccModel && !['sonnet', 'opus', 'haiku'].includes(ai.ccModel) ? [[ai.ccModel, ai.ccModel]] : [])],
           ai.ccModel, (v) => { ai.ccModel = v; save(); })),
       h('small', { class: 'hint wrap ai-note' }, 'Like the Claude plugins for Obsidian: StudyNotes starts your Claude Code, which uses your Claude plan. Anthropic allows a subscription only in its own apps; whether starting Claude Code from another app is covered is not settled – you decide. Claude can only use the StudyNotes tools here, not your files or commands.'));
     drawEngine();
@@ -993,11 +1018,16 @@ class App {
       setModels([]);
       refresh();
     };
-    for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => pick(key) }, h('b', {}, title), h('small', {}, sub)));
+    for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => {
+      // the button's switch already shows "on" when an assistant is installed: choosing a way keeps it so
+      if (this.aiButtonOn()) ai.enabled = true;
+      pick(key);
+    } }, h('b', {}, title), h('small', {}, sub)));
     pick(ai.via);
     return h('div', { class: 'ai-settings' },
-      h('div', { class: 'row ai-top' }, sw(!!ai.enabled, (v) => {
+      h('div', { class: 'row ai-top' }, sw(this.aiButtonOn(), (v) => {
         ai.enabled = v;
+        ai.buttonOff = !v;
         save();
         for (const { editor } of this.editors) {
           if (!v) editor.aiPanel.close();

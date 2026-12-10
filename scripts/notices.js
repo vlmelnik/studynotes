@@ -12,6 +12,7 @@ const parts = [
   ['AndroidX libraries (appcompat, activity, coordinatorlayout, core, core-splashscreen, fragment, webkit – Android build)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://developer.android.com/jetpack/androidx'],
   ['Apache Cordova Android (org.apache.cordova:framework – bundled by Capacitor Android)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://github.com/apache/cordova-android'],
   ['Kotlin standard library and kotlinx.coroutines (kotlin-stdlib, kotlinx-coroutines-core – Android build)', 'Apache-2.0', lic('apache-2.0-LICENSE.txt'), 'https://github.com/JetBrains/kotlin, https://github.com/Kotlin/kotlinx.coroutines'],
+  ['T3 Code (the Claude and OpenAI marks in the chat model picker)', 'MIT', lic('t3code-LICENSE'), 'https://github.com/pingdotgg/t3code'],
   ['PDF.js (pdfjs-dist)', 'Apache-2.0', nm('pdfjs-dist/LICENSE'), 'https://github.com/mozilla/pdf.js'],
   ['pdf-lib', 'MIT', nm('pdf-lib/LICENSE.md'), 'https://github.com/Hopding/pdf-lib'],
   ['@pdf-lib/fontkit', 'MIT', lic('fontkit-LICENSE'), 'https://github.com/Hopding/fontkit'],

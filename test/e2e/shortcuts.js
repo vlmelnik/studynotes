@@ -92,6 +92,11 @@ const { launch } = require('./harness/app');
     await ed(() => window.__app.showSettings('shortcuts'));
     const sideways = await win.locator('.settings-pane').evaluate((el) => el.scrollWidth - el.clientWidth);
     check('the shortcuts do not scroll sideways on a narrow screen', sideways <= 0, String(sideways));
+    await win.setViewportSize({ width: 1280, height: 800 });
+    const find = win.getByRole('searchbox', { name: 'Search shortcuts' });
+    await find.fill('pen');
+    await find.press('Enter');
+    check('Enter in the search field keeps Settings open', await find.isVisible());
   } finally {
     if (app) await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });

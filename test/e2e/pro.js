@@ -128,6 +128,12 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     check('reduced motion leaves them still', await sparkle() === 'none' &&
       await proPage.evaluate((el) => el.getAnimations({ subtree: true }).length === 0));
     await win.emulateMedia({ reducedMotion: 'no-preference' });
+    // a laptop at 150 % scaling: stuck to the bottom, the buttons would hide half of the table
+    const size = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    await win.setViewportSize({ width: 853, height: 480 });
+    const footer = await proPage.locator('.pro-controls').evaluate((el) => getComputedStyle(el).position);
+    check('on a low window the Pro buttons scroll with the page', footer === 'static', footer);
+    await win.setViewportSize(size);
     await settings.locator('.settings-tab[data-key=ai]').click();
     await settings.getByRole('button', { name: 'What does it do?' }).click({ timeout: 5000 });
     check('AI settings opens the assistant topic in the guide',

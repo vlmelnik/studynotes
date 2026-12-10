@@ -47,18 +47,19 @@ class ClaudeCodeChat extends ChatRunner {
   }
 
   /**
-   * send(id, { prompt, sessionId, model, bin }, emit) runs one turn. emit(event):
+   * send(id, { prompt, sessionId, model, effort, bin }, emit) runs one turn. emit(event):
    *   { kind: 'session', sessionId }, { kind: 'text', text }, { kind: 'tool', name, input },
    *   { kind: 'done', sessionId, cost, error }
    */
-  async send(id, { prompt, sessionId, model, bin: configured, attachments }, emit) {
+  async send(id, { prompt, sessionId, model, effort, bin: configured, attachments }, emit) {
     const bin = findClaude(configured);
     if (!bin) { emit({ kind: 'done', error: 'Claude Code was not found. Install it (claude.com/claude-code), run "claude" once in a terminal and sign in, or set its path in Settings → AI assistant.' }); return; }
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', await this.mcpConfig(),
       '--append-system-prompt-file', path.join(this.dir, 'studynotes-prompt.md'),
       '--allowedTools', MCP_TOOLS.join(','), '--disallowedTools', BLOCKED.join(',')];
     if (sessionId && /^[\w-]+$/.test(sessionId)) args.push('--resume', sessionId);
-    if (model && /^[\w.-]+$/.test(model)) args.push('--model', model);
+    if (model && /^[\w.[\]-]+$/.test(model)) args.push('--model', model);
+    if (effort && /^[a-z]+$/.test(effort)) args.push('--effort', effort);
     // pictures and PDFs go as content blocks of a stream-json message (Claude sees them)
     const files = (Array.isArray(attachments) ? attachments : []).filter((a) => a && typeof a.data === 'string' && ATTACH_TYPES.has(a.mime));
     if (files.length) args.push('--input-format', 'stream-json');

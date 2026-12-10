@@ -134,7 +134,7 @@ export function shortcutTable(app, editable = false) {
 
   if (editable) {
     const none = h('p', { class: 'hint shortcut-none', role: 'status', hidden: true }, 'No matching shortcuts');
-    const search = h('input', { type: 'search', placeholder: 'Search shortcuts', 'aria-label': 'Search shortcuts', spellcheck: 'false' });
+    const search = h('input', { type: 'search', placeholder: 'Search shortcuts', 'aria-label': 'Search shortcuts', spellcheck: 'false', tabindex: '0' }); // (tabindex: Enter here does not press Done)
     // The name or the keys, in English or as shown; "ctrl e" finds Ctrl+E.
     search.addEventListener('input', () => {
       const query = search.value.trim().toLowerCase();

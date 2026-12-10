@@ -100,7 +100,7 @@ export function showMenu(items, x, y, anchor, opts = {}) {
         'aria-checked': opts.choices ? String(!!it.checked) : null,
         tabindex: opts.choices ? -1 : null,
         dataset: it.value === undefined ? null : { value: it.value },
-      }, it.icon ? h('span', { class: 'mi-icon', html: icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: `mi-label${it.literal ? ' no-i18n' : ''}`, style: it.labelStyle || {} }, it.label),
+      }, it.icon || it.iconHtml ? h('span', { class: 'mi-icon', html: it.iconHtml || icon(it.icon, 18) }) : h('span', { class: 'mi-icon' }), h('span', { class: `mi-label${it.literal ? ' no-i18n' : ''}`, style: it.labelStyle || {} }, it.label),
       it.shortcut ? h('kbd', { class: 'mi-shortcut' }, it.shortcut) : null,
       it.checked && !it.icon && opts.showCheckmark !== false ? h('span', { class: 'mi-tick', html: icon('check', 15) }) : null);
       btn.addEventListener('click', (e) => {
@@ -187,6 +187,73 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('blur', closeMenu);
 }
 
+// A menu of choices opened from a button: arrows, Enter, Escape, typing a name.
+export function choiceMenu(button, items_, { dark, search, initialKey } = {}) {
+  const menu = showMenu(items_, 0, 0, button, { dark, choices: true, keepAnchor: true, search });
+  menu.setAttribute('aria-label', button.getAttribute('aria-label'));
+  button.setAttribute('aria-expanded', 'true');
+  const origin = button.getBoundingClientRect();
+  const scroll = (e) => {
+    if (e.target instanceof Element && e.target.contains(button)) {
+      const now = button.getBoundingClientRect();
+      if (now.top === origin.top && now.left === origin.left) return;
+      if (menu.contains(document.activeElement)) button.focus({ preventScroll: true });
+      closeMenu();
+    }
+  };
+  window.addEventListener('scroll', scroll, true);
+  menu.addEventListener('menuclose', () => {
+    button.setAttribute('aria-expanded', 'false');
+    window.removeEventListener('scroll', scroll, true);
+  }, { once: true });
+  const field = menu.querySelector('.menu-search');
+  const items = () => [...menu.querySelectorAll('.menu-item:not([hidden])')];
+  const focus = (el) => {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const bounds = menu.getBoundingClientRect(), item = el.getBoundingClientRect();
+    menu.scrollTop += Math.min(0, item.top - bounds.top) + Math.max(0, item.bottom - bounds.bottom);
+  };
+  const current = items().find((el) => el.classList.contains('checked'));
+  focus(field || current || items()[0]);
+  let prefix = '', lastKey = 0;
+  const type = (key) => {
+    const now = Date.now();
+    prefix = (now - lastKey < 600 ? prefix : '') + key.toLocaleLowerCase();
+    lastKey = now;
+    const match = items().find((el) => el.textContent.trim().toLocaleLowerCase().startsWith(prefix));
+    if (match) focus(match);
+  };
+  if (initialKey?.length === 1) type(initialKey);
+  menu.choiceKey = (e) => {
+    const active = document.activeElement;
+    if (!menu.isConnected || (e.key !== 'Escape' && !menu.contains(active) && active !== button)) return false;
+    if (e.key === 'Tab') {
+      button.focus({ preventScroll: true });
+      closeMenu();
+      return false;
+    }
+    if (e.key === 'Escape') {
+      button.focus({ preventScroll: true });
+      closeMenu();
+    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      if (active === field && ['Home', 'End'].includes(e.key)) return false;
+      const list = items(), i = list.indexOf(active);
+      const next = e.key === 'Home' ? list[0] : e.key === 'End' ? list.at(-1)
+        : e.key === 'ArrowDown' ? list[i + 1] || list[0] : list[i - 1] || list.at(-1);
+      focus(next);
+    } else if (e.key === 'Enter' || (e.key === ' ' && active !== field)) {
+      (active.closest('.menu-item') || items()[0])?.click();
+    } else if (active !== field && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      type(e.key);
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  return menu;
+}
+
 let dropdownId = 0;
 // Settings choices share the app menu. Values are independent of translated labels.
 export function dropdown(label, options, value, onChange, { search, literal = (v, name) => v === name } = {}) {
@@ -210,71 +277,10 @@ export function dropdown(label, options, value, onChange, { search, literal = (v
   const open = (initialKey) => {
     const choices = options.filter(Array.isArray);
     if (!choices.length || menu?.isConnected) return;
-    menu = showMenu(options.map((it) => (Array.isArray(it)
+    menu = choiceMenu(button, options.map((it) => (Array.isArray(it)
       ? { value: it[0], label: it[1], literal: literal(it[0], it[1]), checked: it[0] === value,
         onClick: () => { if (it[0] !== value) { button.setOptions(options, it[0]); onChange(it[0]); } } }
-      : it)), 0, 0, button, { dark: true, choices: true, keepAnchor: true, search: search || (choices.length > 10 ? 'Search options' : '') });
-    menu.setAttribute('aria-label', button.getAttribute('aria-label'));
-    button.setAttribute('aria-expanded', 'true');
-    const origin = button.getBoundingClientRect();
-    const scroll = (e) => {
-      if (e.target instanceof Element && e.target.contains(button)) {
-        const now = button.getBoundingClientRect();
-        if (now.top === origin.top && now.left === origin.left) return;
-        if (menu.contains(document.activeElement)) button.focus({ preventScroll: true });
-        closeMenu();
-      }
-    };
-    window.addEventListener('scroll', scroll, true);
-    menu.addEventListener('menuclose', () => {
-      button.setAttribute('aria-expanded', 'false');
-      window.removeEventListener('scroll', scroll, true);
-    }, { once: true });
-    const field = menu.querySelector('.menu-search');
-    const items = () => [...menu.querySelectorAll('.menu-item:not([hidden])')];
-    const focus = (el) => {
-      if (!el) return;
-      el.focus({ preventScroll: true });
-      const bounds = menu.getBoundingClientRect(), item = el.getBoundingClientRect();
-      menu.scrollTop += Math.min(0, item.top - bounds.top) + Math.max(0, item.bottom - bounds.bottom);
-    };
-    const current = items().find((el) => el.classList.contains('checked'));
-    focus(field || current || items()[0]);
-    let prefix = '', lastKey = 0;
-    const type = (key) => {
-      const now = Date.now();
-      prefix = (now - lastKey < 600 ? prefix : '') + key.toLocaleLowerCase();
-      lastKey = now;
-      const match = items().find((el) => el.textContent.trim().toLocaleLowerCase().startsWith(prefix));
-      if (match) focus(match);
-    };
-    if (initialKey?.length === 1) type(initialKey);
-    menu.choiceKey = (e) => {
-      const active = document.activeElement;
-      if (!menu.isConnected || (e.key !== 'Escape' && !menu.contains(active) && active !== button)) return false;
-      if (e.key === 'Tab') {
-        button.focus({ preventScroll: true });
-        closeMenu();
-        return false;
-      }
-      if (e.key === 'Escape') {
-        button.focus({ preventScroll: true });
-        closeMenu();
-      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
-        if (active === field && ['Home', 'End'].includes(e.key)) return false;
-        const list = items(), i = list.indexOf(active);
-        const next = e.key === 'Home' ? list[0] : e.key === 'End' ? list.at(-1)
-          : e.key === 'ArrowDown' ? list[i + 1] || list[0] : list[i - 1] || list.at(-1);
-        focus(next);
-      } else if (e.key === 'Enter' || (e.key === ' ' && active !== field)) {
-        (active.closest('.menu-item') || items()[0])?.click();
-      } else if (active !== field && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        type(e.key);
-      } else return false;
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
-    };
+      : it)), { dark: true, search: search || (choices.length > 10 ? 'Search options' : ''), initialKey });
   };
   button.addEventListener('click', () => { if (menu?.isConnected) closeMenu(); else open(); });
   button.addEventListener('keydown', (e) => {
