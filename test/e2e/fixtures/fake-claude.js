@@ -20,6 +20,8 @@ function answerControl() {
     m('haiku', 'claude-haiku-t', 'Haiku T', { supportsEffort: false, supportedEffortLevels: undefined }), m('claude-paid-t', 'claude-paid-t', 'Paid T', { overflow: true }), m('claude-opus-t0', 'claude-opus-t0', 'Opus T0', { overflow: true })];
   // a plain run uses Sonnet T with high effort (as if set in the user's settings)
   let current = 'claude-sonnet-t', buf = '';
+  // its own housekeeping after the input closed
+  process.stdin.on('end', () => setTimeout(() => { if (process.env.FAKE_CLAUDE_BYE) fs.writeFileSync(process.env.FAKE_CLAUDE_BYE, 'bye'); }, 800));
   process.stdin.on('data', (chunk) => {
     buf += chunk;
     for (let i; (i = buf.indexOf('\n')) >= 0;) {
@@ -28,6 +30,8 @@ function answerControl() {
       buf = buf.slice(i + 1);
       if (msg.type !== 'control_request') continue;
       const req = msg.request;
+      // a CLI that dies halfway through the questions
+      if (process.env.FAKE_CLAUDE_DIE && req.model === 'haiku') process.exit(1);
       // like a model the plan does not include
       if (req.subtype === 'set_model' && req.model === 'claude-paid-t') {
         out({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: 'Usage credits are required for this model' } });

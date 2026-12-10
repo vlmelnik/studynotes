@@ -27,6 +27,7 @@ import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
 import fixMod from '../shared/dictation-fix.js';
+import { migrateAiButton } from '../shared/chat-models.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -186,6 +187,7 @@ class App {
     document.body.classList.toggle('read-only', Boolean(this.info.readOnly));
     // smoothInk: on unless turned off; the page list starts hidden on a phone-sized screen
     this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, smoothInk: true, sidebarHidden: window.innerWidth < 700, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
+    migrateAiButton(this.settings.ai);
     this.applyTheme();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
@@ -848,7 +850,7 @@ class App {
   // an API key, or a model on this computer. Keys stay in the main process.
   aiSettings() {
     const s = this.settings;
-    const ai = s.ai = { provider: '', model: '', baseUrl: '', monthlyLimit: 200, custom: '', enabled: false, ...(s.ai || {}) };
+    const ai = s.ai = { provider: '', model: '', baseUrl: '', monthlyLimit: 200, custom: '', enabled: false, buttonOff: false, ...(s.ai || {}) };
     ai.via ||= ai.provider === 'local' ? 'local' : ai.provider ? 'api' : (s.mcp ? 'claude' : 'api');
     const save = () => this.saveSettings();
     const sw = (on, onChange, label) => h('label', { class: 'switch', title: label },

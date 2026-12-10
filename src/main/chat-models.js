@@ -38,7 +38,8 @@ function talk(bin, args, { cwd, env, answer }) {
       const w = a && waiting.get(a.id);
       if (!w) continue;
       waiting.delete(a.id);
-      if (a.error) w.reject(new Error(a.error)); else w.resolve(a.result || {});
+      // (refused: the CLI itself said no, unlike one that stopped or never answered)
+      if (a.error) w.reject(Object.assign(new Error(a.error), { refused: true })); else w.resolve(a.result || {});
     }
   });
   const send = (message) => p.stdin.write(JSON.stringify(message) + '\n');
@@ -52,7 +53,13 @@ function talk(bin, args, { cwd, env, answer }) {
         send(message);
       });
     },
-    close() { p.stdin.end(); killTree(p); },
+    close() {
+      p.stdin.end();
+      if (gone) return;
+      // it ends by itself once the input closes, its own housekeeping undisturbed; killed only if not
+      const timer = setTimeout(() => killTree(p), 2000);
+      p.on('close', () => clearTimeout(timer));
+    },
   };
 }
 
@@ -77,7 +84,7 @@ async function askClaude(bin, cwd) {
       for (const m of models) {
         // (refused, for example a model the plan does not include: not offered)
         try { await control({ subtype: 'set_model', model: m.value }); } catch (err) {
-          if (err.message === 'no answer') throw err;
+          if (!err.refused) throw err;
           refused.add(m.value);
           continue;
         }

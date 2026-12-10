@@ -625,6 +625,7 @@ export class AiPanel {
     this.msgs.scrollTop = this.msgs.scrollHeight;
     const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     this.running = id;
+    this.unsent = id; // not handed to the main process yet
     this.updateSendBtn();
     chatHandlers.set(id, (ev) => {
       if (ev.kind === 'session') chat.sessionId = ev.sessionId;
@@ -656,12 +657,17 @@ export class AiPanel {
     // a chosen model or effort goes out as the picker shows it (checked against the CLI's list)
     let { model, effort } = this.choice(engine);
     if (model || effort) ({ model, effort } = chatSelection(this.catalogs?.[engine] || await this.loadModels(engine), model, effort).send);
+    if (!chatHandlers.has(id)) return; // stopped meanwhile
+    this.unsent = null;
     window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model, effort, bin: this.cfg[ASSISTANTS[engine].key + 'Path'] || '' });
   }
 
   stopChat() {
-    if (!this.running) return;
-    window.api.chatStop(this.running);
+    const id = this.running;
+    if (!id) return;
+    // still preparing (files, the model list): the main process knows nothing to stop
+    if (this.unsent === id) chatHandlers.get(id)?.({ kind: 'done' });
+    else window.api.chatStop(id);
   }
 
   // ---------- history (all chats, on this computer) ----------

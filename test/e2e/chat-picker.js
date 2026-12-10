@@ -133,6 +133,22 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   await choose('ChatGPT (Codex)');
   check('and ChatGPT keeps its choice', await consent.isHidden() && await shows('GPT-T Luna Low'), await buttonText());
 
+  // ---- Stop while the model list is still being read ----
+  await ed(() => {
+    const p = window.__app.active.aiPanel;
+    window.__list = { loadModels: p.loadModels, catalogs: p.catalogs };
+    p.catalogs = {};
+    p.loadModels = () => new Promise((r) => setTimeout(() => r(window.__list.catalogs.codex), 1500));
+  });
+  await win.locator('.chat-input').fill('stop me early');
+  await win.locator('.chat-input').press('Enter');
+  await win.locator('.chat-send').click();
+  await win.waitForTimeout(3000);
+  const stopped = await win.locator('.chat-msg.assistant').last().textContent();
+  check('Stop before the run starts: nothing is sent', !/model=/.test(stopped) && !(await ed(() => window.__app.active.aiPanel.running)), stopped);
+  await ed(() => Object.assign(window.__app.active.aiPanel, window.__list));
+  check('and the next message goes out', /model=gpt-t-luna effort=low/.test(await say('after stop')));
+
   // ---- narrow panel ----
   await ed(() => { window.__app.settings.aiPanelWidth = 280; window.__app.active.aiPanel.close(); window.__app.active.aiPanel.open(); });
   await shows('GPT-T Luna Low');

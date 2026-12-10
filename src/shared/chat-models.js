@@ -72,4 +72,10 @@ function chatSelection(catalog, model, effort) {
 const LABELS = { xhigh: 'Extra high' };
 const effortLabel = (e) => (e ? LABELS[e] || e[0].toUpperCase() + e.slice(1) : '');
 
-module.exports = { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel };
+/** Saved AI settings of an older version: its "off" meant no AI button, and stays so. */
+function migrateAiButton(ai) {
+  if (ai && ai.buttonOff === undefined && ai.enabled === false) ai.buttonOff = true;
+  return ai;
+}
+
+module.exports = { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton };

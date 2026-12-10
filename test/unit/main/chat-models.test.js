@@ -31,6 +31,24 @@ test('Claude Code is asked over its control protocol, without a prompt', async (
   assert.equal(c.models.find((m) => m.id === 'claude-opus-t0').effort, 'medium');
 });
 
+test('a CLI that dies halfway refused nothing: every listed model stays', async () => {
+  process.env.FAKE_CLAUDE_DIE = '1';
+  try {
+    const c = await askClaude(fake('fake-claude'), dir);
+    assert.deepEqual(c.models.map((m) => m.name), ['Opus T', 'Sonnet T', 'Haiku T', 'Paid T', 'Opus T0']);
+  } finally { delete process.env.FAKE_CLAUDE_DIE; }
+});
+
+test('a CLI is left to end by itself once its input is closed', async () => {
+  const bye = path.join(dir, 'bye.txt');
+  process.env.FAKE_CLAUDE_BYE = bye;
+  try {
+    await askClaude(fake('fake-claude'), dir);
+    for (let i = 0; i < 40 && !fs.existsSync(bye); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(fs.existsSync(bye));
+  } finally { delete process.env.FAKE_CLAUDE_BYE; }
+});
+
 test('Codex is asked through its app server', async () => {
   const c = await askCodex(fake('fake-codex'), dir);
   assert.deepEqual(c.models.map((m) => m.id), ['gpt-t-sol', 'gpt-t-luna']);

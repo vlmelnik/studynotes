@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel } = require('../../../src/shared/chat-models');
+const { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton } = require('../../../src/shared/chat-models');
 
 const EFFORTS = ['low', 'medium', 'high'];
 const claudeList = [
@@ -85,4 +85,13 @@ test('selection: a saved model the list no longer has is still sent, without a m
 
 test('effort labels', () => {
   assert.deepStrictEqual(['low', 'high', 'xhigh', 'ultra', ''].map(effortLabel), ['Low', 'High', 'Extra high', 'Ultra', '']);
+});
+
+test('an AI button switched off in an older version stays off', () => {
+  assert.equal(migrateAiButton({ enabled: false, via: 'api' }).buttonOff, true);
+  // saved on, never saved, or already saved by this version: left alone
+  assert.equal(migrateAiButton({ enabled: true }).buttonOff, undefined);
+  assert.equal(migrateAiButton({ engine: 'codex' }).buttonOff, undefined);
+  assert.equal(migrateAiButton({ enabled: false, buttonOff: false }).buttonOff, false);
+  assert.equal(migrateAiButton(undefined), undefined);
 });
