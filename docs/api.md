@@ -185,7 +185,9 @@ Each method registers a listener and returns nothing. They are plain
 | `aiModels` | `{ provider, baseUrl }` | `[model ids]` | The models the provider offers. | needed |
 | `aiRequest` | `{ provider, model, baseUrl, monthlyLimit }`, `{ system, user }` | `{ text, model, usage }` | One AI request (counted and logged without content). | needed |
 | `chatInfo` | `path` (optional) | `{ found, path, version }` | Finds the user's Claude Code (`claude`). | desktop-only |
-| `chatSend` | `id`, `{ prompt, sessionId, model, bin, attachments? }` | `true` | One chat turn with Claude Code; events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
+| `chatDetect` | `{ claude, codex, agy }` (optional paths) | `{ claude, codex, agy }` (booleans) | Which chat assistants are installed. Looks for the programs only; nothing is started. | desktop-only |
+| `chatModels` | `engine`, `path` (optional) | `{ models: [{ id, resolved, name, efforts, effort, more }], model, effort }` or `null` | The models and reasoning efforts the installed program reports, and what a plain run uses. No message is sent to a model. | desktop-only |
+| `chatSend` | `id`, `{ prompt, sessionId, model, effort, bin, attachments? }` | `true` | One chat turn with Claude Code (or the engine named in `engine`); events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
 | `speechInfo` | – | `{ models, details, languages }` | Speech-to-text models (`base`, `small`, `medium`, `large-v3-turbo`, `distil-small-en`), their metadata (`name`, `label`, `sizeMB`, `multilingual`) and languages. | desktop-only |
 | `speechStatus` | `model` | `{ downloaded, size }` | Whether a model is on this computer. | desktop-only |
 | `speechDownload` | `model`, `progressId` | status | Downloads a model once with Pro (progress through `onSpeechProgress`). | desktop-only |

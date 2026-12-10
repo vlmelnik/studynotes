@@ -35,7 +35,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   // ---- settings ----
   await ed(() => window.__app.showSettings('ai'));
   const ai = win.locator('.ai-settings');
-  await ai.getByRole('switch', { name: 'AI button in notebooks' }).press('Space');
+  check('Settings: with an assistant installed the AI button is already on', await ai.getByRole('switch', { name: 'AI button in notebooks' }).isChecked());
   await ai.getByRole('radio', { name: /Claude Code/ }).click();
   await win.locator('.mcp-line').first().waitFor();
   const found = await win.locator('.mcp-line').first().textContent();
@@ -456,7 +456,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     hEmpty >= 40 && hEmpty <= 70 && await sendBtn.isDisabled(), JSON.stringify({ hEmpty }));
 
   await win.evaluate(() => document.activeElement?.blur?.());
-  await win.locator('.chat-composer-row').click({ position: { x: 140, y: 15 } });
+  await win.locator('.chat-composer').click({ position: { x: 6, y: 6 } });
   check('clicking the empty part of the composer focuses the textarea',
     await win.evaluate(() => document.activeElement?.classList.contains('chat-input')));
 

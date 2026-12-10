@@ -2,7 +2,7 @@
 // the selected text boxes, or let the AI change them. Shows before sending
 // what goes out; the AI answers with an edit plan (src/shared/ai-plan.js)
 // that is checked and previewed, and applied as one undo step.
-import { dropdown, h, showMenu, toast } from './ui.js';
+import { choiceMenu, closeMenu, h, showMenu, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { buildContext, buildRequest, estimateTokens } from '../shared/ai-context.js';
@@ -12,6 +12,18 @@ import { escHtml } from '../shared/util.js';
 import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, transcribe } from './speech.js';
 import { micButton } from './dictation.js';
+import { providerIcon } from './provider-icons.js';
+import { chatSelection, effortLabel } from '../shared/chat-models.js';
+
+// the assistants the chat can run, and what goes where with each of them
+const ASSISTANTS = {
+  claude: { key: 'cc', name: 'Claude', title: 'Claude Code', use: 'Use Claude Code',
+    sends: 'Your messages, attached files and the notes Claude reads are sent to Anthropic through your Claude Code, on your Claude plan. Anthropic allows a subscription only in its own apps; whether starting Claude Code from another app is covered is not settled – you decide. Claude can only use the StudyNotes tools here.' },
+  codex: { key: 'cx', name: 'ChatGPT', title: 'ChatGPT (Codex)', use: 'Use ChatGPT',
+    sends: 'Your messages, attached files and the notes ChatGPT reads are sent to OpenAI through your Codex, on your ChatGPT plan. Codex runs read-only and is told to use only the StudyNotes tools, but it cannot be fully cut off from reading files on this computer.' },
+  agy: { key: 'ag', name: 'Gemini', title: 'Gemini (Antigravity)', use: 'Use Gemini',
+    sends: 'Your messages, attached files and the notes Gemini reads are sent to Google through your Antigravity, on your Google plan. Commands and changes to files are refused, but Antigravity lets Gemini read files on this computer and search the web without asking – it cannot be cut off from that.' },
+};
 
 const newChat = () => ({ id: 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), title: '', sessionId: null, messages: [] });
 
@@ -108,12 +120,20 @@ export class AiPanel {
   /** Which program the chat runs: Claude Code (default), ChatGPT's Codex or Gemini's Antigravity. */
   get engine() { return this.cfg.engine === 'codex' || this.cfg.engine === 'agy' ? this.cfg.engine : 'claude'; }
 
-  get engineName() { return { codex: 'ChatGPT', agy: 'Gemini' }[this.engine] || 'Claude'; }
+  get engineName() { return ASSISTANTS[this.engine].name; }
 
-  get engineLabel() {
-    if (this.engine === 'codex') return `ChatGPT (Codex)${this.cfg.cxModel ? ' · ' + this.cfg.cxModel : ''}`;
-    if (this.engine === 'agy') return `Gemini (Antigravity)${this.cfg.agModel ? ' · ' + this.cfg.agModel : ''}`;
-    return `Claude Code${this.cfg.ccModel ? ' · ' + this.cfg.ccModel : ''}`;
+  // the assistants whose data note the user has seen and accepted (setting one
+  // up in Settings, where the note stands, counts as that)
+  confirmed() {
+    return this.cfg.chatOk || (this.cfg.enabled && this.cfg.via === 'claudecode' ? [this.engine] : []);
+  }
+
+  useAssistant(engine) {
+    const cfg = this.settings.ai ||= {};
+    const ok = [...new Set([...this.confirmed(), engine])];
+    Object.assign(cfg, { enabled: true, buttonOff: false, via: 'claudecode', engine, chatOk: ok });
+    this.editor.app.saveSettings();
+    for (const { editor } of this.editor.app.editors) editor.fitToolbarButtons();
   }
 
   open() {
@@ -127,7 +147,7 @@ export class AiPanel {
     // a panel on the right like search: the page gets narrower, nothing is covered
     this.el = h('aside', { class: 'ai-panel', role: 'complementary', 'aria-label': tr('AI assistant') },
       h('div', { class: 'ai-head' }, h('span', { class: 'ai-head-ic', html: icon('ai', 18) }), h('b', { class: 'ai-title' }, 'AI assistant'),
-        h('small', { class: 'ai-model no-i18n' }, !this.ready() ? '' : this.isChat ? this.engineLabel : `${this.cfg.provider} · ${this.cfg.model}`),
+        h('small', { class: 'ai-model no-i18n' }, !this.ready() ? '' : this.isChat ? ASSISTANTS[this.engine].title : `${this.cfg.provider} · ${this.cfg.model}`),
         ...(this.isChat && this.ready() ? this.chatHeadButtons() : []),
         h('button', { class: 'icon-btn', title: 'Close', html: icon('close', 16), onclick: () => this.close() })),
       body);
@@ -160,6 +180,7 @@ export class AiPanel {
           ? 'Ask Claude in the Claude app – it can read this notebook and change it. For this panel, add an API key or a local model.'
           : 'Choose how to connect: the Claude app with your subscription, an API key (Anthropic, OpenAI, Gemini) or a model on this computer.'),
         h('button', { class: 'btn primary', onclick: () => { this.close(); ed.app.showSettings('ai'); } }, 'Open AI settings')));
+      this.offerAssistants(body);
       return;
     }
     if (this.isChat) { this.openChat(body); return; }
@@ -182,6 +203,20 @@ export class AiPanel {
       this.result);
     this.updateInfo();
     this.prompt.focus();
+  }
+
+  // the assistants installed here can be used at once, without Settings
+  async offerAssistants(body) {
+    const found = await this.editor.app.detectAssistants();
+    const engines = Object.keys(ASSISTANTS).filter((e) => found[e]);
+    if (!engines.length || !body.isConnected) return;
+    body.replaceChildren(h('div', { class: 'ai-empty ai-offer' },
+      h('b', {}, 'Chat with your assistant'),
+      ...engines.map((e) => h('div', { class: 'ai-use' },
+        h('button', { class: 'btn primary', dataset: { engine: e }, onclick: () => { this.useAssistant(e); this.open(); } },
+          h('span', { class: 'ai-use-ic', html: providerIcon(e, 16) }), h('span', {}, ASSISTANTS[e].use)),
+        h('small', { class: 'hint wrap' }, ASSISTANTS[e].sends))),
+      h('button', { class: 'btn ghost small', onclick: () => { this.close(); this.editor.app.showSettings('ai'); } }, 'Open AI settings')));
   }
 
   // ---------- chat with Claude Code (the user's subscription) ----------
@@ -236,10 +271,7 @@ export class AiPanel {
       }], e.clientX, e.clientY);
     });
     for (const m of this.chat.messages) this.msgs.append(this.bubble(m));
-    if (!this.chat.messages.length) this.msgs.append(h('div', { class: 'chat-hello' }, h('span', { html: icon('ai', 28) }),
-      h('p', {}, 'Ask Claude about this notebook or tell it what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".'),
-      h('small', { class: 'hint wrap' }, 'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.'),
-      h('small', { class: 'hint wrap' }, 'Attach pictures, PDFs, text files or recordings with +, by dragging them here or with Ctrl+V.')));
+    if (!this.chat.messages.length) this.msgs.append(this.hello());
     this.input = h('textarea', {
       class: 'chat-input',
       rows: 2,
@@ -269,8 +301,11 @@ export class AiPanel {
         this.input.scrollTop = this.input.scrollHeight;
       },
     }) });
-    const composer = h('div', { class: 'chat-composer' }, picker, this.fileChips, this.liveLine, this.input,
-      h('div', { class: 'chat-composer-row' }, attach, mic, this.sendBtn));
+    this.pickerBtn = h('button', { type: 'button', class: 'chat-model', title: tr('Assistant, model and effort'), 'aria-label': tr('Assistant, model and effort'), 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+      onclick: () => { if (this.menu?.isConnected) closeMenu(); else this.openPicker(); } });
+    this.consentBox = h('div', { class: 'chat-consent', hidden: true });
+    const composer = h('div', { class: 'chat-composer' }, picker, this.consentBox, this.fileChips, this.liveLine, this.input,
+      h('div', { class: 'chat-composer-row' }, attach, mic, this.pickerBtn, this.sendBtn));
     composer.addEventListener('click', (e) => {
       if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
     });
@@ -283,8 +318,126 @@ export class AiPanel {
     this.composerResize.observe(composer);
     this.drawFiles();
     this.syncComposer();
+    this.drawPicker();
+    this.loadModels(this.engine);
+    this.editor.app.detectAssistants();
     this.msgs.scrollTop = this.msgs.scrollHeight;
     this.input.focus();
+  }
+
+  hello() {
+    const claude = this.engine === 'claude';
+    return h('div', { class: 'chat-hello' }, h('span', { html: icon('ai', 28) }),
+      h('p', {}, claude
+        ? 'Ask Claude about this notebook or tell it what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".'
+        : 'Ask about this notebook or tell the AI what to do: "Summarise page 3 on a new page", "Make a glossary of the terms", "Underline the key terms on this page".'),
+      h('small', { class: 'hint wrap' }, claude
+        ? 'Runs your Claude Code with your Claude plan. Claude reads and changes notes only through StudyNotes; Ctrl+Z undoes every change.'
+        : ASSISTANTS[this.engine].sends),
+      h('small', { class: 'hint wrap' }, 'Attach pictures, PDFs, text files or recordings with +, by dragging them here or with Ctrl+V.'));
+  }
+
+  // ---------- the model picker: assistant, model, effort ----------
+  /** The saved choice of an assistant ('' = what its CLI does by default). */
+  choice(engine) {
+    const k = ASSISTANTS[engine].key;
+    return { model: this.cfg[k + 'Model'] || '', effort: this.cfg[k + 'Effort'] || '' };
+  }
+
+  save(engine, model, effort) {
+    const k = ASSISTANTS[engine].key;
+    Object.assign(this.settings.ai, { [k + 'Model']: model, [k + 'Effort']: effort });
+    this.editor.app.saveSettings();
+    this.drawPicker();
+  }
+
+  // the models the installed CLI reports (the main process asks it and keeps the answer)
+  async loadModels(engine) {
+    this.catalogs ||= {};
+    const path = this.cfg[ASSISTANTS[engine].key + 'Path'] || '';
+    const list = await window.api.chatModels(engine, path).catch(() => null);
+    this.catalogs[engine] = list;
+    this.drawPicker();
+    return list;
+  }
+
+  drawPicker() {
+    const btn = this.pickerBtn;
+    if (!btn) return;
+    const engine = this.engine;
+    const { model, effort } = this.choice(engine);
+    const sel = chatSelection(this.catalogs?.[engine], model, effort);
+    btn.disabled = !!this.running;
+    btn.replaceChildren(
+      h('span', { class: 'chat-model-ic', html: providerIcon(engine, 15) }),
+      h('b', { class: 'chat-model-name no-i18n' }, sel.name === 'Default' ? this.engineName : sel.name),
+      h('span', { class: 'chat-model-effort' }, effortLabel(sel.effort)),
+      h('span', { class: 'chat-model-chev', html: icon('chevronDown', 13) }));
+  }
+
+  openPicker(all = false) {
+    const engine = this.engine;
+    const found = this.editor.app.assistants || {};
+    const known = !!(this.catalogs && engine in this.catalogs);
+    const cat = this.catalogs?.[engine];
+    const { model, effort } = this.choice(engine);
+    const sel = chatSelection(cat, model, effort);
+    const standard = chatSelection(cat, model, '').effort;
+    const items = [{ header: tr('Assistant') }];
+    for (const e of Object.keys(ASSISTANTS)) {
+      if (e !== engine && !found[e]) continue;
+      items.push({ value: e, label: ASSISTANTS[e].title, literal: true, iconHtml: providerIcon(e, 16), checked: e === engine, onClick: () => this.pickAssistant(e) });
+    }
+    items.push('sep', { header: tr('Model') });
+    if (!known) items.push({ label: tr('Loading models…'), disabled: true });
+    const models = cat?.models || [];
+    // "Default" only when the CLI's own default is none of the listed models
+    if (known && !models.some((m) => m.id === cat?.model)) {
+      items.push({ value: '', label: tr('Default'), checked: !model, onClick: () => this.save(engine, '', '') });
+    }
+    for (const m of models) {
+      if (m.more && !all && m.id !== sel.id && m.id !== cat.model) continue;
+      items.push({ value: m.id, label: m.name, literal: true, checked: m.id === sel.id, shortcut: m.id === cat.model ? tr('Default') : '',
+        onClick: () => this.save(engine, m.id === cat.model ? '' : m.id, m.efforts.includes(effort) ? effort : '') });
+    }
+    if (!all && models.some((m) => m.more && m.id !== sel.id && m.id !== cat.model)) {
+      items.push({ label: tr('More models…'), accent: true, onClick: () => setTimeout(() => this.openPicker(true)) });
+    }
+    if (sel.efforts.length) {
+      items.push('sep', { header: tr('Effort') });
+      for (const e of sel.efforts) {
+        items.push({ value: e, label: effortLabel(e), checked: e === sel.effort, shortcut: e === standard ? tr('Default') : '',
+          onClick: () => this.save(engine, model, e === standard ? '' : e) });
+      }
+    }
+    this.menu = choiceMenu(this.pickerBtn, items);
+    this.menu.classList.add('chat-model-menu');
+    // the list may still be on its way: show it when it is here
+    if (!known) this.loadModels(engine).then(() => { if (this.menu?.isConnected && this.engine === engine) { closeMenu(); this.openPicker(all); } });
+  }
+
+  // another assistant: its data note first, once, right here
+  pickAssistant(engine) {
+    if (engine === this.engine) return;
+    const box = this.consentBox;
+    const done = () => { box.hidden = true; box.replaceChildren(); };
+    const go = () => {
+      done();
+      this.useAssistant(engine);
+      this.input.placeholder = tr(`Message ${this.engineName}…`);
+      const head = this.el.querySelector('.ai-model');
+      if (head) head.textContent = ASSISTANTS[engine].title;
+      if (this.msgs.querySelector('.chat-hello')) this.msgs.replaceChildren(this.hello());
+      this.drawPicker();
+      this.loadModels(engine);
+      this.input.focus();
+    };
+    if (this.confirmed().includes(engine)) { go(); return; }
+    const yes = h('button', { type: 'button', class: 'btn primary small', onclick: go }, ASSISTANTS[engine].use);
+    box.replaceChildren(h('small', { class: 'wrap' }, ASSISTANTS[engine].sends),
+      h('div', { class: 'chat-consent-btns' }, h('button', { type: 'button', class: 'btn ghost small', onclick: () => { done(); this.input.focus(); } }, 'Cancel'), yes));
+    box.hidden = false;
+    yes.focus();
   }
 
   syncComposer() {
@@ -299,6 +452,7 @@ export class AiPanel {
   }
 
   updateSendBtn() {
+    if (this.pickerBtn) this.pickerBtn.disabled = !!this.running;
     if (!this.sendBtn || !this.sendBtn.isConnected) return;
     if (this.running) {
       this.sendBtn.classList.add('stop');
@@ -499,8 +653,10 @@ export class AiPanel {
     // (also older chats without an engine: their session belongs to Claude Code)
     if (chat.sessionId && (chat.engine || 'claude') !== engine) chat.sessionId = null;
     chat.engine = engine;
-    const k = { codex: 'cx', agy: 'ag' }[engine] || 'cc';
-    window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model: this.cfg[k + 'Model'] || '', bin: this.cfg[k + 'Path'] || '' });
+    // a chosen model or effort goes out as the picker shows it (checked against the CLI's list)
+    let { model, effort } = this.choice(engine);
+    if (model || effort) ({ model, effort } = chatSelection(this.catalogs?.[engine] || await this.loadModels(engine), model, effort).send);
+    window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model, effort, bin: this.cfg[ASSISTANTS[engine].key + 'Path'] || '' });
   }
 
   stopChat() {
@@ -536,30 +692,11 @@ export class AiPanel {
     const ed = this.editor;
     const cfg = this.settings.ai;
     const save = () => ed.app.saveSettings();
-    // the model of the engine the chat runs with (Claude Code, Codex or Gemini)
-    const engine = this.engine;
-    let model;
-    if (engine === 'claude') {
-      model = dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']],
-        cfg.ccModel, (v) => { cfg.ccModel = v; save(); });
-    } else if (engine === 'agy') {
-      // the Gemini models of the user's plan, asked from Antigravity
-      model = dropdown('Gemini model', [['', 'Default'], ...(cfg.agModel ? [[cfg.agModel, cfg.agModel]] : [])],
-        cfg.agModel, (v) => { cfg.agModel = v; save(); }, { literal: (v) => !!v });
-      window.api.chatInfo(cfg.agPath || '', 'agy').then((r) => {
-        const list = (r && r.models) || [];
-        if (!list.length) return;
-        model.setOptions([['', 'Default'], ...list.map((m) => [m.id, m.name])], cfg.agModel);
-      }).catch(() => {});
-    } else {
-      model = h('input', { type: 'text', class: 'ai-base', value: cfg.cxModel || '', placeholder: 'Codex default', 'aria-label': 'Codex model', onchange: (e) => { cfg.cxModel = e.target.value.trim(); save(); } });
-    }
     const mine = h('textarea', { class: 'ai-prompt', rows: 4, 'aria-label': 'Your instructions for the chat', placeholder: tr('For example: answer in German; keep summaries short; always add exam questions at the end.'),
       onchange: (e) => { cfg.ccInstructions = e.target.value.trim(); save(); } });
     mine.value = cfg.ccInstructions || '';
     body.append(h('div', { class: 'chat-settings' },
       h('div', { class: 'chat-sub' }, h('b', {}, 'Chat settings')),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), model),
       h('div', { class: 'settings-h3' }, `Your instructions for ${this.engineName}`),
       h('small', { class: 'hint wrap' }, 'Sent with every message.'), mine,
       h('div', { class: 'settings-h3' }, 'Notes style of this notebook'),

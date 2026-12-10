@@ -10,8 +10,39 @@ const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1
 const out = (ev) => process.stdout.write(JSON.stringify(ev) + '\n');
 let prompt = '';
 process.stdin.setEncoding('utf8');
+
+// the model list is asked over the control protocol (src/main/chat-models.js): no prompt then
+if (opt('--input-format') === 'stream-json') answerControl();
+function answerControl() {
+  const efforts = ['low', 'medium', 'high', 'max'];
+  const m = (value, resolvedModel, displayName, extra) => ({ value, resolvedModel, displayName, supportsEffort: true, supportedEffortLevels: efforts, ...extra });
+  const models = [m('default', 'claude-opus-t', 'Default (recommended)'), m('opus', 'claude-opus-t', 'Opus T'), m('sonnet', 'claude-sonnet-t', 'Sonnet T'),
+    m('haiku', 'claude-haiku-t', 'Haiku T', { supportsEffort: false, supportedEffortLevels: undefined }), m('claude-paid-t', 'claude-paid-t', 'Paid T', { overflow: true }), m('claude-opus-t0', 'claude-opus-t0', 'Opus T0', { overflow: true })];
+  // a plain run uses Sonnet T with high effort (as if set in the user's settings)
+  let current = 'claude-sonnet-t', buf = '';
+  process.stdin.on('data', (chunk) => {
+    buf += chunk;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      let msg;
+      try { msg = JSON.parse(buf.slice(0, i)); } catch { msg = {}; }
+      buf = buf.slice(i + 1);
+      if (msg.type !== 'control_request') continue;
+      const req = msg.request;
+      // like a model the plan does not include
+      if (req.subtype === 'set_model' && req.model === 'claude-paid-t') {
+        out({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: 'Usage credits are required for this model' } });
+        continue;
+      }
+      if (req.subtype === 'set_model') current = (models.find((x) => x.value === req.model) || {}).resolvedModel || req.model;
+      const response = req.subtype === 'initialize' ? { models }
+        : req.subtype === 'get_settings' ? { applied: { model: current, effort: current === 'claude-sonnet-t' ? 'high' : 'medium' } } : {};
+      out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response } });
+    }
+  });
+}
 process.stdin.on('data', (c) => { prompt += c; });
 process.stdin.on('end', async () => {
+  if (/"control_request"/.test(prompt.slice(0, 200))) return;
   // with attachments StudyNotes sends one stream-json user message (text, images, documents)
   let content = [];
   if (opt('--input-format') === 'stream-json') {
@@ -59,6 +90,8 @@ process.stdin.on('end', async () => {
     const r = text(await rpc('tools/call', { name: 'write_notes', arguments: { notebook: path, page, place: 'next_page', blocks } }));
     if (scripted) out({ type: 'assistant', message: { content: [{ type: 'text', text: r }] } });
     else out({ type: 'assistant', message: { content: [{ type: 'text', text: `study: images=${content.filter((b) => b.type === 'image').length} lines=${lines.length} wishes=${/The user's wishes: focus on formulas/.test(prompt)} textMarks=${textMarks} picMarks=${picMarks} explicit=${explicit} ${r}` }] } });
+  } else if (/flags test/.test(prompt)) {
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `claude: model=${opt('--model') || 'none'} effort=${opt('--effort') || 'none'}` }] } });
   } else if (/transcript test/.test(prompt)) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + [/Transcript of the recording [^\n]+/, /fake transcript: [^\n]+/].map((re) => (re.exec(prompt) || ['nothing'])[0]).join(' ') }] } });
   } else if (/picture test/.test(prompt)) {
