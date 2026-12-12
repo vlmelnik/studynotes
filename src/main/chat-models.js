@@ -97,7 +97,7 @@ async function askClaude(bin, cwd) {
   } finally { cli.close(); }
 }
 
-async function askCodex(bin, cwd) {
+async function askCodex(bin, cwd, accountOnly = false) {
   await fsp.mkdir(cwd, { recursive: true });
   const cli = talk(bin, ['app-server'], { cwd, answer: (m) => (m.id != null && !m.method ? { id: m.id, result: m.result, error: m.error && (m.error.message || 'failed') } : null) });
   let n = 0;
@@ -105,6 +105,7 @@ async function askCodex(bin, cwd) {
   try {
     await rpc('initialize', { clientInfo: { name: 'studynotes', title: 'StudyNotes', version: '1' } });
     cli.send({ method: 'initialized' });
+    if (accountOnly) return await rpc('account/read', { refreshToken: false });
     const list = [];
     let cursor = null;
     do {

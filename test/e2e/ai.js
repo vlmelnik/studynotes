@@ -50,16 +50,20 @@ const server = http.createServer((req, res) => {
   await ed(() => window.__app.showSettings('ai'));
   const card = win.locator('.ai-settings');
   await card.getByRole('switch', { name: 'AI button in notebooks' }).press('Space');
-  check('ways to connect: Claude Code, Claude app, API key, local model', /^Chat in StudyNotes.*Claude Code.*\|Claude app.*\|.*API key.*\|.*Local model/.test((await card.getByRole('radio').allTextContents()).join('|')), (await card.getByRole('radio').allTextContents()).join('|'));
-  await card.getByRole('radio', { name: /Local model/ }).click();
+  const source = card.getByLabel('Chat with', { exact: true });
+  await source.click();
+  const ways = await win.getByRole('menuitemradio').allTextContents();
+  check('ways to connect: Claude Code, Claude app, API key, local model',
+    ['Claude Code', 'Claude app', 'API key', 'Local model'].every((name) => ways.includes(name)), ways.join('|'));
+  await chooseDropdown(win, source, 'local');
   await card.getByLabel('Server address').fill(base);
   await card.getByLabel('Server address').press('Tab');
   await card.getByRole('button', { name: 'Load models' }).click();
   await win.waitForTimeout(500);
-  await card.getByLabel('Model').click();
+  await card.getByLabel('Model', { exact: true }).click();
   const models = await win.getByRole('menuitemradio').allTextContents();
   check('Load models lists what the server offers', models.includes('fake-small') && models.includes('fake-large'), JSON.stringify(models));
-  await chooseDropdown(win, card.getByLabel('Model'), 'fake-small');
+  await chooseDropdown(win, card.getByLabel('Model', { exact: true }), 'fake-small');
   // a key for another provider is never stored as plain text
   const keyErr = await ed(() => window.api.aiSetKey('openai', 'sk-test-plain-123').then(() => null, (e) => String(e.message)));
   const keyFile = path.join(tmp, 'u', 'ai-keys.json');
