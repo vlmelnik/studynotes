@@ -97,7 +97,7 @@ process.stdin.on('end', async () => {
   } else if (/flags test/.test(prompt)) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: `claude: model=${opt('--model') || 'none'} effort=${opt('--effort') || 'none'}` }] } });
   } else if (/transcript test/.test(prompt)) {
-    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + [/Transcript of the recording [^\n]+/, /fake transcript: [^\n]+/].map((re) => (re.exec(prompt) || ['nothing'])[0]).join(' ') }] } });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'got: ' + [/Transcript of the recording [^\n]+/, /fake transcript [^\n]+/].map((re) => (re.exec(prompt) || ['nothing'])[0]).join(' ') }] } });
   } else if (/picture test/.test(prompt)) {
     const seen = `seen: images=${content.filter((b) => b.type === 'image').length} documents=${content.filter((b) => b.type === 'document').length} text-file=${/--- notes\.txt ---\nhello from a file/.test(prompt)}`;
     const ref = (/(a\d+) = "[^"]+" \(picture\)/.exec(prompt) || [])[1];

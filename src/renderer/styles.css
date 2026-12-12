@@ -1383,9 +1383,25 @@ label.ns-field { cursor: pointer; }
 .mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 340px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
 .mic-pop .tk-label { min-width: 70px; }
 .mic-pop .rec-select { flex: 1; min-width: 0; max-width: 100%; }
-.sp-others { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
-.sp-other-row { justify-content: space-between; gap: 8px; }
-.sp-other-name { font-size: 13px; }
+/* Settings → Add-ons → Speech to text: the model list */
+.sp-tools { gap: 6px; }
+.sp-search, .sp-existing { flex: 1; min-width: 140px; }
+.sp-models { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; }
+.sp-model { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.sp-model.active { border-color: var(--accent); background: var(--accent-soft); }
+.sp-model-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.sp-model-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sp-model-act { display: flex; flex-direction: column; gap: 4px; align-items: stretch; flex: none; }
+.sp-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--hover); color: var(--muted); }
+.sp-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }
+.sp-path { overflow-wrap: anywhere; }
+.sp-progress { display: flex; flex-direction: column; gap: 2px; }
+.sp-bar, .sp-level { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.sp-bar > div, .sp-level > div { height: 100%; width: 0; background: var(--accent); transition: width .1s; }
+.sp-level { width: 80px; align-self: center; }
+.sp-advanced > summary { cursor: pointer; padding: 4px 0; }
+.sp-advanced { display: flex; flex-direction: column; gap: 6px; }
+.sp-test-out:empty { display: none; }
 
 /* Telegram stickers (a panel like Telegram's) */
 .stk-panel { position: fixed; z-index: 900; width: 360px; max-width: calc(100vw - 16px); height: 440px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px rgba(0,0,0,.28); overflow: hidden; }

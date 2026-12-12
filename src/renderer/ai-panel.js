@@ -10,7 +10,7 @@ import { checkPlan, applyPlan, describePlan, parsePlan } from '../shared/ai-plan
 import { uid } from './tools.js';
 import { escHtml } from '../shared/util.js';
 import { notesStyleEditor } from './notes-style.js';
-import { speechSettings, transcribe } from './speech.js';
+import { speechSettings, transcribe, transcriptionJob } from './speech.js';
 import { micButton } from './dictation.js';
 import { providerIcon } from './provider-icons.js';
 import { chatSelection, effortLabel } from '../shared/chat-models.js';
@@ -522,12 +522,14 @@ export class AiPanel {
     if (f.size > 500e6) { toast(`"${f.name}" ${tr('is too large')}`, { error: true }); return; }
     const app = ed.app;
     const id = 'a' + (app.chatFiles.size + 1);
-    const file = { id, name: f.name.replace(/\.[^.]+$/, '') + ' (transcript).txt', mime: 'text/plain', kind: 'text', busy: 0, from: f.name };
+    const file = { id, name: f.name.replace(/\.[^.]+$/, '') + ' (transcript).txt', mime: 'text/plain', kind: 'text', busy: 0, from: f.name, job: transcriptionJob() };
     app.chatFiles.set(id, file);
     this.files.push(file);
     this.drawFiles();
     try {
-      const { text, language } = await transcribe(new Uint8Array(await f.arrayBuffer()), this.settings, (p) => { file.busy = p; this.drawFiles(); });
+      const res = await transcribe(new Uint8Array(await f.arrayBuffer()), this.settings, (p) => { file.busy = p; this.drawFiles(); }, file.job);
+      if (res.cancelled) return; // removed from the chat
+      const { text, language } = res;
       file.bytes = new TextEncoder().encode(`Transcript of the recording "${f.name}" (${language ? language + ', ' : ''}made on this computer):\n${text}`);
       file.busy = null;
     } catch (err) {
@@ -543,7 +545,10 @@ export class AiPanel {
     this.fileChips.replaceChildren(...this.files.map((f) => h('span', { class: 'chat-file no-i18n', title: f.name },
       h('span', { html: icon(f.from ? 'mic' : f.kind === 'picture' ? 'image' : 'page', 13) }), h('span', { class: 'chat-file-name' }, f.name),
       f.busy != null ? h('span', { class: 'chat-file-busy' }, h('span', { class: 'spinner small' }), f.busy > 0 && f.busy < 1 ? `${Math.round(f.busy * 100)}%` : tr('Transcribing…')) : null,
-      h('button', { class: 'icon-btn', title: tr('Remove'), 'aria-label': `${tr('Remove')} ${f.name}`, html: icon('close', 11), onclick: () => { this.files = this.files.filter((x) => x !== f); this.drawFiles(); } }))));
+      h('button', { class: 'icon-btn', title: tr('Remove'), 'aria-label': `${tr('Remove')} ${f.name}`, html: icon('close', 11), onclick: () => {
+        if (f.busy != null && f.job) window.api.speechTranscribeCancel(f.job).catch(() => {}); // a transcription still under way stops
+        this.files = this.files.filter((x) => x !== f); this.drawFiles();
+      } }))));
     this.fileChips.hidden = !this.files.length;
     this.updateSendBtn();
   }
