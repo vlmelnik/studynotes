@@ -35,7 +35,7 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
     if (response === 'offline') return json(503, { code: 'offline' });
     if (req.url === '/v1/licence/revoked') return json(200, revocations);
     if (req.url === '/v1/licence/offer') return json(200, offer ? {
-      available: true, price: '12.34', currency: 'EUR', provider: 'lemon', checkout: 'https://test.lemonsqueezy.com/checkout/buy/test',
+      available: true, price: '12.34', currency: 'EUR', provider: 'paddle',
     } : { available: false });
     const route = req.url.split('/').at(-1);
     if (req.method !== 'POST' || !['activate', 'release', 'claim'].includes(route)) return json(404, {});
@@ -407,7 +407,7 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
     const pending = JSON.parse(fs.readFileSync(configFile, 'utf8')).settings.proPurchase;
     const checkout = new URL(fs.readFileSync(path.join(tmp, 'u', 'test-checkout.txt'), 'utf8'));
     check('checkout gets a digest, the private reference stays in the main process',
-      checkout.searchParams.get('checkout[custom][purchase]') === purchaseId(pending.reference, pending.device) &&
+      checkout.searchParams.get('purchase') === purchaseId(pending.reference, pending.device) &&
       !checkout.href.includes(pending.reference) && !await ed(async () => (await window.api.info()).settings.proPurchase));
     await app.close();
     ({ app, win, ed } = await launch({ tmp, env }));

@@ -285,23 +285,23 @@ test('release needs this device, supersedes its token and permits only one early
   assert.equal((await call('release', { key, device: b })).status, 409);
 });
 
-function store(f, provider = 'lemon') {
+function store(f) {
   const reference = randomBytes(32).toString('hex');
   const purchase = licence.purchaseId(reference, a);
   const secret = randomBytes(32).toString('hex');
   Object.assign(f.env, {
     LICENCE_SHOP_SIGNING_KEY: pem(shop.privateKey), LICENCE_WEBHOOK_SECRET: secret,
-    SHOP_PROVIDER: provider, SHOP_PRODUCT: provider === 'lemon' ? '123' : 'pri_test',
-    SHOP_PRICE: '12.34', SHOP_CURRENCY: 'EUR', LEMON_CHECKOUT: 'https://test.lemonsqueezy.com/checkout/buy/test',
+    SHOP_PROVIDER: 'paddle', SHOP_PRODUCT: 'pri_test',
+    SHOP_PRICE: '12.34', SHOP_CURRENCY: 'EUR',
     PADDLE_CLIENT_TOKEN: 'live_test',
   });
   const hook = async (event, { stale = false, tamper = false, invalid = false } = {}) => {
     const raw = JSON.stringify(event, null, 2);
     const ts = f.now() / 1000 - (stale ? 10 : 0);
-    const mac = createHmac('sha256', secret).update((provider === 'lemon' ? '' : ts + ':') + raw).digest('hex');
+    const mac = createHmac('sha256', secret).update(ts + ':' + raw).digest('hex');
     const sig = invalid ? 'bad' : mac;
-    const headers = provider === 'lemon' ? { 'X-Signature': sig } : { 'Paddle-Signature': 'ts=' + ts + ';h1=' + sig };
-    const response = await f.worker.fetch(new Request('https://worker.example.test/v1/licence/webhook/' + provider,
+    const headers = { 'Paddle-Signature': 'ts=' + ts + ';h1=' + sig };
+    const response = await f.worker.fetch(new Request('https://worker.example.test/v1/licence/webhook/paddle',
       { body: raw + (tamper ? ' ' : ''), method: 'POST', headers }), f.env, {});
     return response.status;
   };
@@ -312,27 +312,34 @@ test('disabled or mismatched shop never offers checkout or accepts orders', asyn
   const f = fixture(t);
   assert.deepEqual((await f.call('offer')).data, { available: false });
   assert.equal((await f.call('claim', { device: a })).data.code, 'not_available');
-  assert.equal((await f.call('webhook/lemon', {})).data.code, 'not_available');
+  assert.equal((await f.call('webhook/paddle', {})).data.code, 'not_available');
   store(f);
-  f.env.LICENCE_SHOP_SIGNING_KEY = pem(issuer.privateKey);
-  assert.equal((await f.call('offer')).data.available, false);
+  for (const key of [issuer.privateKey, signer.privateKey]) {
+    f.env.LICENCE_SHOP_SIGNING_KEY = pem(key);
+    assert.equal((await f.call('offer')).data.available, false);
+  }
 });
 
-test('Lemon raw signature, product and mode, device-bound retries, concurrent claims, replay and refund', async t => {
+const paidOrder = (id, purchase) => ({ event_type: 'transaction.completed', data: { id, status: 'completed',
+  custom_data: { purchase }, items: [{ price: { id: 'pri_test' } }] } });
+const adjustment = (id, action, more) => ({ event_type: 'adjustment.updated',
+  data: { action, status: 'approved', transaction_id: id, type: 'full', ...more } });
+
+test('signed orders only: raw signature, product, device-bound retries, concurrent claims, replay and refund', async t => {
   const f = fixture(t);
   const { hook, reference, purchase } = store(f);
   const claim = { reference, device: a };
-  const event = { meta: { event_name: 'order_created', custom_data: { purchase } },
-    data: { type: 'orders', id: '42', attributes: { test_mode: false, status: 'paid', first_order_item: { variant_id: 123 } } } };
+  const event = paidOrder('txn_42', purchase);
   assert.equal((await f.call('offer')).data.available, true);
-  for (const opts of [{ tamper: true }, { invalid: true }]) assert.equal(await hook(event, opts), 401);
-  event.data.attributes.test_mode = true;
+  for (const opts of [{ tamper: true }, { invalid: true }, { stale: true }]) assert.equal(await hook(event, opts), 401);
+  event.data.items[0].price.id = 'pri_other';
   await hook(event);
-  event.data.attributes.test_mode = false;
-  event.data.attributes.first_order_item.variant_id++;
+  event.data.items[0].price.id = 'pri_test';
+  event.data.status = 'billed';
   await hook(event);
-  event.data.attributes.first_order_item.variant_id--;
+  event.data.status = 'completed';
   assert.equal((await f.call('claim', claim)).data.code, 'pending');
+  assert.equal((await f.call('admin/orders', undefined, 'GET', true)).data.length, 0);
   assert.deepEqual(await Promise.all([hook(event), hook(event)]), [200, 200]);
   const proof = f.proof('claim', claim);
   assert.equal((await f.call('claim', { ...proof, reference: purchase })).status, 400);
@@ -347,36 +354,64 @@ test('Lemon raw signature, product and mode, device-bound retries, concurrent cl
   const orders = (await f.call('admin/orders', undefined, 'GET', true)).data;
   assert.equal(orders.length, 1);
   assert.equal(JSON.stringify(orders).includes(purchase), false);
-  event.meta.event_name = 'order_refunded';
-  await hook(event);
-  event.meta.event_name = 'order_created';
+  await hook(adjustment('txn_42', 'refund'));
   await hook(event);
   assert.equal((await f.call('claim', claim)).data.code, 'revoked');
   assert.equal((await f.call('activate', { key: paid.data.key, device: a })).data.code, 'revoked');
   assert.deepEqual((await f.call('revoked')).data.revoked, [licence.keyId(paid.data.key)]);
 });
 
-test('Paddle timestamps, approval, refund before payment and chargeback', async t => {
+test('a refund that arrives before the payment blocks the order; a pending one does nothing', async t => {
   const f = fixture(t);
-  const { hook, reference, purchase } = store(f, 'paddle');
-  const paid = { event_type: 'transaction.completed', data: { id: 'txn_test', status: 'completed',
-    custom_data: { purchase }, items: [{ price: { id: 'pri_test' } }] } };
-  const refund = { event_type: 'adjustment.created', data: { action: 'refund', status: 'pending_approval', transaction_id: 'txn_test' } };
-  assert.equal(await hook(paid, { stale: true }), 401);
-  assert.equal(await hook(paid, { tamper: true }), 401);
-  assert.equal(await hook(refund), 200);
+  const { hook, reference, purchase } = store(f);
+  assert.equal(await hook(adjustment('txn_test', 'refund', { status: 'pending_approval' })), 200);
   assert.equal(f.db.prepare('SELECT count(*) n FROM orders').get().n, 0);
-  refund.event_type = 'adjustment.updated';
-  refund.data.status = 'approved';
-  await hook(refund);
-  await hook(paid);
+  await hook(adjustment('txn_test', 'refund'));
+  await hook(paidOrder('txn_test', purchase));
   assert.equal((await f.call('claim', { reference, device: a })).data.key, undefined);
-  paid.data.id = 'txn_next';
-  await hook(paid);
+  await hook(paidOrder('txn_next', purchase));
   const result = await f.call('claim', { reference, device: a });
   checkToken(result.data, result.data.key, a, 0);
-  await hook({ event_type: 'adjustment.created', data: { action: 'chargeback', status: 'approved', transaction_id: 'txn_next' } });
-  assert.deepEqual((await f.call('revoked')).data.revoked, [licence.keyId(result.data.key)]);
+});
+
+test('only money that really went back takes Pro away; a won dispute gives it back', async t => {
+  const f = fixture(t);
+  const { hook, reference, purchase } = store(f);
+  await hook(paidOrder('txn_1', purchase));
+  const { key } = (await f.call('claim', { reference, device: a })).data;
+  const id = licence.keyId(key);
+  const revoked = () => f.db.prepare('SELECT revoked FROM activations WHERE key_id = ?').get(id).revoked;
+  const unrevoke = () => f.call('admin/' + id + '/unrevoke', undefined, 'POST', true);
+  for (const kept of [adjustment('txn_1', 'refund', { type: 'partial' }), adjustment('txn_1', 'credit'),
+    adjustment('txn_1', 'refund', { type: null, items: [{ type: 'full' }, { type: 'tax' }] }),
+    adjustment('txn_1', 'refund', { type: null }), adjustment('txn_1', 'chargeback_reverse')]) {
+    assert.equal(await hook(kept), 200);
+    assert.equal(revoked(), 0, JSON.stringify(kept.data));
+  }
+  for (const back of [adjustment('txn_1', 'refund'), adjustment('txn_1', 'refund', { type: null, items: [{ type: 'full' }] }),
+    adjustment('txn_1', 'chargeback', { type: 'partial' }), adjustment('txn_1', 'chargeback_warning')]) {
+    await hook(back);
+    assert.equal(revoked(), 1, JSON.stringify(back.data));
+    assert.equal((await unrevoke()).status, 200);
+    assert.equal(revoked(), 0);
+    assert.equal((await f.call('claim', { reference, device: a })).data.key, key);
+  }
+  assert.equal((await f.call('admin/totals', undefined, 'GET', true)).data.refunded, 0);
+});
+
+test('a second payment from one checkout link and an order without a reference stay visible without a key', async t => {
+  const f = fixture(t);
+  const { hook, reference, purchase } = store(f);
+  await hook(paidOrder('txn_1', purchase));
+  const { key } = (await f.call('claim', { reference, device: a })).data;
+  await hook(paidOrder('txn_2', purchase));
+  await hook(paidOrder('txn_3'));
+  await hook(paidOrder('txn_3', 'nonsense'));
+  const orders = (await f.call('admin/orders', undefined, 'GET', true)).data;
+  assert.deepEqual(orders.map(o => [o.order_id, o.key_id, o.state]).sort(),
+    [['txn_1', licence.keyId(key), 'paid'], ['txn_2', null, 'paid'], ['txn_3', null, 'paid']]);
+  await hook(adjustment('txn_2', 'refund'));
+  assert.equal((await f.call('claim', { reference, device: a })).data.key, key);
 });
 
 test('rate limit before parsing and writing, no IP in the binding key', async t => {
@@ -384,7 +419,7 @@ test('rate limit before parsing and writing, no IP in the binding key', async t 
   store(f);
   const keys = [];
   f.env.LICENCE_LIMIT = { limit: async ({ key }) => { keys.push(key); return { success: false }; } };
-  for (const route of ['claim', 'activate', 'restore', 'webhook/lemon', 'release']) {
+  for (const route of ['claim', 'activate', 'restore', 'webhook/paddle', 'release']) {
     const res = await f.worker.fetch(new Request('https://worker.example.test/v1/licence/' + route,
       { method: 'POST', headers: { 'cf-connecting-ip': '192.0.2.1' } }), f.env, {});
     assert.equal(res.status, 429);
@@ -414,7 +449,7 @@ test('old activations migrate intact, admin mutations audited, diagnostics omit 
 
 test('a refund between reading the paid order and claiming blocks activation', async t => {
   const f = fixture(t);
-  const { hook, reference, purchase } = store(f, 'paddle');
+  const { hook, reference, purchase } = store(f);
   await hook({ event_type: 'transaction.completed', data: { id: 'txn_race', status: 'completed',
     custom_data: { purchase }, items: [{ price: { id: 'pri_test' } }] } });
   const { prepare } = f.env.STATS_DB;
@@ -422,7 +457,7 @@ test('a refund between reading the paid order and claiming blocks activation', a
     if (!sql.includes('SELECT * FROM orders')) return prepare(sql);
     return { bind: (...args) => ({ first: async () => {
       const row = await prepare(sql).bind(...args).first();
-      await hook({ event_type: 'adjustment.updated', data: { action: 'refund', status: 'approved', transaction_id: 'txn_race' } });
+      await hook({ event_type: 'adjustment.updated', data: { action: 'refund', type: 'full', status: 'approved', transaction_id: 'txn_race' } });
       return row;
     } }) };
   };
@@ -434,7 +469,7 @@ test('a refund between reading the paid order and claiming blocks activation', a
 
 test('Paddle checkout only interpolates a digest and public settings, and missing config fails closed', async t => {
   const f = fixture(t);
-  const { purchase } = store(f, 'paddle');
+  const { purchase } = store(f);
   const checkout = value => f.worker.fetch(new Request('https://worker.example.test/v1/licence/checkout?purchase=' +
     encodeURIComponent(value)), f.env, {});
   assert.equal((await checkout('<script>')).status, 400);

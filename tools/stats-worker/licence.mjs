@@ -146,15 +146,15 @@ async function admin(request, env, db, route, time, issuer, shop) {
     action = db.prepare(`INSERT INTO activations (key_id, created, revoked) VALUES (?, ?, 1)
       ON CONFLICT(key_id) DO UPDATE SET revoked = 1 RETURNING ${adminFields}`).bind(id, time);
   } else if (command === 'unrevoke' && request.method === 'POST') {
-    action = db.prepare(`UPDATE activations SET revoked = 0 WHERE key_id = ?
-      AND NOT EXISTS (SELECT 1 FROM orders WHERE key_id = activations.key_id AND refunded IS NOT NULL)
-      RETURNING ${adminFields}`).bind(id);
+    action = db.prepare(`UPDATE activations SET revoked = 0 WHERE key_id = ? RETURNING ${adminFields}`).bind(id);
   } else if (command === 'reset' && request.method === 'POST') {
     action = db.prepare(`UPDATE activations SET device = NULL, account = NULL, last_transfer = NULL, signed_key = NULL,
       last_release = NULL, gen = gen + 1 WHERE key_id = ? RETURNING ${adminFields}`).bind(id);
   } else return problem(404, 'not_found');
   const [changed] = await db.batch([action, db.prepare(`INSERT INTO licence_audit (action, key_id, created)
-    SELECT ?, ?, ? WHERE changes() > 0`).bind(command, id, time)]);
+    SELECT ?, ?, ? WHERE changes() > 0`).bind(command, id, time),
+  // (a won dispute, or the buyer also paid another order: the order counts as paid again)
+  ...(command === 'unrevoke' ? [db.prepare("UPDATE orders SET state = 'paid', refunded = NULL WHERE key_id = ?").bind(id)] : [])]);
   const row = changed.results[0];
   return row ? json(200, row) : problem(404, 'not_found');
 }
@@ -171,7 +171,7 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
   const accountFor = googleAccounts(fetch, now);
   return async (request, env, ctx, url) => {
     const route = url.pathname.slice(prefix.length);
-    const shopping = ['offer', 'checkout', 'claim', 'webhook/lemon', 'webhook/paddle'].includes(route);
+    const shopping = ['offer', 'checkout', 'claim', 'webhook/paddle'].includes(route);
     if (!shopping && !['revoked', 'activate', 'restore', 'release', 'admin'].includes(route) && !route.startsWith('admin/')) {
       return problem(404, 'not_found');
     }
@@ -188,10 +188,9 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
       if (shopping) {
         const info = offer(env, shopPublicKey, issuingPublicKey);
         if (route === 'offer') return json(200, info);
-        if (!info.available || (route === 'checkout' && info.provider !== 'paddle') ||
-            (route.startsWith('webhook/') && route !== 'webhook/' + info.provider)) return problem(404, 'not_available');
+        if (!info.available) return problem(404, 'not_available');
         if (route === 'checkout') return paddlePage(env, url.searchParams.get('purchase'));
-        if (route.startsWith('webhook/')) {
+        if (route === 'webhook/paddle') {
           const status = await webhook(request, env, time);
           return status === 200 ? json(200, { ok: true }) : problem(status, 'invalid_webhook');
         }

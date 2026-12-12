@@ -8,7 +8,7 @@ Run `node tools/licence/admin.js` from the repository root with one of the comma
 | `make <private.pem> <new.csv> --names <names.txt>` | Create one key per nonempty UTF-8 line. Both modes accept `--expires YYYY-MM-DD`. |
 | `list`, `orders`, `totals` | Show activation records, order history or counts. Dates use UTC. |
 | `show <key>` | Inspect an activation. |
-| `revoke <key>`, `unrevoke <key>`, `reset <key>` | Block a key, lift an administrative block or clear its binding. Refunds are final. Reset invalidates earlier generations on refresh. |
+| `revoke <key>`, `unrevoke <key>`, `reset <key>` | Block a key, lift a block (also after a refund, for a won dispute) or clear its binding. Reset invalidates earlier generations on refresh. |
 | `check [--issuer <private.pem>]` | Compare deployment fingerprints with this app, optionally checking the local issuer too. Report migration level, binding and secret presence. A disabled shop with an empty public slot is expected. |
 
 Keep issuer files and CSV output outside the checkout. The CSV contains usable keys and will never overwrite an existing file. Use the original offline issuer for batches. Never upload it to the Worker.

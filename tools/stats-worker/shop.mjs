@@ -13,9 +13,7 @@ export function offer(env, shopPublicKey, issuer) {
   if (!env.LICENCE_WEBHOOK_SECRET || !activation || !pub || pub !== fingerprint(env.LICENCE_SHOP_SIGNING_KEY, true) ||
       pub === fingerprint(issuer) || pub === activation) return off;
   const result = { available: true, provider, price, currency };
-  if (provider === 'lemon' && /^\d+$/.test(product)) result.checkout = env.LEMON_CHECKOUT;
-  else if (provider !== 'paddle' || !/^pri_[a-z0-9]+$/.test(product) ||
-      !/^live_[a-zA-Z0-9]+$/.test(env.PADDLE_CLIENT_TOKEN)) return off;
+  if (!/^pri_[a-z0-9]+$/.test(product) || !/^live_[a-zA-Z0-9]+$/.test(env.PADDLE_CLIENT_TOKEN)) return off;
   return offers.validOffer(result) ? result : off;
 }
 
@@ -40,30 +38,25 @@ export function paddlePage(env, purchase) {
 }
 
 function authenticated(request, raw, env, time) {
-  const hmac = createHmac('sha256', env.LICENCE_WEBHOOK_SECRET);
-  let signatures = [request.headers.get('x-signature') || ''];
-  if (env.SHOP_PROVIDER === 'paddle') {
-    const parts = (request.headers.get('paddle-signature') || '').split(';').map(s => s.trim());
-    const ts = parts.find(p => p.startsWith('ts='))?.slice(3);
-    if (!/^\d{10}$/.test(ts) || Math.abs(Math.floor(time / 1000) - Number(ts)) > 5) return false;
-    hmac.update(ts + ':');
-    signatures = parts.filter(p => p.startsWith('h1=')).map(p => p.slice(3));
-  }
-  const digest = hmac.update(raw).digest();
-  return signatures.some(sig => /^[a-f\d]{64}$/i.test(sig) && timingSafeEqual(digest, Buffer.from(sig, 'hex')));
+  const parts = (request.headers.get('paddle-signature') || '').split(';').map(s => s.trim());
+  const ts = parts.find(p => p.startsWith('ts='))?.slice(3);
+  if (!/^\d{10}$/.test(ts) || Math.abs(Math.floor(time / 1000) - Number(ts)) > 5) return false;
+  const digest = createHmac('sha256', env.LICENCE_WEBHOOK_SECRET).update(ts + ':').update(raw).digest();
+  return parts.filter(p => p.startsWith('h1=')).map(p => p.slice(3))
+    .some(sig => /^[a-f\d]{64}$/i.test(sig) && timingSafeEqual(digest, Buffer.from(sig, 'hex')));
 }
 
-function lemon({ meta, data }, product) {
-  const attrs = data?.attributes;
-  if (data?.type !== 'orders' || attrs?.test_mode !== false) return;
-  if (meta?.event_name === 'order_refunded') return { id: data.id, refund: true };
-  if (meta?.event_name === 'order_created' && attrs.status === 'paid' && !attrs.refunded &&
-      String(attrs.first_order_item?.variant_id) === product) return { id: data.id, purchase: meta.custom_data?.purchase };
+// The money went back: a chargeback, also an early warning of one (Paddle
+// refunds it), or a full refund. A partial refund keeps Pro, for example the tax
+// returned after a VAT number was added.
+function moneyBack({ action, type, items }) {
+  if (['chargeback', 'chargeback_warning'].includes(action)) return true;
+  return action === 'refund' && (type === 'full' ||
+    (type == null && items?.length > 0 && items.every(item => item.type === 'full')));
 }
 
 function paddle({ event_type: event, data }, product) {
-  if (['adjustment.created', 'adjustment.updated'].includes(event) &&
-      ['refund', 'chargeback'].includes(data?.action) && data.status === 'approved') {
+  if (['adjustment.created', 'adjustment.updated'].includes(event) && data?.status === 'approved' && moneyBack(data)) {
     return { id: data.transaction_id, refund: true };
   }
   if (event === 'transaction.completed' && data?.status === 'completed' &&
@@ -78,16 +71,21 @@ export async function webhook(request, env, time) {
   let event;
   try { event = JSON.parse(raw.toString()); } catch { return 400; }
   const { STATS_DB: db, SHOP_PROVIDER: provider, SHOP_PRODUCT: product } = env;
-  const { id, purchase, refund } = (provider === 'lemon' ? lemon : paddle)(event || {}, product) || {};
+  const { id, purchase, refund } = paddle(event || {}, product) || {};
   if (typeof id !== 'string' || !id || id.length > 128) return 200;
   if (refund) {
     await db.prepare(`INSERT INTO orders (provider, order_id, state, created, refunded)
       VALUES (?, ?, 'refunded', ?, ?) ON CONFLICT(provider, order_id) DO UPDATE SET
       state = 'refunded', refunded = excluded.refunded WHERE orders.refunded IS NULL`).bind(provider, id, time, time).run();
-  } else if (isHash(purchase)) {
+  } else {
+    // A paid order without a usable reference, or a second payment from the same
+    // checkout link, is kept without a key: `admin.js orders` shows it.
+    const valid = isHash(purchase) ? purchase : null;
     await db.prepare(`INSERT INTO orders (provider, order_id, purchase, key_id, state, created)
-      VALUES (?, ?, ?, ?, 'paid', ?) ON CONFLICT DO NOTHING`)
-      .bind(provider, id, purchase, hash(orderKey(provider, id, purchase)), time).run();
+      SELECT ?1, ?2, CASE WHEN taken THEN NULL ELSE ?3 END, CASE WHEN taken THEN NULL ELSE ?4 END, 'paid', ?5
+      FROM (SELECT ?3 IS NULL OR EXISTS (SELECT 1 FROM orders WHERE purchase = ?3) AS taken) WHERE true
+      ON CONFLICT DO NOTHING`)
+      .bind(provider, id, valid, valid && hash(orderKey(provider, id, valid)), time).run();
   }
   return 200;
 }

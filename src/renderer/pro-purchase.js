@@ -75,6 +75,7 @@ export function waitForPurchase(app) {
     const messages = {
       pending: 'Waiting for payment…',
       revoked: 'This Pro key has been revoked.',
+      invalid_device: 'The computer could not be verified. Check its date and time and try again.',
       device_storage: 'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.',
     };
     status.textContent = tr(messages[result.code] || 'Could not check the payment. StudyNotes will try again.');
