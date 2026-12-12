@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { WEB, onDesktop, launch, root } = require('./harness/app');
-const { PRO_FEATURES, FREE_FEATURES } = require('../../src/shared/pro-features');
+const { compareRows, PRO_FEATURES, FREE_FEATURES } = require('../../src/shared/pro-features');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
 const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/main/licence');
 
@@ -81,7 +81,7 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a saved key from an earlier version does not unlock Pro without activation',
-      (await ed(() => window.__app.info.pro)).reason === 'activation_required');
+      (await ed(() => window.__app.info.pro)).reason === (WEB ? 'the key is not signed by StudyNotes' : 'activation_required'));
     if (onDesktop('licence agreement IPC', 'web builds have no licence server')) {
       const gated = await ed(async k => Promise.all([window.api.activatePro(k), window.api.restorePro()]), key);
       check('activation and restore require agreement acceptance before any licence request',
@@ -126,22 +126,23 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
     await proTab.click();
     check('the Pro tab is a section of Settings, not a window of its own', await proPage.isVisible() &&
       await win.getByRole('dialog').count() === 1 && await proTab.evaluate((el) => el.classList.contains('active')));
+    const { pro, free } = WEB ? compareRows(await ed(() => window.__app.info)) : { pro: PRO_FEATURES, free: FREE_FEATURES };
     const rows = proPage.locator('.pro-feature');
     check('the comparison lists every Pro feature with its description and icon',
-      await rows.count() === PRO_FEATURES.length &&
-      (await Promise.all(PRO_FEATURES.map(async (f, i) => {
+      await rows.count() === pro.length &&
+      (await Promise.all(pro.map(async (f, i) => {
         const row = rows.nth(i);
         return await row.getByText(f.name, { exact: true }).isVisible() &&
           await row.getByText(f.what, { exact: true }).isVisible() &&
           await row.locator('.pro-tile svg path, .pro-tile svg rect').count() > 0;
       }))).every(Boolean));
     check('Pro rows have a dash in the Free column and a check under Pro',
-      await rows.locator('.pro-no').count() === PRO_FEATURES.length &&
-      await rows.locator('.pro-column .pro-yes').count() === PRO_FEATURES.length &&
+      await rows.locator('.pro-no').count() === pro.length &&
+      await rows.locator('.pro-column .pro-yes').count() === pro.length &&
       await rows.locator('td:not(.pro-column) .pro-yes').count() === 0);
     const basics = proPage.locator('.pro-basic');
-    check('what is free is checked in both columns', await basics.count() === FREE_FEATURES.length &&
-      await basics.locator('.pro-yes').count() === FREE_FEATURES.length * 2 && await basics.locator('.pro-no').count() === 0);
+    check('what is free is checked in both columns', await basics.count() === free.length &&
+      await basics.locator('.pro-yes').count() === free.length * 2 && await basics.locator('.pro-no').count() === 0);
     const button = proPage.getByRole('button', { name: 'Get StudyNotes Pro' });
     const [buttonBox, paneBox] = await Promise.all([button.boundingBox(), settings.locator('.settings-pane').boundingBox()]);
     check('the button stays in view and names no price', buttonBox.y + buttonBox.height <= paneBox.y + paneBox.height &&
@@ -197,7 +198,7 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
       await e.pasteData({ text: 'Formula: $x^2$', html: '', files: [] });
       return e.pageData(e.pages[0].id).texts.some((t) => t.html?.includes('rich-paste:math'));
     }));
-    check('without Pro manual OCR can start from the search panel', await ed(() => {
+    if (onDesktop('manual PDF OCR', 'search panel OCR is disabled on web and Android')) check('without Pro manual OCR can start from the search panel', await ed(() => {
       const e = window.__app.active;
       const btn = e.searchPanel.ocrBtn;
       btn.click();

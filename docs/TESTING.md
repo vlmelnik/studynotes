@@ -32,6 +32,17 @@ some sections.
 
 For bugs, add a failing test first, then fix the code.
 
+## Shared browser suites
+
+Run `npm run test:e2e:web` with headless Chromium, Chrome or Edge and Poppler.
+Set `SUITE_FILTER=smoke,contents` to choose suites. For one file, set
+`STUDYNOTES_HOST=web` and run the same Node command as on desktop. The runner
+builds the normal and Pro-open web variants once, serves them under a project
+subdirectory and uses fresh browser storage per test profile. The same profile
+retains its IndexedDB data when a suite closes and reopens the app. A SKIP
+identifies a desktop-only suite or section and gives its reason. The full
+workflow distributes these suites across four runners.
+
 ## Smoke test on Linux
 
 The e2e tests need a display and the poppler tools. On Debian or Ubuntu:

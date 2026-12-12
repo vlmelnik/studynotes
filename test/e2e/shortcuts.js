@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { check, errors, finish } = require('./harness/report');
-const { onDesktop, launch } = require('./harness/app');
+const { WEB, onDesktop, launch } = require('./harness/app');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-keys-'));
@@ -15,7 +15,8 @@ const { onDesktop, launch } = require('./harness/app');
   try {
     let { win, ed } = await open();
     const row = (label) => win.getByRole('row').filter({ hasText: label });
-    const ink = () => row('Handwriting becomes text (live)');
+    const ink = () => row(WEB ? 'Laser pointer' : 'Handwriting becomes text (live)');
+    const defaultKey = WEB ? 'K' : 'Ctrl+Space';
     const record = (r, key) => r.getByRole('button', { name: key, exact: true }).click({ timeout: 5000 });
     const closeSettings = () => win.getByRole('button', { name: 'Done', exact: true }).click();
     await ed(() => window.__app.showSettings('shortcuts'));
@@ -29,8 +30,8 @@ const { onDesktop, launch } = require('./harness/app');
     check('search finds a command by its name and hides the other rows and sections',
       await row('Laser pointer').isVisible() && await settings.getByRole('row').filter({ visible: true }).count() === 1 &&
       await settings.locator('.shortcut-group').filter({ visible: true }).count() === 1);
-    await search.fill('ctrl e');
-    check('search finds a command by its keys', await row('Study session: start, pause, go on').isVisible() &&
+    await search.fill(WEB ? 'ctrl j' : 'ctrl e');
+    check('search finds a command by its keys', await row(WEB ? 'AI assistant' : 'Study session: start, pause, go on').isVisible() &&
       !await row('Laser pointer').isVisible());
     await search.fill('no such shortcut');
     check('a search without a match says so', await settings.getByText('No matching shortcuts', { exact: true }).isVisible() &&
@@ -39,11 +40,11 @@ const { onDesktop, launch } = require('./harness/app');
     check('a fixed gesture is listed without a button', await row('Pan (any tool)').isVisible() &&
       await row('Pan (any tool)').getByRole('button').count() === 0);
     check('an unchanged key offers no reset', await settings.getByRole('button', { name: 'Reset to default' }).count() === 0);
-    await record(ink(), 'Ctrl+Space');
+    await record(ink(), defaultKey);
     check('a click asks for the new keys in place', await ink().getByRole('button', { name: 'Press shortcut' }).isVisible());
     await win.keyboard.press('Escape');
-    check('Escape cancels recording and leaves Settings open', await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).isVisible());
-    await record(ink(), 'Ctrl+Space');
+    check('Escape cancels recording and leaves Settings open', await ink().getByRole('button', { name: defaultKey, exact: true }).isVisible());
+    await record(ink(), defaultKey);
     if (onDesktop('global shortcut event', 'Electron study hotkey')) {
       // The test harness leaves OS hotkeys free. Deliver the same event as main.
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('study:hotkey', false, 'Ctrl+E'));
@@ -77,10 +78,10 @@ const { onDesktop, launch } = require('./harness/app');
       const rel = await window.api.createNotebook('', { title: 'Key bindings', paper: 'lined', pageCount: 1 });
       await window.__app.openNotebook(rel);
     });
-    await win.keyboard.press('Control+Space');
-    check('the old binding no longer toggles live ink or pans', await ed(() => !window.__app.settings.liveInk && !window.__app.active.tools.spaceHeld));
+    await win.keyboard.press(WEB ? 'k' : 'Control+Space');
+    check('the old binding no longer toggles live ink or pans', WEB ? await ed(() => window.__app.toolState.tool !== 'laser') : await ed(() => !window.__app.settings.liveInk && !window.__app.active.tools.spaceHeld));
     await win.keyboard.press('Control+Shift+Q');
-    check('the new binding works after restarting', await ed(() => window.__app.settings.liveInk === true));
+    check('the new binding works after restarting', WEB ? await ed(() => window.__app.toolState.tool === 'laser') : await ed(() => window.__app.settings.liveInk === true));
     if (onDesktop('study session', 'desktop capture')) {
       await win.keyboard.press('Control+E');
       check('the old study binding no longer starts a session', await ed(() => window.api.studyState()) === null);
@@ -91,11 +92,12 @@ const { onDesktop, launch } = require('./harness/app');
     }
     await ed(() => window.__app.showSettings('shortcuts'));
     await ink().getByRole('button', { name: 'Reset to default' }).click();
-    await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).waitFor();
+    await ink().getByRole('button', { name: defaultKey, exact: true }).waitFor();
     check('the reset disappears with the default key', await ink().getByRole('button', { name: 'Reset to default' }).count() === 0);
     await closeSettings();
-    await win.keyboard.press('Control+Space');
-    check('Reset restores the default binding', await ed(() => window.__app.settings.liveInk === false));
+    if (WEB) await win.keyboard.press('p');
+    await win.keyboard.press(WEB ? 'k' : 'Control+Space');
+    check('Reset restores the default binding', WEB ? await ed(() => window.__app.toolState.tool === 'laser') : await ed(() => window.__app.settings.liveInk === false));
     await win.setViewportSize({ width: 390, height: 844 });
     await ed(() => window.__app.showSettings('shortcuts'));
     const sideways = await win.locator('.settings-pane').evaluate((el) => el.scrollWidth - el.clientWidth);

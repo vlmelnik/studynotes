@@ -682,12 +682,12 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     check('U: the scan is cleaned under the text', d === 2);
   }
 
-  if (sections.includes('L')) {
+  if (sections.includes('L') && onDesktop('L: PDF search indexing', 'automatic and manual PDF OCR are disabled on web and Android')) {
     const pdfFile = path.join(tmp, 'Scan.pdf');
     await writeScannedPdf(ed, pdfFile);
     const ready = await ed(async () => (await window.api.ocrStatus()).installed);
     await ed(async (f) => { const [r] = await window.api.importFiles('', [f]); await window.__app.openNotebook(r); }, pdfFile);
-    if (ready && onDesktop('L: automatic OCR', 'background indexing is disabled on web')) {
+    if (ready) {
       // recognition there (built in): the scan becomes searchable by itself
       await win.waitForFunction(() => { const e = window.__app.active; return e.doc.ocr && e.doc.ocr.main && Object.keys(e.doc.ocr.main.pages).length > 0 && !e._ocrRun; }, null, { timeout: 60000 }).catch(() => {});
       check('L: a scanned PDF is made searchable by itself when it is opened', await ed(() => { const e = window.__app.active; return !!(e.doc.ocr && e.doc.ocr.main && e.doc.ocr.main.pages[1]); }));
@@ -701,21 +701,19 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     check('L: scanned PDF: text recognised into the search index, the page itself unchanged', /Kaution/.test(txt) && /Monatsende/.test(txt) && st.ocr === 1 && st.texts === 0, JSON.stringify(st));
     const rects = await ed(() => window.__app.active.findTextRects(0, 'Kaution'));
     check('L: the recognised word can be found on the page (search highlight / selection)', Array.isArray(rects) && rects.length >= 1, JSON.stringify(rects));
-    if (onDesktop('L: missing desktop language data', 'requires the Electron OCR IPC stub')) {
-      const failed = await ed(async () => {
-        const e = window.__app.active;
-        delete e.doc.ocr.main.pages[1];
-        e.doc.textIndexes.main.pages[1] = '';
-        window.__testApi.stub('ocr:recognize', () => { throw new Error('Text recognition data is missing or damaged – please reinstall StudyNotes'); });
-        try {
-          await e.runOcr('main');
-          return { showedError: [...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('please reinstall StudyNotes')), saved: !!e.doc.ocr.main.pages[1] };
-        } finally {
-          window.__testApi.unstub('ocr:recognize');
-        }
-      });
-      check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
-    }
+    const failed = await ed(async () => {
+      const e = window.__app.active;
+      delete e.doc.ocr.main.pages[1];
+      e.doc.textIndexes.main.pages[1] = '';
+      window.__testApi.stub('ocr:recognize', () => { throw new Error('Text recognition data is missing or damaged – please reinstall StudyNotes'); });
+      try {
+        await e.runOcr('main');
+        return { showedError: [...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('please reinstall StudyNotes')), saved: !!e.doc.ocr.main.pages[1] };
+      } finally {
+        window.__testApi.unstub('ocr:recognize');
+      }
+    });
+    check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
 
     // Hold the first OCR run until the inserted source has completed indexing.
     await ed(async (file) => {
@@ -744,10 +742,8 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
       const e = window.__app.active;
       return !!e.doc.ocr[e.pages[1].src]?.pages[1] && !e._ocrRun;
     };
-    if (onDesktop('L: auto OCR after insertion', 'web requires explicit recognition')) {
-      check('L: the second scan is recognised after indexing during the first OCR run',
-        await win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false));
-    }
+    check('L: the second scan is recognised after indexing during the first OCR run',
+      await win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false));
 
     await ed(() => {
       const e = window.__app.active;

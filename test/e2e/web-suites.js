@@ -65,12 +65,17 @@ async function run() {
   const builds = path.resolve(__dirname, '../out/web');
   const filter = (process.env.SUITE_FILTER || '').split(',').map(s => s.trim().replace(/^test\/e2e\//, '').replace(/\.js$/, '')).filter(Boolean);
   const selected = Object.entries(WEB_SUITES).filter(([suite]) => !filter.length || filter.includes(suite));
+  // A filtered workflow may request only the separate web-smoke step.
+  if (!selected.length && filter.includes('web-smoke')) return;
   if (!selected.length) throw new Error('No matching web suites');
+  const shard = process.env.WEB_SHARD;
+  const suites = shard ? selected.filter((_, i) => i % 4 === Number(shard)) : selected;
+  if (!suites.length) return;
   for (const variant of ['open', 'locked']) {
     await build({ web: true, proOpen: variant === 'open', outDir: path.join(builds, variant) });
   }
   const failed = [];
-  for (const [suite, enabled] of selected) {
+  for (const [suite, enabled] of suites) {
     if (enabled !== true) { skip(suite, enabled); continue; }
     console.log('Web suite:', suite);
     const result = spawnSync(process.execPath, [path.join(__dirname, suite + '.js')], {

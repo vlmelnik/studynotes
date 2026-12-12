@@ -181,18 +181,20 @@ async function sizeFits(input) {
     await win.locator('.tool-options').getByRole('button', { name: 'Decrease size' }).click();
     check('the pen size stepper decreases width', await size.inputValue() === '5.5');
 
-    await ed(() => window.__app.active.aiPanel.open());
-    await win.locator('.ai-panel').waitFor();
-    await win.mouse.move(...point);
-    await size.hover();
-    await sizeMenu.getByRole('menuitem').first().hover();
-    await win.setViewportSize({ width: 900, height: 640 });
-    const overflowSize = win.locator('.tool-options .bar-more-pop:not(.open) .tool-size');
-    await overflowSize.waitFor({ state: 'attached' });
-    check('resizing closes the size list when its field moves into collapsed More', await sizeMenu.count() === 0);
-    await win.keyboard.press('Escape');
-    await win.setViewportSize({ width: 1500, height: 940 });
-    await ed(() => window.__app.active.aiPanel.close());
+    if (onDesktop('resizing with the assistant panel', 'the web build has no unlocked CLI panel')) {
+      await ed(() => window.__app.active.aiPanel.open());
+      await win.locator('.ai-panel').waitFor();
+      await win.mouse.move(...point);
+      await size.hover();
+      await sizeMenu.getByRole('menuitem').first().hover();
+      await win.setViewportSize({ width: 900, height: 640 });
+      const overflowSize = win.locator('.tool-options .bar-more-pop:not(.open) .tool-size');
+      await overflowSize.waitFor({ state: 'attached' });
+      check('resizing closes the size list when its field moves into collapsed More', await sizeMenu.count() === 0);
+      await win.keyboard.press('Escape');
+      await win.setViewportSize({ width: 1500, height: 940 });
+      await ed(() => window.__app.active.aiPanel.close());
+    }
 
     await win.mouse.move(...point);
     await size.hover();
