@@ -7,7 +7,9 @@ import { h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
 import { speechSettings, downloadModel } from './speech.js';
+import { dictationPill } from './dictation-pill.js';
 import sm from '../shared/speech-models.js';
+import { binding } from '../shared/shortcuts.js';
 
 const RATE = 16000;
 const FLUSH_MS = 350; // after the stop, one more buffer of audio (4096 samples, 256 ms): the end of the last word
@@ -23,12 +25,19 @@ class Dictation {
   // recording or still starting (a click then stops it); not while the text is being made
   get on() { return !!this.session && !this.session.stopping; }
 
+  // the text is being made
+  get busy() { return !!this.session?.stopping; }
+
+  // a dictation for this owner (a chat, an editor) is running
+  ownedBy(owner) { return !!owner && this.session?.owner === owner; }
+
   // onLive(text): where the words still being spoken show; '' removes them.
-  async start({ settings, pro, onText, onLive, onState = () => {} }) {
+  // onEnd({ text, discarded }): after the text was handed to onText (also when there is none).
+  async start({ settings, pro, onText, onLive, onState = () => {}, onEnd = () => {}, owner = null }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
-    const session = this.session = { cfg, onText, onLive, onState, pending: [], heard: 0, revision: -1, inflight: null, id: null };
+    const session = this.session = { cfg, onText, onLive, onState, onEnd, owner, pending: [], heard: 0, revision: -1, inflight: null, id: null };
     try {
       session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (session.stopping) throw new Error('stopped');
@@ -42,7 +51,7 @@ class Dictation {
     } catch (err) {
       await this.release(session);
       if (this.session === session) this.session = null;
-      if (session.stopping) return false;
+      if (session.stopping) { onEnd({ text: '', discarded: !!session.discard }); return false; }
       throw err;
     }
     session.recording = true;
@@ -160,6 +169,7 @@ class Dictation {
     }
     text = String(text || '').trim();
     if (text && !session.discard) session.onText(text);
+    session.onEnd({ text: session.discard ? '' : text, discarded: !!session.discard });
   }
 }
 
@@ -167,14 +177,47 @@ export const dictation = new Dictation();
 
 /**
  * A mic button: a click starts dictation (after the setup popover the first
- * time); a click while dictating stops it. target() gives { insert(text) } and,
- * where words can be shown while speaking, provisional(text); begin() / end()
- * if it wants to know when the dictation runs.
+ * time); a click while dictating stops it. While it records a pill shows
+ * (cancel, time, level, accept). target() gives { insert(text) } and, where
+ * words can be shown while speaking, provisional(text); begin() / end() if it
+ * wants to know when the dictation runs; and for the pill:
+ *   owner     who the dictation belongs to (dictation.ownedBy(owner))
+ *   mountPill(el) -> unmount()   put the pill in the page itself (else it floats in host)
+ *   host      the element a floating pill sits in (bottom centre); avoid(): what it keeps clear of
+ *   watch     an element that ends the dictation when it leaves the page
+ *   onEnd({ text, discarded })   the dictation is over, after insert()
+ * btn.toggle() does what a click does and resolves when it has started.
+ * shortcut: the tooltip names the dictation key (where the key reaches this button).
  */
-export function micButton(app, { target, className = 'icon-btn', size = 18 } = {}) {
-  const btn = h('button', { class: `${className} mic-btn`, title: tr('Dictate (speech to text)'), 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
+export function micButton(app, { target, className = 'icon-btn', size = 18, shortcut = false } = {}) {
+  const btn = h('button', { class: `${className} mic-btn`, 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
+  btn.relabel = () => {
+    const key = shortcut ? binding(app.settings.keys, 'dictate') : '';
+    btn.title = tr('Dictate (speech to text)') + (key ? ` (${key})` : '');
+    if (key) btn.setAttribute('aria-keyshortcuts', key.replace('Ctrl', 'Control'));
+  };
+  btn.relabel();
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the caret where it is
-  btn.addEventListener('click', async () => {
+  let pill = null;
+  let unmount = null;
+  const endPill = () => { pill?.destroy(); pill = null; unmount?.(); unmount = null; };
+  const showPill = (t) => {
+    if (pill) return;
+    pill = dictationPill({
+      onCancel: () => dictation.stop({ discard: true }),
+      onAccept: () => dictation.stop(),
+      alive: () => !t.watch || t.watch.isConnected,
+      avoid: t.mountPill ? null : t.avoid,
+    });
+    if (t.mountPill) unmount = t.mountPill(pill.el);
+    else {
+      const host = t.host && t.host.isConnected ? t.host : document.body;
+      pill.el.classList.add('float');
+      pill.el.classList.toggle('screen', host === document.body); // (else it sits in the page area of the editor)
+      host.append(pill.el);
+    }
+  };
+  const toggle = async () => {
     // a click while recording or still starting stops; while the text is being made it waits
     if (dictation.session) { if (dictation.on) await dictation.stop(); return; }
     if (!app.needPro('dictation')) return;
@@ -184,23 +227,30 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
     if (!t) return;
     try {
       const started = await dictation.start({
-        settings: app.settings, pro: app.hasPro(),
+        settings: app.settings, pro: app.hasPro(), owner: t.owner || btn,
         onText: (text) => t.insert(text),
         onLive: t.provisional,
+        onEnd: (r) => t.onEnd?.(r),
         onState: (st) => {
-          if ('on' in st) { btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on); if (!st.on) t.end?.(); }
-          if ('level' in st) btn.style.setProperty('--level', String(Math.min(1, st.level * 12)));
-          if ('busy' in st) btn.classList.toggle('busy', st.busy);
+          if ('on' in st) {
+            btn.classList.toggle('on', st.on); btn.setAttribute('aria-pressed', String(st.on)); document.body.classList.toggle('dictating', st.on);
+            if (st.on) showPill(t); else t.end?.();
+          }
+          if ('level' in st) { btn.style.setProperty('--level', String(Math.min(1, st.level * 12))); pill?.level(st.level); }
+          if ('busy' in st) {
+            btn.classList.toggle('busy', st.busy);
+            if (st.busy) pill?.busy(); else endPill();
+          }
         },
       });
-      if (started) {
-        t.begin?.();
-        toast(tr('Listening… click the microphone again to stop.'), { timeout: 2500 });
-      }
+      if (started) t.begin?.();
     } catch (err) {
+      endPill();
       toast(`${tr('The microphone could not be used')}: ${err.message || err}`, { error: true });
     }
-  });
+  };
+  btn.addEventListener('click', toggle);
+  btn.toggle = toggle;
   return btn;
 }
 
