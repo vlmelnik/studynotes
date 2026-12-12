@@ -8,10 +8,11 @@ import issue from '../licence/make-key.js';
 import licence from '../../src/main/licence.js';
 import shared from '../../src/shared/licence.js';
 
-const migrations = ['0001_daily_stats.sql', '0002_licence_activations.sql', '0003_licence_nonces.sql']
+const migrations = ['0001_daily_stats.sql', '0002_licence_activations.sql', '0003_licence_nonces.sql', '0004_licence_orders.sql']
   .map(name => readFileSync(new URL('./migrations/' + name, import.meta.url), 'utf8'));
 const issuer = generateKeyPairSync('ed25519');
 const signer = generateKeyPairSync('ed25519');
+const shop = generateKeyPairSync('ed25519');
 const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = key => key.export({ type: key.type === 'public' ? 'spki' : 'pkcs8', format: 'pem' });
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -28,11 +29,14 @@ function fixture(t) {
   t.after(() => db.close());
   for (const sql of migrations) db.exec(sql);
   const env = {
-    STATS_DB: { prepare: sql => ({
+    STATS_DB: {
+      batch: async statements => Promise.all(statements.map(s => s.all())),
+      prepare: sql => ({
       bind: (...args) => ({
         // SQLite's Node adapter binds ?NNN through its named interface.
         first: async () => sql.includes('?1') ? db.prepare(sql).get(Object.fromEntries(args.map((v, i) => [`?${i + 1}`, v]))) : db.prepare(sql).get(...args),
         run: async () => db.prepare(sql).run(...args),
+        all: async () => ({ results: db.prepare(sql).all(...args) }),
       }),
       all: async () => ({ results: db.prepare(sql).all() }),
     }) },
@@ -51,7 +55,7 @@ function fixture(t) {
   let jwksResponse = null;
   const cached = new Map();
   const worker = createWorker({
-    now: () => time, issuingPublicKey: pem(issuer.publicKey),
+    now: () => time, issuingPublicKey: pem(issuer.publicKey), shopPublicKey: pem(shop.publicKey),
     cache: {
       match: async req => cached.get(req.url)?.clone(),
       put: async (req, res) => { cached.set(req.url, res); },
@@ -69,7 +73,7 @@ function fixture(t) {
     return { ...body, signature: sign(null, licence.proofMessage(route, body), privateKey).toString('base64url') };
   };
   const call = async (route, body, method = body === undefined ? 'GET' : 'POST', admin = false) => {
-    if (['activate', 'restore'].includes(route) && body && !Object.hasOwn(body, 'signature')) body = proof(route, body);
+    if (['activate', 'restore', 'claim', 'release'].includes(route) && body && !Object.hasOwn(body, 'signature')) body = proof(route, body);
     const jobs = [];
     const response = await worker.fetch(new Request('https://worker.example.test/v1/licence/' + route, {
       method, ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -85,7 +89,7 @@ function fixture(t) {
     return msg + '.' + sign('RSA-SHA256', Buffer.from(msg), google.privateKey).toString('base64url');
   };
   const key = issue.makeKey(pem(issuer.privateKey), { name: 'Example licensee', id: 'key-001' });
-  return { key, id: licence.keyId(key), idToken, call, proof, db, env, cached, now: () => time,
+  return { key, id: licence.keyId(key), idToken, call, proof, db, env, worker, cached, now: () => time,
     kvWrites: () => kvWrites,
     schedule: () => worker.scheduled({}, env),
     setJwksResponse: fn => { jwksResponse = fn; },
@@ -249,4 +253,170 @@ test('admin can revoke an unclaimed key, unrevoke and reset, and public revocati
   assert.equal(show.data.device, b);
   assert.equal(show.data.signed_key, undefined);
   assert.deepEqual((await call('revoked')).data, { version: 5, revoked: [], superseded: [{ keyId: id, gen: 1 }] });
+});
+
+test('release needs this device, supersedes its token and permits only one early move a week', async t => {
+  const { call, proof, key, id, advance, idToken } = fixture(t);
+  await call('activate', { key, device: a });
+  assert.equal((await call('release', { key, device: b })).status, 409);
+  const request = proof('release', { key, device: a });
+  assert.equal((await call('release', { ...request, device: b })).status, 400);
+  assert.equal((await call('release', request)).data.released, true);
+  assert.equal((await call('release', request)).data.code, 'replayed_request');
+  assert.deepEqual((await call('revoked')).data.superseded, [{ keyId: id, gen: 1 }]);
+  checkToken((await call('activate', { key, device: b })).data, key, b, 1);
+  assert.equal((await call('release', { key, device: b })).data.code, 'release_limit');
+  advance(7 * day);
+  assert.equal((await call('release', { key, device: b })).status, 200);
+  await call('activate', { key, device: b, idToken: idToken() });
+  assert.equal((await call('release', { key, device: b })).status, 409);
+});
+
+function store(f, provider = 'lemon') {
+  const reference = randomBytes(32).toString('hex');
+  const purchase = licence.purchaseId(reference, a);
+  const secret = randomBytes(32).toString('hex');
+  Object.assign(f.env, {
+    LICENCE_SHOP_SIGNING_KEY: pem(shop.privateKey), LICENCE_WEBHOOK_SECRET: secret,
+    SHOP_PROVIDER: provider, SHOP_PRODUCT: provider === 'lemon' ? '123' : 'pri_test',
+    SHOP_PRICE: '12.34', SHOP_CURRENCY: 'EUR', LEMON_CHECKOUT: 'https://test.lemonsqueezy.com/checkout/buy/test',
+    PADDLE_CLIENT_TOKEN: 'live_test',
+  });
+  const hook = async (event, { stale = false, tamper = false, invalid = false } = {}) => {
+    const raw = JSON.stringify(event, null, 2);
+    const ts = f.now() / 1000 - (stale ? 10 : 0);
+    const mac = createHmac('sha256', secret).update((provider === 'lemon' ? '' : ts + ':') + raw).digest('hex');
+    const sig = invalid ? 'bad' : mac;
+    const headers = provider === 'lemon' ? { 'X-Signature': sig } : { 'Paddle-Signature': 'ts=' + ts + ';h1=' + sig };
+    const response = await f.worker.fetch(new Request('https://worker.example.test/v1/licence/webhook/' + provider,
+      { body: raw + (tamper ? ' ' : ''), method: 'POST', headers }), f.env, {});
+    return response.status;
+  };
+  return { hook, reference, purchase };
+}
+
+test('disabled or mismatched shop never offers checkout or accepts orders', async t => {
+  const f = fixture(t);
+  assert.deepEqual((await f.call('offer')).data, { available: false });
+  assert.equal((await f.call('claim', { device: a })).data.code, 'not_available');
+  assert.equal((await f.call('webhook/lemon', {})).data.code, 'not_available');
+  store(f);
+  f.env.LICENCE_SHOP_SIGNING_KEY = pem(issuer.privateKey);
+  assert.equal((await f.call('offer')).data.available, false);
+});
+
+test('Lemon raw signature, product and mode, device-bound retries, concurrent claims, replay and refund', async t => {
+  const f = fixture(t);
+  const { hook, reference, purchase } = store(f);
+  const claim = { reference, device: a };
+  const event = { meta: { event_name: 'order_created', custom_data: { purchase } },
+    data: { type: 'orders', id: '42', attributes: { test_mode: false, status: 'paid', first_order_item: { variant_id: 123 } } } };
+  assert.equal((await f.call('offer')).data.available, true);
+  for (const opts of [{ tamper: true }, { invalid: true }]) assert.equal(await hook(event, opts), 401);
+  event.data.attributes.test_mode = true;
+  await hook(event);
+  event.data.attributes.test_mode = false;
+  event.data.attributes.first_order_item.variant_id++;
+  await hook(event);
+  event.data.attributes.first_order_item.variant_id--;
+  assert.equal((await f.call('claim', claim)).data.code, 'pending');
+  assert.deepEqual(await Promise.all([hook(event), hook(event)]), [200, 200]);
+  const proof = f.proof('claim', claim);
+  assert.equal((await f.call('claim', { ...proof, reference: purchase })).status, 400);
+  const [paid, other] = await Promise.all([f.call('claim', proof), f.call('claim', { reference, device: b })]);
+  assert.equal(other.data.code, 'pending');
+  assert.equal((await f.call('claim', proof)).data.code, 'replayed_request');
+  assert.equal(licence.verify(paid.data.key, pem(shop.publicKey)), true);
+  checkToken(paid.data, paid.data.key, a, 0);
+  assert.equal((await f.call('claim', claim)).data.key, paid.data.key);
+  assert.equal((await f.call('activate', { key: paid.data.key, device: a })).status, 200);
+  assert.equal((await f.call('activate', { key: issue.makeKey(pem(shop.privateKey)), device: b })).status, 400);
+  const orders = (await f.call('admin/orders', undefined, 'GET', true)).data;
+  assert.equal(orders.length, 1);
+  assert.equal(JSON.stringify(orders).includes(purchase), false);
+  event.meta.event_name = 'order_refunded';
+  await hook(event);
+  event.meta.event_name = 'order_created';
+  await hook(event);
+  assert.equal((await f.call('claim', claim)).data.code, 'revoked');
+  assert.equal((await f.call('activate', { key: paid.data.key, device: a })).data.code, 'revoked');
+  assert.deepEqual((await f.call('revoked')).data.revoked, [licence.keyId(paid.data.key)]);
+});
+
+test('Paddle timestamps, approval, refund before payment and chargeback', async t => {
+  const f = fixture(t);
+  const { hook, reference, purchase } = store(f, 'paddle');
+  const paid = { event_type: 'transaction.completed', data: { id: 'txn_test', status: 'completed',
+    custom_data: { purchase }, items: [{ price: { id: 'pri_test' } }] } };
+  const refund = { event_type: 'adjustment.created', data: { action: 'refund', status: 'pending_approval', transaction_id: 'txn_test' } };
+  assert.equal(await hook(paid, { stale: true }), 401);
+  assert.equal(await hook(paid, { tamper: true }), 401);
+  assert.equal(await hook(refund), 200);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM orders').get().n, 0);
+  refund.event_type = 'adjustment.updated';
+  refund.data.status = 'approved';
+  await hook(refund);
+  await hook(paid);
+  assert.equal((await f.call('claim', { reference, device: a })).data.key, undefined);
+  paid.data.id = 'txn_next';
+  await hook(paid);
+  const result = await f.call('claim', { reference, device: a });
+  checkToken(result.data, result.data.key, a, 0);
+  await hook({ event_type: 'adjustment.created', data: { action: 'chargeback', status: 'approved', transaction_id: 'txn_next' } });
+  assert.deepEqual((await f.call('revoked')).data.revoked, [licence.keyId(result.data.key)]);
+});
+
+test('rate limit before parsing and writing, no IP in the binding key', async t => {
+  const f = fixture(t);
+  store(f);
+  const keys = [];
+  f.env.LICENCE_LIMIT = { limit: async ({ key }) => { keys.push(key); return { success: false }; } };
+  for (const route of ['claim', 'activate', 'restore', 'webhook/lemon', 'release']) {
+    const res = await f.worker.fetch(new Request('https://worker.example.test/v1/licence/' + route,
+      { method: 'POST', headers: { 'cf-connecting-ip': '192.0.2.1' } }), f.env, {});
+    assert.equal(res.status, 429);
+  }
+  assert.equal(new Set(keys).size, 5);
+  assert.ok(keys.every(k => !k.includes('192.0.2.1')));
+});
+
+test('old activations migrate intact, admin mutations audited, diagnostics omit secrets', async t => {
+  const f = fixture(t);
+  const legacy = new DatabaseSync(':memory:');
+  t.after(() => legacy.close());
+  for (const sql of migrations.slice(0, 3)) legacy.exec(sql);
+  legacy.prepare('INSERT INTO activations (key_id,device,created,gen) VALUES (?,?,?,4)').run(f.id, a, f.now());
+  legacy.exec(migrations[3]);
+  assert.equal(legacy.prepare('SELECT gen FROM activations WHERE device=?').get(a).gen, 4);
+  const admin = path => f.call('admin/' + path, undefined, 'GET', true);
+  assert.equal((await f.call('admin/check')).status, 401);
+  const info = (await admin('check')).data;
+  assert.equal(info.migration, 4);
+  assert.equal(info.secrets.LICENCE_SHOP_SIGNING_KEY, false);
+  assert.equal(JSON.stringify(info).includes('PRIVATE KEY'), false);
+  await f.call('activate', { key: f.key, device: a });
+  for (const cmd of ['revoke', 'unrevoke', 'reset']) await f.call('admin/' + f.id + '/' + cmd, undefined, 'POST', true);
+  assert.deepEqual(f.db.prepare('SELECT action FROM licence_audit WHERE key_id=?').all(f.id).map(r => r.action),
+    ['revoke', 'unrevoke', 'reset']);
+  assert.equal((await admin('totals')).data.activations, 1);
+});
+
+test('a refund between reading the paid order and claiming blocks activation', async t => {
+  const f = fixture(t);
+  const { hook, reference, purchase } = store(f, 'paddle');
+  await hook({ event_type: 'transaction.completed', data: { id: 'txn_race', status: 'completed',
+    custom_data: { purchase }, items: [{ price: { id: 'pri_test' } }] } });
+  const { prepare } = f.env.STATS_DB;
+  f.env.STATS_DB.prepare = sql => {
+    if (!sql.includes('SELECT * FROM orders')) return prepare(sql);
+    return { bind: (...args) => ({ first: async () => {
+      const row = await prepare(sql).bind(...args).first();
+      await hook({ event_type: 'adjustment.updated', data: { action: 'refund', status: 'approved', transaction_id: 'txn_race' } });
+      return row;
+    } }) };
+  };
+  const result = await f.call('claim', { reference, device: a });
+  assert.equal(result.data.code, 'revoked');
+  assert.equal(result.data.key, undefined);
+  assert.equal(f.db.prepare('SELECT device FROM activations').get().device, null);
 });

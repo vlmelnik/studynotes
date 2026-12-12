@@ -13,14 +13,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-function makeKey(privatePem, { name = '', expires, id, features = ['pro'], issued = new Date().toISOString().slice(0, 10) } = {}) {
-  const payload = { v: 1, id: id || crypto.randomBytes(6).toString('hex'), name, features, issued, ...(expires ? { expires } : {}) };
-  const data = b64url(Buffer.from(JSON.stringify(payload), 'utf8'));
-  const sig = crypto.sign(null, Buffer.from(data), crypto.createPrivateKey(privatePem));
-  return 'SNPRO-' + data + '.' + b64url(sig);
-}
+const { makeKey } = require('./issue');
 
 function main(argv) {
   const [cmd, target, ...rest] = argv;

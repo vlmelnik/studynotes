@@ -1,6 +1,7 @@
 import { createHmac, createPrivateKey, createPublicKey, sign, verify as verifySignature, timingSafeEqual } from 'node:crypto';
 import licence from '../../src/main/licence.js';
 import shared from '../../src/shared/licence.js';
+import { fingerprint, offer, paddlePage, purchasedKey, webhook } from './shop.mjs';
 
 const { verify, keyId, hash, isHash, proofMessage, PUBLIC_KEY } = licence;
 const { readKey, licenceState } = shared;
@@ -99,7 +100,7 @@ const claim = `
   RETURNING key_id, account, gen
 `;
 
-async function admin(request, env, db, route, time) {
+async function admin(request, env, db, route, time, issuer, shop) {
   const auth = request.headers.get('authorization') || '';
   if (!env.ADMIN_TOKEN || !timingSafeEqual(Buffer.from(hash(auth)), Buffer.from(hash(`Bearer ${env.ADMIN_TOKEN}`)))) {
     return new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer', 'cache-control': 'no-store' } });
@@ -108,20 +109,53 @@ async function admin(request, env, db, route, time) {
     const { results } = await db.prepare(`SELECT ${adminFields} FROM activations ORDER BY created, key_id`).all();
     return json(200, results);
   }
+  if (route === 'admin/check' && request.method === 'GET') {
+    const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','trigger')").all();
+    const schema = new Set(results.map(r => r.name));
+    const levels = [['daily_counts'], ['activations', 'licence_snapshot'], ['licence_nonces'],
+      ['orders', 'licence_audit', 'refund_licence']];
+    const missing = levels.findIndex(names => !names.every(name => schema.has(name)));
+    const names = ['LICENCE_SIGNING_KEY', 'LICENCE_ACCOUNT_SECRET', 'ADMIN_TOKEN', 'LICENCE_SHOP_SIGNING_KEY',
+      'LICENCE_WEBHOOK_SECRET', 'STATS_TOKEN'];
+    return json(200, {
+      migration: missing < 0 ? levels.length : missing,
+      secrets: Object.fromEntries(names.map(name => [name, Boolean(env[name])])),
+      issuer: fingerprint(issuer), activation: fingerprint(env.LICENCE_SIGNING_KEY),
+      shop: fingerprint(env.LICENCE_SHOP_SIGNING_KEY), shopEnabled: offer(env, shop, issuer).available,
+      rateLimit: !!env.LICENCE_LIMIT, google: !!env.GOOGLE_CLIENT_ID && !env.GOOGLE_CLIENT_ID.startsWith('REPLACE_'),
+    });
+  }
+  if (route === 'admin/orders' && request.method === 'GET') {
+    const { results } = await db.prepare('SELECT provider, order_id, key_id, state, created, refunded FROM orders ORDER BY created DESC').all();
+    return json(200, results);
+  }
+  if (route === 'admin/totals' && request.method === 'GET') {
+    const { results } = await db.prepare(`SELECT count(key_hash) AS activations, count(account) AS accounts,
+      count(device) AS devices, count(*) FILTER (WHERE revoked) AS revoked,
+      (SELECT count(*) FROM orders WHERE state = 'paid') AS paid,
+      (SELECT count(*) FROM orders WHERE state = 'refunded') AS refunded FROM activations`).all();
+    return json(200, results[0]);
+  }
   const [, id, command] = route.split('/');
   if (!isHash(id) || route !== `admin/${id}${command ? '/' + command : ''}`) return problem(404, 'not_found');
-  let row;
+  let action;
   if (!command && request.method === 'GET') {
-    row = await db.prepare(`SELECT ${adminFields} FROM activations WHERE key_id = ?`).bind(id).first();
+    const row = await db.prepare(`SELECT ${adminFields} FROM activations WHERE key_id = ?`).bind(id).first();
+    return row ? json(200, row) : problem(404, 'not_found');
   } else if (command === 'revoke' && request.method === 'POST') {
-    row = await db.prepare(`INSERT INTO activations (key_id, created, revoked) VALUES (?, ?, 1)
-      ON CONFLICT(key_id) DO UPDATE SET revoked = 1 RETURNING ${adminFields}`).bind(id, time).first();
+    action = db.prepare(`INSERT INTO activations (key_id, created, revoked) VALUES (?, ?, 1)
+      ON CONFLICT(key_id) DO UPDATE SET revoked = 1 RETURNING ${adminFields}`).bind(id, time);
   } else if (command === 'unrevoke' && request.method === 'POST') {
-    row = await db.prepare(`UPDATE activations SET revoked = 0 WHERE key_id = ? RETURNING ${adminFields}`).bind(id).first();
+    action = db.prepare(`UPDATE activations SET revoked = 0 WHERE key_id = ?
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE key_id = activations.key_id AND refunded IS NOT NULL)
+      RETURNING ${adminFields}`).bind(id);
   } else if (command === 'reset' && request.method === 'POST') {
-    row = await db.prepare(`UPDATE activations SET device = NULL, account = NULL, last_transfer = NULL, signed_key = NULL,
-      gen = gen + 1 WHERE key_id = ? RETURNING ${adminFields}`).bind(id).first();
+    action = db.prepare(`UPDATE activations SET device = NULL, account = NULL, last_transfer = NULL, signed_key = NULL,
+      last_release = NULL, gen = gen + 1 WHERE key_id = ? RETURNING ${adminFields}`).bind(id);
   } else return problem(404, 'not_found');
+  const [changed] = await db.batch([action, db.prepare(`INSERT INTO licence_audit (action, key_id, created)
+    SELECT ?, ?, ? WHERE changes() > 0`).bind(command, id, time)]);
+  const row = changed.results[0];
   return row ? json(200, row) : problem(404, 'not_found');
 }
 
@@ -133,19 +167,35 @@ async function rememberProof(db, { device, nonce }, time) {
   return Boolean(row);
 }
 
-export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY }) {
+export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY, shopPublicKey = licence.SHOP_PUBLIC_KEY }) {
   const accountFor = googleAccounts(fetch, now);
   return async (request, env, ctx, url) => {
     const route = url.pathname.slice(prefix.length);
-    if (!['revoked', 'activate', 'restore', 'admin'].includes(route) && !route.startsWith('admin/')) {
+    const shopping = ['offer', 'checkout', 'claim', 'webhook/lemon', 'webhook/paddle'].includes(route);
+    if (!shopping && !['revoked', 'activate', 'restore', 'release', 'admin'].includes(route) && !route.startsWith('admin/')) {
       return problem(404, 'not_found');
     }
     try {
       const db = env.STATS_DB;
       const time = now();
-      if (route.startsWith('admin')) return await admin(request, env, db, route, time);
-      const method = route === 'revoked' ? 'GET' : 'POST';
+      if (route.startsWith('admin')) return await admin(request, env, db, route, time, issuingPublicKey, shopPublicKey);
+      const method = ['revoked', 'offer', 'checkout'].includes(route) ? 'GET' : 'POST';
       if (request.method !== method) return new Response(null, { status: 405, headers: { allow: method } });
+      if (method === 'POST' && env.LICENCE_LIMIT) {
+        const key = route + ':' + hash(request.headers.get('cf-connecting-ip') || '');
+        if (!(await env.LICENCE_LIMIT.limit({ key })).success) return problem(429, 'rate_limit');
+      }
+      if (shopping) {
+        const info = offer(env, shopPublicKey, issuingPublicKey);
+        if (route === 'offer') return json(200, info);
+        if (!info.available || (route === 'checkout' && info.provider !== 'paddle') ||
+            (route.startsWith('webhook/') && route !== 'webhook/' + info.provider)) return problem(404, 'not_available');
+        if (route === 'checkout') return paddlePage(env, url.searchParams.get('purchase'));
+        if (route.startsWith('webhook/')) {
+          const status = await webhook(request, env, time);
+          return status === 200 ? json(200, { ok: true }) : problem(status, 'invalid_webhook');
+        }
+      }
       if (route === 'revoked') {
         const edge = cache ?? globalThis.caches?.default;
         const cacheKey = new Request(new URL('/__licence-cache/v2/revoked', url));
@@ -166,14 +216,43 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
       if (!body || (typeof body.key === 'string' && body.key.length > 4096) ||
           (typeof body.idToken === 'string' && body.idToken.length > 8192) ||
           !validProof(route, body, time)) return problem(400, 'invalid_device');
-      const { device, idToken, key, transfer } = body;
-      if (route === 'activate' && (typeof key !== 'string' || key.length > 4096 ||
-          !licenceState({ key, verified: verify(key, issuingPublicKey), today: dayOf(time) }).pro)) return problem(400, 'invalid_key');
+      const { device, idToken, transfer } = body;
+      let { key } = body;
+      if (route === 'claim' && (!isHash(body.reference) || idToken !== undefined || transfer !== undefined)) {
+        return problem(400, 'invalid_purchase');
+      }
+      if (route === 'activate' || route === 'release') {
+        if (typeof key !== 'string') return problem(400, 'invalid_key');
+        const handmade = verify(key, issuingPublicKey);
+        if (!licenceState({ key, verified: handmade || verify(key, shopPublicKey),
+          today: dayOf(time) }).pro) return problem(400, 'invalid_key');
+        // Even a leaked shop signer cannot introduce orders into the ledger.
+        if (!handmade && !await db.prepare('SELECT 1 FROM orders WHERE key_id = ?').bind(keyId(key)).first()) {
+          return problem(400, 'invalid_key');
+        }
+      }
       const account = idToken === undefined ? null : await accountFor(idToken, env);
       if (!account && (idToken !== undefined || route === 'restore')) return problem(401, 'google_sign_in');
       const signer = createPrivateKey(env.LICENCE_SIGNING_KEY);
       if (signer.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 activation key');
       if (!await rememberProof(db, body, time)) return problem(409, 'replayed_request');
+
+      if (route === 'release') {
+        const released = await db.prepare(`UPDATE activations SET device = NULL, last_release = ?, gen = gen + 1
+          WHERE key_id = ? AND key_hash = ? AND device = ? AND account IS NULL AND NOT revoked
+          AND (last_release IS NULL OR last_release <= ?) RETURNING gen`)
+          .bind(time, keyId(key), hash(readKey(key).data), device, time - 7 * 86_400_000).first();
+        if (released) return json(200, { released: true });
+        const owned = await db.prepare('SELECT 1 FROM activations WHERE key_id = ? AND device = ? AND NOT revoked')
+          .bind(keyId(key), device).first();
+        return problem(409, owned ? 'release_limit' : 'not_bound');
+      }
+
+      if (route === 'claim') {
+        const order = await purchasedKey(env, body.reference, device);
+        if (order.code) return problem(order.code === 'pending' ? 404 : 403, order.code);
+        key = order.key;
+      }
 
       if (route === 'restore') {
         const row = await db.prepare(`SELECT * FROM activations WHERE account = ? AND NOT revoked
@@ -190,7 +269,7 @@ export function createLicence({ fetch, cache, now, issuingPublicKey = PUBLIC_KEY
       const row = await db.prepare(claim)
         .bind(id, hash(data), account, device, time, payload.expires || null, Number(transfer === true),
           time - transferDelay, account ? key.replace(/\s+/g, '') : null).first();
-      if (row) return json(200, activation(row, device, time, signer));
+      if (row) return json(200, { ...(route === 'claim' && { key }), ...activation(row, device, time, signer) });
       const existing = await db.prepare(`SELECT ${adminFields} FROM activations WHERE key_id = ?`).bind(id).first();
       if (existing?.revoked) return problem(403, 'revoked');
       if (!existing || existing.key_hash !== hash(data)) return problem(409, 'invalid_key');

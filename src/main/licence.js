@@ -11,6 +11,9 @@ const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA3xaoWhdwpGnqoTyKodBczVSHlNMJUQGEjKKSAOpOtvk=
 -----END PUBLIC KEY-----`;
 
+// Separate Ed25519 SPKI for shop orders. Empty disables the shop.
+const SHOP_PUBLIC_KEY = '';
+
 // Ed25519, SPKI PEM: checks the activation tokens the licence server signs
 // (worker secret LICENCE_SIGNING_KEY). Replacing it invalidates every activation.
 const ACTIVATION_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
@@ -28,11 +31,18 @@ function verifySignature(data, sig, publicKey) {
   return crypto.verify(null, Buffer.from(data), publicKey, Buffer.from(sig, 'base64url'));
 }
 
-function verify(key, publicKey = PUBLIC_KEY) {
+function verify(key, publicKey = [PUBLIC_KEY, SHOP_PUBLIC_KEY]) {
   const k = readKey(key);
   if (!k) return false;
-  try { return verifySignature(k.data, k.sig, publicKey); } catch { return false; }
+  return [publicKey].flat().some(pub => {
+    if (!pub) return false;
+    try { return verifySignature(k.data, k.sig, pub); } catch { return false; }
+  });
 }
+
+// Only this digest travels through checkout. Knowing even the local reference
+// isn't enough to claim the order without the originating device's signature.
+const purchaseId = (reference, device) => hash(reference + ':' + device);
 
 function verifyActivation(token, publicKey = ACTIVATION_PUBLIC_KEY) {
   if (typeof token !== 'string' || token.length > 1024 || !/^[\w-]+\.[\w-]+$/.test(token)) return null;
@@ -61,7 +71,8 @@ function acceptsRevocations(next, previous) {
 function proofMessage(route, body) {
   const { key, device, timestamp, nonce, idToken, transfer } = body;
   return Buffer.from(JSON.stringify(['StudyNotes licence proof v1', route, keyId(key) || '', device, timestamp, nonce,
-    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true]));
+    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true,
+    ...(route === 'claim' ? [body.reference] : [])]));
 }
 
 function state({ version, key, issuingKey, token, activationKey, device, revocations, accountBound }) {
@@ -81,4 +92,4 @@ function state({ version, key, issuingKey, token, activationKey, device, revocat
 }
 
 module.exports = { verify, verifyActivation, state, keyId, hash, isHash, acceptsRevocations, proofMessage,
-  PUBLIC_KEY, ACTIVATION_PUBLIC_KEY };
+  PUBLIC_KEY, SHOP_PUBLIC_KEY, ACTIVATION_PUBLIC_KEY, purchaseId };
