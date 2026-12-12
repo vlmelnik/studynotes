@@ -24,13 +24,26 @@ const identities = new Map(Array.from({ length: 3 }, () => {
 const [a, b, c] = identities.keys();
 const day = 86_400_000;
 
-function fixture(t) {
+function fixture(t, beforeUpgrade = () => {}) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  for (const sql of migrations) db.exec(sql);
+  for (const sql of migrations.slice(0, 3)) db.exec(sql);
+  beforeUpgrade(db);
+  db.exec(migrations[3]);
   const env = {
     STATS_DB: {
-      batch: async statements => Promise.all(statements.map(s => s.all())),
+      batch: async statements => {
+        db.exec('BEGIN');
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.all());
+          db.exec('COMMIT');
+          return results;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      },
       prepare: sql => ({
       bind: (...args) => ({
         // SQLite's Node adapter binds ?NNN through its named interface.
@@ -381,20 +394,18 @@ test('rate limit before parsing and writing, no IP in the binding key', async t 
 });
 
 test('old activations migrate intact, admin mutations audited, diagnostics omit secrets', async t => {
-  const f = fixture(t);
-  const legacy = new DatabaseSync(':memory:');
-  t.after(() => legacy.close());
-  for (const sql of migrations.slice(0, 3)) legacy.exec(sql);
-  legacy.prepare('INSERT INTO activations (key_id,device,created,gen) VALUES (?,?,?,4)').run(f.id, a, f.now());
-  legacy.exec(migrations[3]);
-  assert.equal(legacy.prepare('SELECT gen FROM activations WHERE device=?').get(a).gen, 4);
+  const old = issue.makeKey(pem(issuer.privateKey), { name: 'Example licensee', id: 'key-001' });
+  const f = fixture(t, db => {
+    db.prepare('INSERT INTO activations (key_id,key_hash,device,created,gen) VALUES (?,?,?,?,4)')
+      .run(licence.keyId(old), licence.hash(shared.readKey(old).data), a, Date.now());
+  });
+  checkToken((await f.call('activate', { key: old, device: a })).data, old, a, 4);
   const admin = path => f.call('admin/' + path, undefined, 'GET', true);
   assert.equal((await f.call('admin/check')).status, 401);
   const info = (await admin('check')).data;
   assert.equal(info.migration, 4);
   assert.equal(info.secrets.LICENCE_SHOP_SIGNING_KEY, false);
   assert.equal(JSON.stringify(info).includes('PRIVATE KEY'), false);
-  await f.call('activate', { key: f.key, device: a });
   for (const cmd of ['revoke', 'unrevoke', 'reset']) await f.call('admin/' + f.id + '/' + cmd, undefined, 'POST', true);
   assert.deepEqual(f.db.prepare('SELECT action FROM licence_audit WHERE key_id=?').all(f.id).map(r => r.action),
     ['revoke', 'unrevoke', 'reset']);
@@ -419,4 +430,35 @@ test('a refund between reading the paid order and claiming blocks activation', a
   assert.equal(result.data.code, 'revoked');
   assert.equal(result.data.key, undefined);
   assert.equal(f.db.prepare('SELECT device FROM activations').get().device, null);
+});
+
+test('Paddle checkout only interpolates a digest and public settings, and missing config fails closed', async t => {
+  const f = fixture(t);
+  const { purchase } = store(f, 'paddle');
+  const checkout = value => f.worker.fetch(new Request('https://worker.example.test/v1/licence/checkout?purchase=' +
+    encodeURIComponent(value)), f.env, {});
+  assert.equal((await checkout('<script>')).status, 400);
+  const response = await checkout(purchase);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const page = await response.text();
+  assert.ok(page.includes(purchase) && page.includes('customData') && page.includes(f.env.SHOP_PRODUCT));
+  assert.ok(!page.includes(f.env.LICENCE_WEBHOOK_SECRET) && !page.includes('PRIVATE KEY'));
+  for (const field of ['SHOP_CURRENCY', 'SHOP_PRICE', 'SHOP_PRODUCT', 'PADDLE_CLIENT_TOKEN', 'LICENCE_WEBHOOK_SECRET',
+    'LICENCE_SHOP_SIGNING_KEY', 'LICENCE_SIGNING_KEY']) {
+    const saved = f.env[field];
+    delete f.env[field];
+    assert.equal((await f.call('offer')).data.available, false, field);
+    assert.equal((await checkout(purchase)).status, 404);
+    f.env[field] = saved;
+  }
+});
+
+test('failed audit write rolls back the administrative mutation', async t => {
+  const f = fixture(t);
+  await f.call('activate', { key: f.key, device: a });
+  f.db.exec("CREATE TRIGGER reject_audit BEFORE INSERT ON licence_audit BEGIN SELECT RAISE(ABORT, 'failed'); END;");
+  assert.equal((await f.call('admin/' + f.id + '/revoke', undefined, 'POST', true)).status, 503);
+  assert.equal(f.db.prepare('SELECT revoked FROM activations').get().revoked, 0);
+  assert.equal((await f.call('revoked')).data.version, 0);
 });

@@ -1,14 +1,14 @@
 import { createHmac, createPrivateKey, createPublicKey, sign, verify as verifySignature, timingSafeEqual } from 'node:crypto';
 import licence from '../../src/main/licence.js';
 import shared from '../../src/shared/licence.js';
-import { fingerprint, offer, paddlePage, purchasedKey, webhook } from './shop.mjs';
+import { offer, paddlePage, purchasedKey, webhook } from './shop.mjs';
 
-const { verify, keyId, hash, isHash, proofMessage, PUBLIC_KEY } = licence;
+const { verify, keyId, hash, isHash, fingerprint, proofMessage, PUBLIC_KEY } = licence;
 const { readKey, licenceState } = shared;
 const prefix = '/v1/licence/';
 const transferDelay = 30 * 86_400_000;
 const proofWindow = 10 * 60_000;
-const adminFields = 'key_id, key_hash, account, device, created, last_transfer, revoked, gen, expires';
+const adminFields = 'key_id, key_hash, account, device, created, last_transfer, last_release, revoked, gen, expires';
 const json = (status, data, cache = 'no-store') =>
   Response.json(data, { status, headers: { 'cache-control': cache } });
 const problem = (status, code, details) => json(status, { code, ...details });
@@ -120,8 +120,8 @@ async function admin(request, env, db, route, time, issuer, shop) {
     return json(200, {
       migration: missing < 0 ? levels.length : missing,
       secrets: Object.fromEntries(names.map(name => [name, Boolean(env[name])])),
-      issuer: fingerprint(issuer), activation: fingerprint(env.LICENCE_SIGNING_KEY),
-      shop: fingerprint(env.LICENCE_SHOP_SIGNING_KEY), shopEnabled: offer(env, shop, issuer).available,
+      issuer: fingerprint(issuer), activation: fingerprint(env.LICENCE_SIGNING_KEY, true),
+      shop: fingerprint(env.LICENCE_SHOP_SIGNING_KEY, true), shopEnabled: offer(env, shop, issuer).available,
       rateLimit: !!env.LICENCE_LIMIT, google: !!env.GOOGLE_CLIENT_ID && !env.GOOGLE_CLIENT_ID.startsWith('REPLACE_'),
     });
   }

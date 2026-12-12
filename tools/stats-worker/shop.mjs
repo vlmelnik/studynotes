@@ -1,24 +1,17 @@
-import { createHmac, createPublicKey, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import licence from '../../src/main/licence.js';
 import offers from '../../src/main/licence-offer.js';
 import issue from '../licence/issue.js';
 
-const { hash, isHash } = licence;
-export function fingerprint(pem) {
-  try {
-    const key = createPublicKey(pem);
-    if (key.asymmetricKeyType === 'ed25519') return hash(key.export({ type: 'spki', format: 'der' }));
-  } catch { /* Missing or malformed. */ }
-  return null;
-}
+const { hash, isHash, fingerprint } = licence;
 
 export function offer(env, shopPublicKey, issuer) {
   const { SHOP_PROVIDER: provider, SHOP_PRICE: price, SHOP_CURRENCY: currency, SHOP_PRODUCT: product } = env;
   const off = { available: false };
   const pub = fingerprint(shopPublicKey);
-  if (!env.LICENCE_WEBHOOK_SECRET || !env.LICENCE_SHOP_SIGNING_KEY?.includes('BEGIN PRIVATE KEY') ||
-      !fingerprint(env.LICENCE_SIGNING_KEY) || !pub || pub !== fingerprint(env.LICENCE_SHOP_SIGNING_KEY) ||
-      pub === fingerprint(issuer) || pub === fingerprint(env.LICENCE_SIGNING_KEY)) return off;
+  const activation = fingerprint(env.LICENCE_SIGNING_KEY, true);
+  if (!env.LICENCE_WEBHOOK_SECRET || !activation || !pub || pub !== fingerprint(env.LICENCE_SHOP_SIGNING_KEY, true) ||
+      pub === fingerprint(issuer) || pub === activation) return off;
   const result = { available: true, provider, price, currency };
   if (provider === 'lemon' && /^\d+$/.test(product)) result.checkout = env.LEMON_CHECKOUT;
   else if (provider !== 'paddle' || !/^pri_[a-z0-9]+$/.test(product) ||

@@ -1,7 +1,6 @@
 'use strict';
-// Checks the signature of a StudyNotes Pro key (offline) with the public key
-// below. The private key that makes keys is only on the maintainer's PC
-// (tools/licence/make-key.js); a key cannot be made from this file.
+// Offline verification. The maintainer keeps the original issuing key offline.
+// Optional shop orders use an independent signer on the Worker.
 const crypto = require('crypto');
 const { readKey, licenceState } = require('../shared/licence');
 
@@ -21,6 +20,14 @@ MCowBQYDK2VwAyEAk7l6cZEujUysME4LmCj7ZmSRHBYeMMR1xrosUOAdeaY=
 -----END PUBLIC KEY-----`;
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+function fingerprint(pem, privateKey = false) {
+  try {
+    const key = crypto.createPublicKey(privateKey ? crypto.createPrivateKey(pem) : pem);
+    if (key.asymmetricKeyType === 'ed25519') return hash(key.export({ type: 'spki', format: 'der' }));
+  } catch { /* Missing or malformed. */ }
+  return null;
+}
 
 function keyId(key) {
   const id = readKey(key)?.payload.id;
@@ -92,4 +99,4 @@ function state({ version, key, issuingKey, token, activationKey, device, revocat
 }
 
 module.exports = { verify, verifyActivation, state, keyId, hash, isHash, acceptsRevocations, proofMessage,
-  PUBLIC_KEY, SHOP_PUBLIC_KEY, ACTIVATION_PUBLIC_KEY, purchaseId };
+  PUBLIC_KEY, SHOP_PUBLIC_KEY, ACTIVATION_PUBLIC_KEY, purchaseId, fingerprint };
