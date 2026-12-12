@@ -6,6 +6,11 @@ import { h, modal } from './ui.js';
 
 let current;
 
+export function afterProUnlock(fn) {
+  if (current) current.afterClose = fn;
+  else fn();
+}
+
 function stars() {
   const field = h('div', { class: 'pro-stars', 'aria-hidden': 'true' });
   for (let i = 0; i < 80; i++) {
@@ -25,7 +30,8 @@ function featureRow(feature, index) {
       h('span', { class: 'pro-lock', html: icon('proLock', 20) }), h('span', { class: 'pro-check', html: icon('check', 16) })));
 }
 
-function showProUnlocked() {
+/** `replay`: asked for by the user, so it plays in full whatever the animation setting is. */
+export function showProUnlocked({ replay = false } = {}) {
   current?.close();
   const opener = document.activeElement;
   const title = 'Pro is unlocked';
@@ -43,6 +49,7 @@ function showProUnlocked() {
   current = modal({
     title, body,
     onClose: () => {
+      const afterClose = current?.afterClose;
       current = null;
       const front = [...document.querySelectorAll('.modal-backdrop > .modal')].at(-1);
       if (opener?.isConnected && opener.tabIndex >= 0 && !opener.matches(':disabled') &&
@@ -50,10 +57,12 @@ function showProUnlocked() {
         opener.focus({ preventScroll: true });
       }
       if (front && !front.contains(document.activeElement)) front.focus({ preventScroll: true });
+      afterClose?.();
     },
   });
   current.box.classList.add('pro-window', 'pro-unlock');
   current.box.parentElement.classList.add('pro-backdrop');
+  if (replay) current.box.parentElement.dataset.motion = 'full';
 }
 
 export function onProTransition(state) {

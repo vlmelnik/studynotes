@@ -1,7 +1,6 @@
 'use strict';
-// Checks the signature of a StudyNotes Pro key (offline) with the public key
-// below. The private key that makes keys is only on the maintainer's PC
-// (tools/licence/make-key.js); a key cannot be made from this file.
+// Offline verification. The maintainer keeps the original issuing key offline.
+// Optional shop orders use an independent signer on the Worker.
 const crypto = require('crypto');
 const { readKey, licenceState } = require('../shared/licence');
 
@@ -9,6 +8,12 @@ const { readKey, licenceState } = require('../shared/licence');
 // (no environment override: anyone could set their own key)
 const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA3xaoWhdwpGnqoTyKodBczVSHlNMJUQGEjKKSAOpOtvk=
+-----END PUBLIC KEY-----`;
+
+// Separate Ed25519 SPKI for keys the shop makes. The shop opens only when the Worker
+// holds its private half and the shop settings; empty disables the shop for good.
+const SHOP_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA46acKhWP0o6IZZtOyfknVWzuzLM7FM26L7ynletRG7U=
 -----END PUBLIC KEY-----`;
 
 // Ed25519, SPKI PEM: checks the activation tokens the licence server signs
@@ -19,6 +24,14 @@ MCowBQYDK2VwAyEAk7l6cZEujUysME4LmCj7ZmSRHBYeMMR1xrosUOAdeaY=
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+function fingerprint(pem, privateKey = false) {
+  try {
+    const key = crypto.createPublicKey(privateKey ? crypto.createPrivateKey(pem) : pem);
+    if (key.asymmetricKeyType === 'ed25519') return hash(key.export({ type: 'spki', format: 'der' }));
+  } catch { /* Missing or malformed. */ }
+  return null;
+}
+
 function keyId(key) {
   const id = readKey(key)?.payload.id;
   return typeof id === 'string' && id ? hash(id) : null;
@@ -28,11 +41,18 @@ function verifySignature(data, sig, publicKey) {
   return crypto.verify(null, Buffer.from(data), publicKey, Buffer.from(sig, 'base64url'));
 }
 
-function verify(key, publicKey = PUBLIC_KEY) {
+function verify(key, publicKey = [PUBLIC_KEY, SHOP_PUBLIC_KEY]) {
   const k = readKey(key);
   if (!k) return false;
-  try { return verifySignature(k.data, k.sig, publicKey); } catch { return false; }
+  return [publicKey].flat().some(pub => {
+    if (!pub) return false;
+    try { return verifySignature(k.data, k.sig, pub); } catch { return false; }
+  });
 }
+
+// Only this digest travels through checkout. Knowing even the local reference
+// isn't enough to claim the order without the originating device's signature.
+const purchaseId = (reference, device) => hash(reference + ':' + device);
 
 function verifyActivation(token, publicKey = ACTIVATION_PUBLIC_KEY) {
   if (typeof token !== 'string' || token.length > 1024 || !/^[\w-]+\.[\w-]+$/.test(token)) return null;
@@ -61,7 +81,8 @@ function acceptsRevocations(next, previous) {
 function proofMessage(route, body) {
   const { key, device, timestamp, nonce, idToken, transfer } = body;
   return Buffer.from(JSON.stringify(['StudyNotes licence proof v1', route, keyId(key) || '', device, timestamp, nonce,
-    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true]));
+    typeof key === 'string' ? hash(key) : '', typeof idToken === 'string' ? hash(idToken) : '', transfer === true,
+    ...(route === 'claim' ? [body.reference] : [])]));
 }
 
 function state({ version, key, issuingKey, token, activationKey, device, revocations, accountBound }) {
@@ -81,4 +102,4 @@ function state({ version, key, issuingKey, token, activationKey, device, revocat
 }
 
 module.exports = { verify, verifyActivation, state, keyId, hash, isHash, acceptsRevocations, proofMessage,
-  PUBLIC_KEY, ACTIVATION_PUBLIC_KEY };
+  PUBLIC_KEY, SHOP_PUBLIC_KEY, ACTIVATION_PUBLIC_KEY, purchaseId, fingerprint };

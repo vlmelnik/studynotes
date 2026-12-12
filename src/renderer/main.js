@@ -20,8 +20,9 @@ import { shortcutTable } from './shortcut-settings.js';
 import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
-import { onProTransition } from './pro-window.js';
+import { onProTransition, showProUnlocked } from './pro-window.js';
 import { proSection } from './pro-section.js';
+import { copyProKey, waitForPurchase } from './pro-purchase.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
@@ -65,6 +66,12 @@ class App {
     const local = h('button', { class: 'btn small', hidden: true, onclick: () => submit(false) }, 'Activate for this computer only');
     const move = h('button', { class: 'btn small', hidden: true, onclick: () => submit(linkOnMove, true) }, 'Move Pro to this computer');
     const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
+    const copy = copyProKey(() => this.settings.proKey);
+    const release = h('button', { class: 'btn small', onclick: async () => {
+      if (await confirmDialog('Remove Pro from this computer?', 'Save your key first. You can then activate it on another computer immediately.',
+        { okLabel: 'Remove Pro', danger: true })) await run(() => window.api.releasePro(), true);
+      (release.hidden ? input : release).focus();
+    } }, 'Remove Pro from this computer');
     const binding = h('small', { class: 'hint wrap' }, tr('Activation binds Pro to this computer.'));
     if (this.hasCap('driveSync')) {
       activate.disabled = true;
@@ -82,6 +89,9 @@ class App {
     const newDevice = () => tr('This computer looks new to StudyNotes Pro.');
     const googleRestore = () => tr('Sign in with the Google account linked to Pro to restore it immediately.');
     const show = (p) => {
+      copy.hidden = p.reason !== 'activated';
+      release.hidden = copy.hidden || p.accountBound;
+      copy.textContent = tr('Copy');
       restore.hidden = !signedIn || p.pro;
       move.hidden = true;
       st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
@@ -92,14 +102,22 @@ class App {
               : p.reason === 'superseded' ? tr('Pro was moved to another computer or the activation was reset.')
                 : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}. ${tr(p.reason)}.`
                   : tr('Without a key: the free features.');
+      if (p.pro && (p.name || p.expires)) {
+        st.replaceChildren(h('span', {}, st.textContent));
+        if (p.name) st.append(h('span', { class: 'no-i18n' }, ' · ', p.name));
+        if (p.expires) st.append(' · ', tr('Valid through'), ' ', p.expires);
+      }
     };
-    this.refreshProField = (p) => { if (st.isConnected) show(p); };
+    this.refreshProField = (p, key) => {
+      if (key) input.value = key;
+      if (st.isConnected) show(p);
+    };
     const submit = (useGoogle, transfer = false) => {
       linkOnMove = useGoogle;
       return run(() => window.api.activatePro(input.value, transfer, useGoogle));
     };
-    const run = async (request) => {
-      const controls = [input, activate, local, move, restore];
+    const run = async (request, releasing = false) => {
+      const controls = [input, activate, local, move, restore, release, copy];
       for (const control of controls) control.disabled = true;
       try {
         const { state, key, code, reason, canTransfer, transferAt } = await request();
@@ -110,7 +128,8 @@ class App {
         const messages = {
           revoked: 'This Pro key has been revoked.',
           superseded: 'Pro was moved to another computer or the activation was reset.',
-          offline: 'Activation is unavailable. Check your connection and try again.',
+          offline: releasing ? 'Could not remove Pro. Your key is still saved. Check your connection and try again.'
+            : 'Activation is unavailable. Check your connection and try again.',
           device_storage: 'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.',
           agreement: 'Accept the StudyNotes agreement before activating Pro.',
           google_sign_in: 'Sign in again in Google Drive settings, then try again.',
@@ -118,6 +137,11 @@ class App {
           invalid_response: 'The activation could not be verified.',
           invalid_device: 'The computer could not be verified. Check its date and time and try again.',
           replayed_request: 'This activation request was already used. Try again.',
+          rate_limit: 'Too many requests. Try again in a minute.',
+          pending: 'A purchase is in progress. Open StudyNotes Pro to check it.',
+          release_limit: 'You can remove Pro from a computer once every seven days.',
+          not_bound: 'This key is no longer bound to this computer.',
+          not_available: 'This action is unavailable. Try again later.',
         };
         if (code === 'in_use') {
           const date = transferAt && new Date(transferAt).toLocaleDateString();
@@ -139,7 +163,8 @@ class App {
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
       h('small', { class: 'hint wrap' }, 'StudyNotes stores your signed key and device or account binding, and verifies a Google ID token when you choose Google activation.'),
-      binding, h('div', { class: 'row wrap' }, input, activate, local, move, restore), st);
+      binding, h('div', { class: 'row wrap' }, input, copy, activate, local, move, restore), st,
+      h('div', { class: 'row wrap' }, release));
   }
 
   // the AI button shows when switched on, or when an assistant is installed and it was not switched off
@@ -190,6 +215,7 @@ class App {
     this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, smoothInk: true, sidebarHidden: window.innerWidth < 700, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     migrateAiButton(this.settings.ai);
     this.applyTheme();
+    this.applyMotion();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
@@ -287,7 +313,10 @@ class App {
     // (skip when opened read-only, since acceptance cannot be saved)
     if (!this.info.readOnly) {
       const agreed = this.agreementPending || Promise.resolve();
-      agreed.then(() => maybeShowWhatsNew(this));
+      agreed.then(() => {
+        maybeShowWhatsNew(this);
+        if (this.info.purchasePending && window.api.claimPro) waitForPurchase(this);
+      });
     }
     // PDF files opened with StudyNotes from Explorer.
     if (this.hasCap('externalPdf')) {
@@ -697,6 +726,17 @@ class App {
     }
   }
 
+  // 'system' | 'on' | 'off' → data-motion full, calm (Windows asks for less motion) or off
+  applyMotion() {
+    const pref = this.settings.motion || 'system';
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    document.documentElement.dataset.motion = pref === 'on' ? 'full' : pref === 'off' ? 'off' : mq.matches ? 'calm' : 'full';
+    if (!this._motionWatch) {
+      this._motionWatch = true;
+      mq.addEventListener('change', () => this.applyMotion());
+    }
+  }
+
   setTheme(pref) {
     this.settings.theme = pref;
     this.applyTheme();
@@ -735,6 +775,12 @@ class App {
             class: `chip${(s.theme || 'light') === v ? ' active' : ''}`,
             onclick: (e) => { this.setTheme(v); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label)))),
+        h('div', { class: 'field' }, h('span', {}, 'Animations'),
+          h('div', { class: 'row' }, ...[['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']].map(([v, label]) => h('button', {
+            class: `chip${(['on', 'off'].includes(s.motion) ? s.motion : 'system') === v ? ' active' : ''}`, dataset: { motion: v },
+            onclick: (e) => { s.motion = v; this.applyMotion(); this.saveSettings(); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
+          }, label))),
+          h('small', { class: 'hint' }, 'Effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.')),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
@@ -787,7 +833,7 @@ class App {
           : `StudyNotes ${this.info.version}.`),
         this.proField(),
       ]],
-      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus())]],
+      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus(), () => showProUnlocked({ replay: true }))]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
     const built = new Map();
@@ -798,6 +844,7 @@ class App {
     const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
+      if (sec[0] === 'general') built.delete('general'); // (an import may have changed its values)
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
       guide?.dispose();
       guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
@@ -1339,6 +1386,8 @@ class App {
       }
       for (const { editor } of this.editors) editor.renderOptions();
       this.refreshShortcutLabels();
+      this.applyTheme();
+      this.applyMotion();
       toast('Settings imported');
     } catch (err) { toast('Import failed: ' + err.message, { error: true }); }
   }

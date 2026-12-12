@@ -43,8 +43,8 @@ async function stats(request, env, url, now) {
   return json(200, { from, through, daily: [...daily.values()] });
 }
 
-export function createWorker({ fetch = globalThis.fetch, cache, now = Date.now, issuingPublicKey } = {}) {
-  const licence = createLicence({ fetch, cache, now, issuingPublicKey });
+export function createWorker({ fetch = globalThis.fetch, cache, now = Date.now, issuingPublicKey, shopPublicKey } = {}) {
+  const licence = createLicence({ fetch, cache, now, issuingPublicKey, shopPublicKey });
   return {
     async fetch(request, env, ctx) {
       const url = new URL(request.url);
