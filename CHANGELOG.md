@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+- Settings → General → Animations: like Windows, on or off. Windows can switch off animations for all apps; "On" shows them in StudyNotes anyway (the Pro page, handwriting that turns into text, the guide).
+
 - Settings window: bigger – it uses the screen, with a margin around it.
 
 - Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
 
-- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro.
+- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro. It follows the light and the dark theme, and the unlock animation can be played again there.
 
 - Guide: every topic about a feature now has a clip or a picture that shows where to find it, with a loading animation while it downloads.
 

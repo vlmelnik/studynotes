@@ -21,7 +21,7 @@ import { shortcutTable } from './shortcut-settings.js';
 import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
-import { onProTransition } from './pro-window.js';
+import { onProTransition, showProUnlocked } from './pro-window.js';
 import { proSection } from './pro-section.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
@@ -190,6 +190,7 @@ class App {
     this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, smoothInk: true, sidebarHidden: window.innerWidth < 700, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     migrateAiButton(this.settings.ai);
     this.applyTheme();
+    this.applyMotion();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
@@ -697,6 +698,17 @@ class App {
     }
   }
 
+  // 'system' | 'on' | 'off' → data-motion full, calm (Windows asks for less motion) or off
+  applyMotion() {
+    const pref = this.settings.motion || 'system';
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    document.documentElement.dataset.motion = pref === 'on' ? 'full' : pref === 'off' ? 'off' : mq.matches ? 'calm' : 'full';
+    if (!this._motionWatch) {
+      this._motionWatch = true;
+      mq.addEventListener('change', () => this.applyMotion());
+    }
+  }
+
   setTheme(pref) {
     this.settings.theme = pref;
     this.applyTheme();
@@ -735,6 +747,12 @@ class App {
             class: `chip${(s.theme || 'light') === v ? ' active' : ''}`,
             onclick: (e) => { this.setTheme(v); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label)))),
+        h('div', { class: 'field' }, h('span', {}, 'Animations'),
+          h('div', { class: 'row' }, ...[['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']].map(([v, label]) => h('button', {
+            class: `chip${(s.motion || 'system') === v ? ' active' : ''}`, dataset: { motion: v },
+            onclick: (e) => { s.motion = v; this.applyMotion(); this.saveSettings(); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
+          }, label))),
+          h('small', { class: 'hint' }, 'Windows can switch off animations for all apps. "On" shows them in StudyNotes anyway.')),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
@@ -787,7 +805,7 @@ class App {
           : `StudyNotes ${this.info.version}.`),
         this.proField(),
       ]],
-      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus())]],
+      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus(), () => showProUnlocked({ replay: true }))]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
     const built = new Map();

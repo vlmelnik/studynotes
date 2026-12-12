@@ -125,8 +125,27 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     const sparkle = () => proPage.locator('.pro-fly').first().evaluate((el) => getComputedStyle(el).animationName);
     check('sparkles fly out of the logo', await sparkle() === 'pro-fly');
     await win.emulateMedia({ reducedMotion: 'reduce' });
-    check('reduced motion leaves them still', await sparkle() === 'none' &&
-      await proPage.evaluate((el) => el.getAnimations({ subtree: true }).length === 0));
+    const still = () => proPage.evaluate((el) => el.getAnimations({ subtree: true }).length === 0);
+    await win.waitForFunction(() => document.documentElement.dataset.motion === 'calm');
+    check('Windows asks for less motion: the stars only fade', await sparkle() === 'pro-fade' &&
+      await proPage.locator('.pro-logo').evaluate((el) => getComputedStyle(el).animationName) === 'none');
+    const motion = async (value) => {
+      await settings.locator('.settings-tab[data-key=general]').click();
+      await settings.locator(`[data-motion=${value}]`).click();
+      await proTab.click();
+    };
+    await motion('on');
+    check('animations switched on in StudyNotes play although Windows asks for less', await sparkle() === 'pro-fly');
+    await motion('off');
+    check('animations switched off leave everything still', await still());
+    await motion('system');
+    const colours = () => proPage.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    const light = await colours();
+    await ed(() => window.__app.setTheme('dark'));
+    const dark = await colours();
+    await ed(() => window.__app.setTheme('light'));
+    const bright = (c) => c.match(/\d+/g).slice(0, 3).reduce((a, b) => a + Number(b), 0) > 384;
+    check('the Pro page follows the light and the dark theme', !bright(light[0]) && bright(light[1]) && bright(dark[0]) && !bright(dark[1]), [light, dark]);
     await win.emulateMedia({ reducedMotion: 'no-preference' });
     // a laptop at 150 % scaling: stuck to the bottom, the buttons would hide half of the table
     const size = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -230,6 +249,11 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
           !!(await proPage.locator('.pro-licensee').textContent()).trim() &&
           await proPage.locator('.pro-feature .pro-column .pro-yes').count() === PRO_FEATURES.length &&
           await proPage.getByRole('button', { name: 'Get StudyNotes Pro' }).count() === 0);
+        await win.emulateMedia({ reducedMotion: 'reduce' });
+        await proPage.getByRole('button', { name: 'Play the unlock animation' }).click();
+        check('the unlock animation can be played again, in full even with less motion', await animation('.pro-logo') === 'pro-seal');
+        await win.keyboard.press('Escape');
+        await win.emulateMedia({ reducedMotion: 'no-preference' });
       }
       await win.locator(`.settings-tab[data-key=${section}]`).click();
       check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());
@@ -366,10 +390,10 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     }, p);
     await reducedUnlock.waitFor();
     const start = reducedUnlock.getByRole('button', { name: 'Start using Pro' });
-    check('reduced motion presents the final unlock state immediately',
+    check('reduced motion presents the final unlock state with nothing but a soft fade',
       await start.isVisible() && await reducedUnlock.locator('.pro-lock:visible').count() === 0 &&
       await reducedUnlock.locator('.pro-check:visible').count() === PRO_FEATURES.length &&
-      await reducedUnlock.evaluate((el) => el.getAnimations({ subtree: true }).length === 0));
+      await reducedUnlock.evaluate((el) => el.getAnimations({ subtree: true }).every((a) => ['fade', 'pro-fade'].includes(a.animationName))));
     await start.click();
     check('Start using Pro dismisses the unlock window', !await reducedUnlock.isVisible());
   } finally {

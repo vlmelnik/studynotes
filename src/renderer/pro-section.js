@@ -45,7 +45,7 @@ function comparison(info) {
         h('th', { scope: 'row' }, feature.name), h('td', {}, yes()), column(yes())))));
 }
 
-export function proSection(app, openKey) {
+export function proSection(app, openKey, replay) {
   const state = app.info.pro;
   const active = app.hasPro();
   const desktop = app.info.platform !== 'web' && app.info.platform !== 'android';
@@ -55,7 +55,8 @@ export function proSection(app, openKey) {
       h('h2', { class: 'pro-headline no-i18n' }, 'StudyNotes ', h('span', { class: 'pro-badge' }, 'PRO')),
       h('p', { class: 'pro-lead' }, active
         ? [h('span', {}, 'Pro is active'), state.name ? h('span', { class: 'pro-licensee no-i18n' }, ' · ', state.name) : null]
-        : desktop ? 'AI, dictation and live handwriting. One purchase unlocks Pro for good.' : 'One purchase unlocks Pro for good.')),
+        : desktop ? 'AI, dictation and live handwriting. One purchase unlocks Pro for good.' : 'One purchase unlocks Pro for good.'),
+      active ? h('button', { type: 'button', class: 'pro-key-link', onclick: replay }, 'Play the unlock animation') : null),
     comparison(app.info),
     active ? null : h('footer', { class: 'pro-controls' },
       h('button', { type: 'button', class: 'pro-cta', onclick: openKey }, 'Get StudyNotes Pro'),
