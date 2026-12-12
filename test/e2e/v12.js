@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { onDesktop, launch: launchApp } = require('./harness/app');
+const { WEB, onDesktop, launch: launchApp } = require('./harness/app');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v12-'));
@@ -234,6 +234,9 @@ const { onDesktop, launch: launchApp } = require('./harness/app');
   }));
   check('dark mode: interface dark, pages keep their paper colour (cream)', dark.theme === 'dark' && dark.desk !== 'rgb(230, 227, 221)' && dark.page === 'rgb(250, 246, 232)', JSON.stringify(dark));
   await win.screenshot({ path: path.join(out, 'v12-04-dark.png') });
+  // Settings are debounced for 400 ms. A fast headless screenshot can
+  // finish before that write starts. Observe the saved value through the API.
+  if (WEB) await win.waitForFunction(async () => (await window.api.info()).settings.theme === 'dark', null, { timeout: 5000 });
   const saved = await ed(() => window.api.info().then((i) => i.settings.theme));
   check('dark mode is remembered', saved === 'dark');
 

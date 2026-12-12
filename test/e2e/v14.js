@@ -24,7 +24,7 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   // An "older version" was used before: the What's new window must show once.
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ settings: { lastSeenVersion: '1.3.0' } }));
-  let { app, win, ed } = await launch();
+  let { app, win, ed, host } = await launch();
 
   // ===================================================================== A. What's new
   if (sections.includes('A')) {
@@ -272,8 +272,10 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   if (sections.includes('K') && rel) {
     await ed(() => window.__app.closeAll && window.__app.closeAll());
     const f = path.join(libDir, rel, 'notebook.json');
+    await host.syncDisk();
     const m0 = fs.statSync(f).mtimeMs;
     await ed(async (r) => { const e = await window.__app.openNotebook(r); e.viewer.scroller.scrollTop += 300; await new Promise((res) => setTimeout(res, 400)); await window.__app.closeEditor(e); }, rel);
+    await host.syncDisk();
     const m1 = fs.statSync(f).mtimeMs;
     check('K: opening, scrolling and closing a notebook does not rewrite it (nothing to sync)', m0 === m1, `${m0} ${m1}`);
   }

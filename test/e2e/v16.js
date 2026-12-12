@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v16-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v16-${name}.png`) });
@@ -251,12 +251,14 @@ const launch = () => launchApp({ tmp });
     await zoom1();
     await win.waitForTimeout(400);
     await ed(() => window.__app.active.setTool('select'));
-    await win.waitForSelector('input.form-field', { timeout: 6000 }).catch(() => {});
-    await win.locator('input.form-field').click();
-    await win.keyboard.type('Jane');
-    await win.waitForTimeout(200);
-    const form = await ed(() => window.__app.active.doc.nb.form);
-    check('H: a PDF form field takes typing directly, with the select tool', form && form.Name === 'Jane', JSON.stringify(form));
+    if (onDesktop('H: PDF form fields', 'Fill and Sign requires desktop PDF forms')) {
+      await win.waitForSelector('input.form-field', { timeout: 6000 }).catch(() => {});
+      await win.locator('input.form-field').click();
+      await win.keyboard.type('Jane');
+      await win.waitForTimeout(200);
+      const form = await ed(() => window.__app.active.doc.nb.form);
+      check('H: a PDF form field takes typing directly, with the select tool', form && form.Name === 'Jane', JSON.stringify(form));
+    }
     // text selection: "quick brown" on line 1 (baseline y = 842-760 = 82)
     const [x0, y0] = await at(89, 77), [x1, y1] = await at(165, 77);
     await win.mouse.move(x0 - 5, y0); await win.waitForTimeout(400); // hover: text loads
