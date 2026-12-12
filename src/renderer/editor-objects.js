@@ -3,6 +3,7 @@
 import { h, toast, modal, promptDialog, parseRange } from './ui.js';
 import { libUrl } from './lib-url.js';
 import { uid, textBBox, itemBBox } from './tools.js';
+import { drawStrokes } from './inkrender.js';
 import { PdfDoc } from './pdfdoc.js';
 import { round2 } from '../shared/geometry.js';
 import { parseRich, richToPlain, editedPlain, plainToHtml } from '../shared/richtext.js';
@@ -1568,6 +1569,17 @@ export const objectsMixin = {
     try {
       if (plan.png && plan.png.mode === 'original') {
         out.png = new Uint8Array(await (await fetch(this.assetUrl(c.items[0].src))).arrayBuffer());
+      } else if (plan.png && c.strokes?.length && !c.items?.length && !c.texts?.length &&
+                 ['web', 'android'].includes(this.app.info.platform)) {
+        // The browser cannot capture the Electron window. Render the selected
+        // strokes directly, including any parts outside the visible viewport.
+        const { width, height, scale } = plan.png;
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        drawStrokes(canvas.getContext('2d'), c.strokes, scale, { ox: -c.bbox[0] * scale, oy: -c.bbox[1] * scale });
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (blob) out.png = new Uint8Array(await blob.arrayBuffer());
       } else if (plan.png) {
         // shortcut: a screenshot of the selection as shown (screen resolution, only its visible part); render off screen if sharper copies are wanted
         const index = this.pages.findIndex((p) => p.id === c.pageId);

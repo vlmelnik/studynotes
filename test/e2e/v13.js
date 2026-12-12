@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const packaged = !!process.env.STUDYNOTES_EXE;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v13-'));
@@ -48,7 +48,7 @@ const driveFile = (p) => { const [id] = Object.entries(driveIndex()).find(([, f]
 
   // =====================================================================
   // A. sync & data safety
-  if (sections.includes('A') && !packaged) {
+  if (sections.includes('A') && !packaged && onDesktop('backup and crash recovery', 'uses disk snapshots, fake Drive and a killed Electron process')) {
     await win.keyboard.press('p');
     await draw([[100, 120], [200, 140], [300, 120]]);
     await win.waitForTimeout(2600); // autosave: at most ~2 s

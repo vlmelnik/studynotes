@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { check, errors, finish } = require('./harness/report');
-const { launch, root } = require('./harness/app');
+const { onDesktop, launch, root } = require('./harness/app');
 const { at } = require('./harness/page');
 
 async function sizeFits(input) {
@@ -59,10 +59,12 @@ async function sizeFits(input) {
   try {
     win.setDefaultTimeout(10000);
     // Keep Settings screenshots independent of which CLIs are installed on the host.
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('chat:info');
-      ipcMain.handle('chat:info', () => ({ found: false }));
-    });
+    if (onDesktop('CLI discovery stub', 'Electron IPC only')) {
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('chat:info');
+        ipcMain.handle('chat:info', () => ({ found: false }));
+      });
+    }
     await ed(async () => {
       const a = window.__app;
       const r = await window.api.createNotebook('', { title: 'Notebook example', paper: 'lined', pageCount: 2 });
@@ -122,11 +124,13 @@ async function sizeFits(input) {
       return e.testPicked && e.pageData(e.pages[0].id).strokes.length === n;
     }, beforePick[1]));
     await win.keyboard.up('Alt');
-    const noMenu = await app.evaluate(({ BrowserWindow, Menu }) => !Menu.getApplicationMenu() && !BrowserWindow.getAllWindows()[0].isMenuBarVisible());
-    await win.keyboard.press('Alt');
-    await win.keyboard.press('ArrowRight');
-    await win.keyboard.press('ArrowDown');
-    check('Alt and arrow keys leave notebook focus in the renderer', noMenu && await ed(() => document.hasFocus() && !document.activeElement.closest('.tool-options, .topbar')));
+    if (onDesktop('native Alt menu', 'Electron menu bar')) {
+      const noMenu = await app.evaluate(({ BrowserWindow, Menu }) => !Menu.getApplicationMenu() && !BrowserWindow.getAllWindows()[0].isMenuBarVisible());
+      await win.keyboard.press('Alt');
+      await win.keyboard.press('ArrowRight');
+      await win.keyboard.press('ArrowDown');
+      check('Alt and arrow keys leave notebook focus in the renderer', noMenu && await ed(() => document.hasFocus() && !document.activeElement.closest('.tool-options, .topbar')));
+    }
     await recent.hover();
     check('pointer highlights return after Alt is released', await bg(recent) !== resting[0]);
 
@@ -177,18 +181,20 @@ async function sizeFits(input) {
     await win.locator('.tool-options').getByRole('button', { name: 'Decrease size' }).click();
     check('the pen size stepper decreases width', await size.inputValue() === '5.5');
 
-    await ed(() => window.__app.active.aiPanel.open());
-    await win.locator('.ai-panel').waitFor();
-    await win.mouse.move(...point);
-    await size.hover();
-    await sizeMenu.getByRole('menuitem').first().hover();
-    await win.setViewportSize({ width: 900, height: 640 });
-    const overflowSize = win.locator('.tool-options .bar-more-pop:not(.open) .tool-size');
-    await overflowSize.waitFor({ state: 'attached' });
-    check('resizing closes the size list when its field moves into collapsed More', await sizeMenu.count() === 0);
-    await win.keyboard.press('Escape');
-    await win.setViewportSize({ width: 1500, height: 940 });
-    await ed(() => window.__app.active.aiPanel.close());
+    if (onDesktop('resizing with the assistant panel', 'the web build has no unlocked CLI panel')) {
+      await ed(() => window.__app.active.aiPanel.open());
+      await win.locator('.ai-panel').waitFor();
+      await win.mouse.move(...point);
+      await size.hover();
+      await sizeMenu.getByRole('menuitem').first().hover();
+      await win.setViewportSize({ width: 900, height: 640 });
+      const overflowSize = win.locator('.tool-options .bar-more-pop:not(.open) .tool-size');
+      await overflowSize.waitFor({ state: 'attached' });
+      check('resizing closes the size list when its field moves into collapsed More', await sizeMenu.count() === 0);
+      await win.keyboard.press('Escape');
+      await win.setViewportSize({ width: 1500, height: 940 });
+      await ed(() => window.__app.active.aiPanel.close());
+    }
 
     await win.mouse.move(...point);
     await size.hover();
@@ -369,64 +375,66 @@ async function sizeFits(input) {
     await shot('settings-general');
     check('General has no key field and keyboard shortcuts have a tab', await win.getByLabel('StudyNotes Pro key').count() === 0 &&
       await win.locator('.settings-tab[data-key=shortcuts]').count() === 1);
-    await win.locator('.settings-tab[data-key=ai]').click();
-    await win.getByLabel('Chat with', { exact: true }).click();
-    await win.getByRole('menuitemradio', { name: 'Claude Code' }).click();
-    await shot('settings-ai');
-    const engine = win.getByLabel('Chat with', { exact: true });
-    if (await engine.evaluate((el) => el.tagName === 'BUTTON')) {
-      await engine.press('Enter');
-      await shot('settings-dropdown');
-      await win.keyboard.press('ArrowDown');
-      await win.keyboard.press('Enter');
-      check('arrow keys and Enter save the chat engine', await ed(() => window.__app.settings.ai.engine) === 'codex');
-      check('choosing a chat engine restores button focus', await engine.evaluate((el) => document.activeElement === el));
-      await engine.press('Enter');
-      await win.keyboard.press('g');
-      await win.keyboard.press('Enter');
-      check('typing a model prefix selects the matching engine', await ed(() => window.__app.settings.ai.engine) === 'agy');
-      await engine.press('Enter');
-      await win.keyboard.press('Escape');
-      check('Escape closes the dropdown and returns focus to its button inside Settings', await engine.evaluate((el) =>
-        document.activeElement === el && el.getAttribute('aria-expanded') === 'false'));
-      await engine.press('Enter');
-      await win.keyboard.press('Tab');
-      check('Tab closes the dropdown and moves to the next control', await engine.getAttribute('aria-expanded') === 'false' &&
-        await ed(() => document.activeElement.matches('.provider-head .icon-btn')));
+    if (onDesktop('assistant providers', 'requires the desktop provider settings')) {
+      await win.locator('.settings-tab[data-key=ai]').click();
+      await win.getByLabel('Chat with', { exact: true }).click();
+      await win.getByRole('menuitemradio', { name: 'Claude Code' }).click();
+      await shot('settings-ai');
+      const engine = win.getByLabel('Chat with', { exact: true });
+      if (await engine.evaluate((el) => el.tagName === 'BUTTON')) {
+        await engine.press('Enter');
+        await shot('settings-dropdown');
+        await win.keyboard.press('ArrowDown');
+        await win.keyboard.press('Enter');
+        check('arrow keys and Enter save the chat engine', await ed(() => window.__app.settings.ai.engine) === 'codex');
+        check('choosing a chat engine restores button focus', await engine.evaluate((el) => document.activeElement === el));
+        await engine.press('Enter');
+        await win.keyboard.press('g');
+        await win.keyboard.press('Enter');
+        check('typing a model prefix selects the matching engine', await ed(() => window.__app.settings.ai.engine) === 'agy');
+        await engine.press('Enter');
+        await win.keyboard.press('Escape');
+        check('Escape closes the dropdown and returns focus to its button inside Settings', await engine.evaluate((el) =>
+          document.activeElement === el && el.getAttribute('aria-expanded') === 'false'));
+        await engine.press('Enter');
+        await win.keyboard.press('Tab');
+        check('Tab closes the dropdown and moves to the next control', await engine.getAttribute('aria-expanded') === 'false' &&
+          await ed(() => document.activeElement.matches('.provider-head .icon-btn')));
 
-      const notesFont = win.getByLabel('Notes font', { exact: true });
-      await notesFont.click();
-      const choices = win.locator('.choices-menu');
-      const scrollbar = await choices.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.right - (el.offsetWidth - el.clientWidth) / 2, y: r.top + r.height / 2,
-          scrollable: el.scrollHeight > el.clientHeight };
-      });
-      await win.mouse.click(scrollbar.x, scrollbar.y);
-      await win.keyboard.press('ArrowDown');
-      check('the Notes font dropdown keeps keyboard navigation after a scrollbar click', scrollbar.scrollable &&
-        await ed(() => document.activeElement.matches('.choices-menu .menu-item')));
-      await win.mouse.click(scrollbar.x, scrollbar.y);
-      await win.keyboard.press('Escape');
-      check('Escape after a scrollbar click closes only the dropdown and restores focus', await notesFont.count() === 1 &&
-        await notesFont.evaluate((el) => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'));
-      // Recover the setup if Escape dismissed Settings on the unfixed build.
-      if (!await notesFont.count()) await ed(() => window.__app.showSettings('ai'));
-      await notesFont.click();
-      const search = win.locator('.dark-menu .menu-search');
-      await search.fill('caveat');
-      await win.keyboard.press('ArrowDown');
-      await win.keyboard.press('Enter');
-      check('search and keyboard selection save Notes style font', await ed(() => window.__app.settings.notesStyle?.ff) === 'caveat');
-      check('choosing a Notes font focuses the rebuilt dropdown button', await notesFont.evaluate((el) => document.activeElement === el));
-      const night = win.getByRole('radio', { name: 'Night pastel', exact: true });
-      await night.click();
-      check('a preset card picks that notes style', await ed(() => window.__app.settings.notesStyle?.preset) === 'night' &&
-        await night.getAttribute('aria-checked') === 'true');
-      await win.getByText('Marker behind headings', { exact: true }).click();
-      check('the marker switch saves into the notes style', await ed(() => window.__app.settings.notesStyle?.marker) === true);
-    } else {
-      check('Chat with uses the shared dropdown', false);
+        const notesFont = win.getByLabel('Notes font', { exact: true });
+        await notesFont.click();
+        const choices = win.locator('.choices-menu');
+        const scrollbar = await choices.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.right - (el.offsetWidth - el.clientWidth) / 2, y: r.top + r.height / 2,
+            scrollable: el.scrollHeight > el.clientHeight };
+        });
+        await win.mouse.click(scrollbar.x, scrollbar.y);
+        await win.keyboard.press('ArrowDown');
+        check('the Notes font dropdown keeps keyboard navigation after a scrollbar click', scrollbar.scrollable &&
+          await ed(() => document.activeElement.matches('.choices-menu .menu-item')));
+        await win.mouse.click(scrollbar.x, scrollbar.y);
+        await win.keyboard.press('Escape');
+        check('Escape after a scrollbar click closes only the dropdown and restores focus', await notesFont.count() === 1 &&
+          await notesFont.evaluate((el) => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'));
+        // Recover the setup if Escape dismissed Settings on the unfixed build.
+        if (!await notesFont.count()) await ed(() => window.__app.showSettings('ai'));
+        await notesFont.click();
+        const search = win.locator('.dark-menu .menu-search');
+        await search.fill('caveat');
+        await win.keyboard.press('ArrowDown');
+        await win.keyboard.press('Enter');
+        check('search and keyboard selection save Notes style font', await ed(() => window.__app.settings.notesStyle?.ff) === 'caveat');
+        check('choosing a Notes font focuses the rebuilt dropdown button', await notesFont.evaluate((el) => document.activeElement === el));
+        const night = win.getByRole('radio', { name: 'Night pastel', exact: true });
+        await night.click();
+        check('a preset card picks that notes style', await ed(() => window.__app.settings.notesStyle?.preset) === 'night' &&
+          await night.getAttribute('aria-checked') === 'true');
+        await win.getByText('Marker behind headings', { exact: true }).click();
+        check('the marker switch saves into the notes style', await ed(() => window.__app.settings.notesStyle?.marker) === true);
+      } else {
+        check('Chat with uses the shared dropdown', false);
+      }
     }
     await win.locator('.settings-tab[data-key=addons]').click();
     await shot('settings-addons');

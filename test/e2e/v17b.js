@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v17b-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v17b-${name}.png`) });
@@ -221,13 +221,18 @@ async function makePdf(file) {
     const sw2 = win.locator('.addon', { hasText: 'Editable scans' }).locator('.switch');
     await sw2.click(); await win.waitForTimeout(150);
     const es = await ed(() => window.__app.settings.editableScans);
-    check('Q: Add-ons includes the four Pro add-ons',
-      ['Editable scans', 'Speech to text', 'Handwriting becomes text', 'Remove background'].every((n) => names.includes(n))
-      && names.length === 4 && es === true, JSON.stringify({ names, es }));
-    await win.locator('.settings-tab[data-key=pen]').click();
-    await win.locator('.chip', { hasText: 'Google (online' }).click();
-    const eng = await ed(() => window.__app.settings.inkEngine);
-    check('Q: handwriting engine: Windows or Google', eng === 'google', eng);
+    if (onDesktop('desktop add-ons and pen engines', 'native speech and handwriting are unavailable')) {
+      check('Q: Add-ons includes the four Pro add-ons',
+        ['Editable scans', 'Speech to text', 'Handwriting becomes text', 'Remove background'].every((n) => names.includes(n))
+        && names.length === 4 && es === true, JSON.stringify({ names, es }));
+      await win.locator('.settings-tab[data-key=pen]').click();
+      await win.locator('.chip', { hasText: 'Google (online' }).click();
+      const eng = await ed(() => window.__app.settings.inkEngine);
+      check('Q: handwriting engine: Windows or Google', eng === 'google', eng);
+    } else {
+      check('Q: web offers only the working scan and background add-ons',
+        names.length === 2 && names.includes('Editable scans') && names.includes('Remove background') && es === true, JSON.stringify({ names, es }));
+    }
     const over = async () => ed(() => {
       const m = document.querySelector('.modal'); const mr = m.getBoundingClientRect();
       const bad = [...m.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.right > mr.right + 1 || r.left < mr.left - 1); });
@@ -266,10 +271,13 @@ async function makePdf(file) {
     await win.waitForTimeout(300);
     const ru2 = await latin();
     await shot(win, 'Q-addons-ru');
-    await win.locator('.settings-tab[data-key=ai]').click();
-    await win.locator('.provider-card[data-state=missing]').first().waitFor();
-    await win.locator('.provider-card summary').first().click();
-    const ruAi = await latin();
+    let ruAi = [];
+    if (onDesktop('assistant CLI translations', 'requires desktop providers')) {
+      await win.locator('.settings-tab[data-key=ai]').click();
+      await win.locator('.provider-card[data-state=missing]').first().waitFor();
+      await win.locator('.provider-card summary').first().click();
+      ruAi = await latin();
+    }
     check('Q: Russian: all settings texts are translated', !ru1.length && !ru2.length && !ruAi.length, JSON.stringify(ru1.concat(ru2, ruAi)));
     await win.locator('.settings-tab[data-key=general]').click();
     await win.locator('.modal [data-lang="en"]').click();

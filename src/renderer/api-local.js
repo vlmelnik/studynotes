@@ -939,7 +939,26 @@ export async function createLocalApi({
     sigRemove: async () => {},
 
     // ---------- Other ----------
-    screenPixel: async () => null,
+    // Page canvases have pointer-events disabled. Find their page first,
+    // then map the CSS position into each visible bitmap at its own scale.
+    screenPixel: async (x, y) => {
+      const page = globalThis.document?.elementFromPoint(x, y)?.closest('.page');
+      if (!page) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = getComputedStyle(page).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      for (const layer of page.querySelectorAll('.page-bg canvas, .page-ink')) {
+        const r = layer.getBoundingClientRect();
+        if (!layer.width || !layer.height || x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+        const sx = Math.floor((x - r.left) * layer.width / r.width);
+        const sy = Math.floor((y - r.top) * layer.height / r.height);
+        ctx.drawImage(layer, sx, sy, 1, 1, 0, 0, 1, 1);
+      }
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    },
     clipboardFiles: async () => [],
     copyToClipboard: async ({ png, text, html } = {}) => {
       const bytes = png ? toUint8Array(png) : null;

@@ -25,6 +25,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  web-parity:
+    if: >-
+      github.event_name != 'pull_request' || (
+        contains(github.event.pull_request.labels.*.name, 'full-e2e') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'full-e2e') &&
+        !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'guest-contrib/'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      # onnxruntime-node's install script downloads extra binaries; the CPU
+      # binary ships in the package, so skip it.
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Shared suites in headless Chrome
+        env:
+          WEB_SHARD: ${{ matrix.shard }}
+          SUITE_FILTER: ${{ inputs.suites }}
+        run: npm run test:e2e:web
+
   e2e-full:
     if: >-
       github.event_name != 'pull_request' || (

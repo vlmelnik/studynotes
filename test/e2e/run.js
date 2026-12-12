@@ -36,7 +36,7 @@ async function main() {
 
   const launch = () => launchApp({ tmp, library: libDir, userData });
 
-  let { app, win } = await launch();
+  let { app, win, host } = await launch();
   metricsApp = app;
   win.on('crash', () => console.log('!!! renderer crashed'));
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
@@ -242,13 +242,7 @@ async function main() {
   await win.keyboard.press('Control+c');
   check('Ctrl+C copies and lets the selection go', await win.evaluate(() => !window.__app.active.tools.sel && !!window.__app.active.tools.clip));
   await win.waitForTimeout(400);
-  const sys = await app.evaluate(async (electron) => {
-    const [item] = await electron.clipboard.read();
-    const get = async (t) => (item && item.types.includes(t) ? item.getType(t) : null);
-    const png = await get('image/png'), html = await get('text/html'), text = await get('text/plain');
-    const size = png ? electron.nativeImage.createFromBuffer(Buffer.from(await png.arrayBuffer())).getSize() : { width: 0, height: 0 };
-    return { text: text ? await text.text() : '', html: html ? await html.text() : '', img: size, types: item ? item.types : [] };
-  });
+  const sys = await host.clipboardRead();
   check('Ctrl+C puts a picture on the system clipboard, no marker text', sys.img.width > 10 && sys.img.height > 10 && !/StudyNotes-clip/.test(sys.text) && /StudyNotes-clip:\d+/.test(sys.html), JSON.stringify({ types: sys.types, text: sys.text.slice(0, 40), img: sys.img, html: sys.html.length }));
   await win.keyboard.press('Control+v');
   const n2 = await win.evaluate(() => { const ed = window.__app.active; return ed.pageData(ed.pages[0].id).strokes.length; });
@@ -312,6 +306,7 @@ async function main() {
 
   // ---------- persistence ----------
   await win.evaluate(() => window.__app.active.flush());
+  await host.syncDisk();
   const stored = JSON.parse(fs.readFileSync(path.join(libDir, rel, 'notebook.json'), 'utf8'));
   const firstId = stored.pages[0].id;
   const pageFile = path.join(libDir, rel, 'pages', firstId + '.json');
@@ -345,13 +340,13 @@ async function main() {
 
   // A sync client's conflict copy inside pages/ must not break anything.
   const pagesDir = path.join(libDir, rel, 'pages');
-  fs.writeFileSync(path.join(pagesDir, firstId + ' (1).json'), '{"strokes":[]}');
+  await host.writeLibraryFile(path.join(rel, 'pages', firstId + ' (1).json'), '{"strokes":[]}');
 
   // Close the window right after drawing (no explicit save): the close
   // handshake must still write the stroke.
   // Same path as the user clicking the window's X button.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  await new Promise((res) => app.process().once('exit', res));
+  await host.closeWindow();
+  await host.syncDisk();
   const blankNb = JSON.parse(fs.readFileSync(path.join(libDir, blankRel, 'notebook.json'), 'utf8'));
   const blankPage = path.join(libDir, blankRel, 'pages', blankNb.pages[0].id + '.json');
   check('stroke saved when the window is closed immediately', fs.existsSync(blankPage) && JSON.parse(fs.readFileSync(blankPage)).strokes.length === 1,

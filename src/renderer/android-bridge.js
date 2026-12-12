@@ -235,6 +235,9 @@ export async function handleBackButton({
   confirmExit = null,
   retryDelayMs = 300,
 } = {}) {
+  // The native listener is installed before the renderer starts. A Back
+  // press during cold start must not be interpreted as leaving the root.
+  if (!app) return 'loading';
   if (checkMenuOpen && checkMenuOpen()) {
     if (dismissMenu) dismissMenu();
     return 'menu';

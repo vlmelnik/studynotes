@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v14-'));
 const libDir = path.join(tmp, 'Library');
@@ -24,7 +24,7 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   // An "older version" was used before: the What's new window must show once.
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ settings: { lastSeenVersion: '1.3.0' } }));
-  let { app, win, ed } = await launch();
+  let { app, win, ed, host } = await launch();
 
   // ===================================================================== A. What's new
   if (sections.includes('A')) {
@@ -272,8 +272,10 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   if (sections.includes('K') && rel) {
     await ed(() => window.__app.closeAll && window.__app.closeAll());
     const f = path.join(libDir, rel, 'notebook.json');
+    await host.syncDisk();
     const m0 = fs.statSync(f).mtimeMs;
     await ed(async (r) => { const e = await window.__app.openNotebook(r); e.viewer.scroller.scrollTop += 300; await new Promise((res) => setTimeout(res, 400)); await window.__app.closeEditor(e); }, rel);
+    await host.syncDisk();
     const m1 = fs.statSync(f).mtimeMs;
     check('K: opening, scrolling and closing a notebook does not rewrite it (nothing to sync)', m0 === m1, `${m0} ${m1}`);
   }
@@ -281,7 +283,7 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   await app.close();
 
   // ===================================================================== L. open a PDF from the computer
-  if (sections.includes('L')) {
+  if (sections.includes('L') && onDesktop('external PDF', 'OS file association and in-place save')) {
     const docs = path.join(tmp, 'Documents');
     fs.mkdirSync(docs, { recursive: true });
     const file = path.join(docs, 'Lecture 7.pdf');

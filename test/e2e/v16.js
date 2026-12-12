@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v16-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v16-${name}.png`) });
@@ -29,7 +29,7 @@ const launch = () => launchApp({ tmp });
     doc.getForm().createTextField('Name').addToPage(pg, { x: 60, y: 600, width: 220, height: 24 });
     fs.writeFileSync(pdfFile, await doc.save());
   }
-  let { app, win, ed } = await launch();
+  let { app, win, host, ed } = await launch();
   const rel = await ed(async () => { const r = await window.api.createNotebook('', { title: 'v16', paper: 'blank', pageCount: 3 }); await window.__app.openNotebook(r); return r; });
   await win.waitForTimeout(500);
   const zoom1 = () => ed(() => { const v = window.__app.active.viewer; v.zoomTo(0.95, undefined, undefined, false); v.update(); });
@@ -251,12 +251,14 @@ const launch = () => launchApp({ tmp });
     await zoom1();
     await win.waitForTimeout(400);
     await ed(() => window.__app.active.setTool('select'));
-    await win.waitForSelector('input.form-field', { timeout: 6000 }).catch(() => {});
-    await win.locator('input.form-field').click();
-    await win.keyboard.type('Jane');
-    await win.waitForTimeout(200);
-    const form = await ed(() => window.__app.active.doc.nb.form);
-    check('H: a PDF form field takes typing directly, with the select tool', form && form.Name === 'Jane', JSON.stringify(form));
+    if (onDesktop('H: PDF form fields', 'Fill and Sign requires desktop PDF forms')) {
+      await win.waitForSelector('input.form-field', { timeout: 6000 }).catch(() => {});
+      await win.locator('input.form-field').click();
+      await win.keyboard.type('Jane');
+      await win.waitForTimeout(200);
+      const form = await ed(() => window.__app.active.doc.nb.form);
+      check('H: a PDF form field takes typing directly, with the select tool', form && form.Name === 'Jane', JSON.stringify(form));
+    }
     // text selection: "quick brown" on line 1 (baseline y = 842-760 = 82)
     const [x0, y0] = await at(89, 77), [x1, y1] = await at(165, 77);
     await win.mouse.move(x0 - 5, y0); await win.waitForTimeout(400); // hover: text loads
@@ -266,7 +268,7 @@ const launch = () => launchApp({ tmp });
     const menu = await win.locator('.pdf-sel-menu .menu-item').allTextContents();
     await win.locator('.pdf-sel-menu .menu-item', { hasText: 'Copy' }).click();
     await win.waitForTimeout(200);
-    const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    const copied = (await host.clipboardRead()).text;
     check('H: select printed PDF text → Copy / Highlight / Underline; copy gives the text', menu.length === 3 && /quick/.test(copied) && /brown/.test(copied), `menu ${menu.join('/')} copied "${copied}"`);
     // highlighter snaps to the second line
     await ed(() => { const e = window.__app.active; e.toolState.hl.snap = true; e.setTool('hl'); }); // (Snap to text is an option since 1.7)

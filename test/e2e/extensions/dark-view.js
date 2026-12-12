@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { PDFDocument, StandardFonts, rgb, concatTransformationMatrix, drawObject } = require('pdf-lib');
 const { PNG } = require('pdf-lib/cjs/utils/png');
 const { check, errors, finish } = require('../harness/report');
-const { launch } = require('../harness/app');
+const { onDesktop, launch } = require('../harness/app');
 
 const PAPER = [18, 28];
 const PICTURE = [300, 400];
@@ -126,6 +126,7 @@ async function fixture(ed, name, scan = false) {
       const app = window.__app;
       await app.makeCover(app.active.rel, app.active.pdfFor('main'));
     });
+    await session.host.syncDisk();
     const beforeCover = fs.readFileSync(coverPath);
     const brightPicture = await pixels('page', PICTURE);
     const ocrScale = 2200 / 600; // scale used for OCR on this fixture
@@ -148,6 +149,7 @@ async function fixture(ed, name, scan = false) {
     const stored = await ed(async ([rel, id]) => (await window.api.readPages(rel, [id]))[id], [a, pageId]);
     check('pen and highlighter still have their original colours on disk',
       same(stored?.strokes.map((st) => st.c), ['#000000', '#ffcc00']));
+    await session.host.syncDisk();
     check('source PDF bytes are unchanged', fs.readFileSync(sourcePath).equals(fs.readFileSync(name)));
     const raster = (f) => execFileSync('pdftoppm', ['-singlefile', '-r', '96', f], { maxBuffer: 8 * 1024 * 1024 });
     const text = (f) => execFileSync('pdftotext', [f, '-']);
@@ -157,6 +159,7 @@ async function fixture(ed, name, scan = false) {
       const app = window.__app;
       await app.makeCover(app.active.rel, app.active.pdfFor('main'));
     });
+    await session.host.syncDisk();
     check('regenerating a saved library cover produces identical bytes', fs.readFileSync(coverPath).equals(beforeCover));
 
     const livePoints = await ed(() => {
@@ -251,6 +254,7 @@ async function fixture(ed, name, scan = false) {
       return `${boardRel}/${board.pageData(board.pages[0].id).items[0].src}`;
     }, a);
     const expectedAsset = PNG.load(Buffer.from(beforeBoardRaster.split(',')[1], 'base64'));
+    await session.host.syncDisk();
     const actualAsset = PNG.load(fs.readFileSync(path.join(tmp, 'Library', boardAsset)));
     check('pasting a PDF onto a board stores the original light PNG raster',
       actualAsset.width === expectedAsset.width && actualAsset.height === expectedAsset.height
@@ -265,18 +269,20 @@ async function fixture(ed, name, scan = false) {
       (await pixels('page', PAPER))?.[0] === 255 && await blend() === 'multiply' && await ed(() =>
         window.__app.active.viewer.view(0).inkColor('#000000') === '#000000'));
 
-    const direct = path.join(tmp, 'Direct.pdf');
-    fs.copyFileSync(name, direct);
-    const directOpen = await ed(async (file) => {
-      const e = await window.__app.openPdfFile(file);
-      return { external: e?.isExternal, message: document.querySelector('.toast')?.textContent };
-    }, direct);
-    assert(directOpen.external, JSON.stringify(directOpen));
-    await win.locator('.editor').getByRole('button', { name: 'More', exact: true }).click();
-    check('directly opened PDFs cannot write a display preference back into the file',
-      await win.getByRole('menuitem', { name: 'Dark pages', exact: true }).count() === 0 && fs.readFileSync(direct).equals(fs.readFileSync(name)));
-    await win.keyboard.press('Escape');
-    await open(a);
+    if (onDesktop('direct PDF', 'in-place editing requires the desktop')) {
+      const direct = path.join(tmp, 'Direct.pdf');
+      fs.copyFileSync(name, direct);
+      const directOpen = await ed(async (file) => {
+        const e = await window.__app.openPdfFile(file);
+        return { external: e?.isExternal, message: document.querySelector('.toast')?.textContent };
+      }, direct);
+      assert(directOpen.external, JSON.stringify(directOpen));
+      await win.locator('.editor').getByRole('button', { name: 'More', exact: true }).click();
+      check('directly opened PDFs cannot write a display preference back into the file',
+        await win.getByRole('menuitem', { name: 'Dark pages', exact: true }).count() === 0 && fs.readFileSync(direct).equals(fs.readFileSync(name)));
+      await win.keyboard.press('Escape');
+      await open(a);
+    }
 
   } finally {
     if (app) await app.close();

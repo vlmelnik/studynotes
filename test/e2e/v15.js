@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { WEB, onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v15-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v15-${name}.png`) });
@@ -36,7 +36,7 @@ const launch = (extraArgs = []) => launchApp({ tmp, args: extraArgs });
       lang: document.documentElement.lang,
     }));
     await shot(win, '02-library-ru');
-    check('A: interface switches to Russian at once', lib.lang === 'ru' && lib.importBtn.includes('Импорт PDF') && lib.importBtn.includes('Заполнить и подписать'), JSON.stringify(lib.importBtn));
+    check('A: interface switches to Russian at once', lib.lang === 'ru' && lib.importBtn.includes('Импорт PDF') && (WEB ? lib.importBtn.includes('Создать') : lib.importBtn.includes('Заполнить и подписать')), JSON.stringify(lib.importBtn));
     check('A: user content is never translated (notebook "Pages" stays "Pages")', lib.card.includes('Pages'), JSON.stringify(lib.card));
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'RU' }); await window.__app.openNotebook(r); });
     await win.waitForTimeout(500);
@@ -49,7 +49,7 @@ const launch = (extraArgs = []) => launchApp({ tmp, args: extraArgs });
     await win.keyboard.press('Escape');
     await win.waitForTimeout(200);
     const back = await ed(() => [...document.querySelectorAll('.lib-actions .btn')].map((b) => b.textContent.trim()));
-    check('A: back to English restores every text', back.includes('Import PDF') && back.includes('Fill & sign'), JSON.stringify(back));
+    check('A: back to English restores every text', back.includes('Import PDF') && (WEB ? back.includes('New') : back.includes('Fill & sign')), JSON.stringify(back));
   }
 
   // notebook for the drawing tests, whole page visible
@@ -214,7 +214,7 @@ const launch = (extraArgs = []) => launchApp({ tmp, args: extraArgs });
   await app.close();
 
   // ===================================================================== H. Fill & sign
-  if (sections.includes('H')) {
+  if (sections.includes('H') && onDesktop('Fill and Sign', 'external PDF forms require the desktop')) {
     const docs = path.join(tmp, 'Docs');
     fs.mkdirSync(docs, { recursive: true });
     const file = path.join(docs, 'Antrag.pdf');

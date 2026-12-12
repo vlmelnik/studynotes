@@ -232,19 +232,24 @@ desktop Electron build (`src/renderer/main.js`) does not load any Capacitor code
 - Hardware back button via `@capacitor/app`: closes an open menu, dialog, or
   panel first, then closes the open notebook, navigates up a library folder, and
   exits the app from the library root.
-- Offline background removal (Pro, WebAssembly in a browser worker).
+- Offline background removal and editable scans use browser workers (Pro).
+  The Pro-open test build can exercise them. The installed app has no native
+  licence activation or purchase restore.
+- The emulator smoke test checks page insertion and deletion, undo and redo,
+  text and ink after restart, background saving, Back and trash recovery.
+  It waits for the foreground WebView to have focus before sending Back.
 
 ### What is hidden on Android
 
-Features gated off via `androidCapabilities()` (or web-only checks) are hidden
-in the UI until native/mobile equivalents are built:
+The following workflows are unavailable. Some entry points, such as AI
+settings, can still appear. See [the parity matrix](PARITY.md) for coverage.
 
 - Desktop-only workflows: Fill & Sign, opening/saving external PDFs in place,
   Windows Ink driver settings, reference reader dock, study capture, dictation,
-  AI CLI chat / Claude MCP, and choosing a custom library folder.
+  AI chat through a CLI or API key, MCP, stickers, and choosing a custom library folder.
 - `.studynotes` zip backup export/import and automatic local backups.
 - Google Drive sync (browser GIS pop-ups do not work in the Android WebView;
   needs a native Google sign-in plugin).
-- Handwriting-to-text (`inkToText`), Google Cloud OCR, and automatic background
-  OCR in the editor (awaiting on-device ARM profiling).
+- Handwriting-to-text (`inkToText`), Google Cloud OCR, and both manual and automatic
+  PDF search indexing via OCR. The worker itself runs in the web build.
 

@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v17-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v17-${name}.png`) });
@@ -281,7 +281,7 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
   }
 
   // ===================================================================== E. handwriting → text (fake recognizer outside Windows)
-  if (sections.includes('E')) {
+  if (sections.includes('E') && onDesktop('E: handwriting', 'requires the fake desktop recognizer')) {
     await setData({ strokes: [
       { id: 'w1', t: 'pen', c: '#1a4fd6', s: 2, p: [100, 400, 0.5, 130, 390, 0.5, 160, 405, 0.5] },
       { id: 'w2', t: 'pen', c: '#1a4fd6', s: 2, p: [180, 400, 0.5, 210, 392, 0.5, 240, 404, 0.5] },
@@ -542,16 +542,18 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     const handFonts = ['hand', 'caveat', 'pangolin', 'marck', 'badscript'];
     check('J: handwriting becomes text in a handwriting font, straight and sharp', t.length >= 2 && t.every((q) => handFonts.includes(q.ff) && !q.fx && !q.q),
       JSON.stringify(t.map((q) => [q.text, q.ff, q.fx || 0])));
-    const btn = win.locator('.toast-action', { hasText: 'Read better with Google' });
-    check('J: "Read better with Google" is offered', await btn.count() === 1);
-    if (await btn.count()) {
-      await btn.click();
-      await win.waitForFunction(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts.some((q) => q.text === 'Google line ok'), null, { timeout: 20000 }).catch(() => {});
-      const t2 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
-      check('J: Google\'s reading replaces the text (one undo step)', t2.length === t.length && t2.every((q) => q.text === 'Google line ok'), JSON.stringify(t2.map((q) => q.text)));
-      await ed(() => window.__app.active.undo());
-      const t3 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
-      check('J: undo brings the offline reading back', t3.length === t.length && t3.every((q) => q.text !== 'Google line ok'));
+    if (onDesktop('cloud OCR', 'requires the simulated Google service')) {
+      const btn = win.locator('.toast-action', { hasText: 'Read better with Google' });
+      check('J: "Read better with Google" is offered', await btn.count() === 1);
+      if (await btn.count()) {
+        await btn.click();
+        await win.waitForFunction(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts.some((q) => q.text === 'Google line ok'), null, { timeout: 20000 }).catch(() => {});
+        const t2 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
+        check('J: Google\'s reading replaces the text (one undo step)', t2.length === t.length && t2.every((q) => q.text === 'Google line ok'), JSON.stringify(t2.map((q) => q.text)));
+        await ed(() => window.__app.active.undo());
+        const t3 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
+        check('J: undo brings the offline reading back', t3.length === t.length && t3.every((q) => q.text !== 'Google line ok'));
+      }
     }
   }
 
@@ -680,7 +682,7 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     check('U: the scan is cleaned under the text', d === 2);
   }
 
-  if (sections.includes('L')) {
+  if (sections.includes('L') && onDesktop('L: PDF search indexing', 'automatic and manual PDF OCR are disabled on web and Android')) {
     const pdfFile = path.join(tmp, 'Scan.pdf');
     await writeScannedPdf(ed, pdfFile);
     const ready = await ed(async () => (await window.api.ocrStatus()).installed);

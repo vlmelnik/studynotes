@@ -117,7 +117,6 @@ Promise.resolve()
     if (res && res.readOnly && res.readOnlyReason === 'no-locks') {
       showReadOnlyBanner();
     }
-    await import('./main.js');
     await installLifecycleFlush({
       App: isNative ? CapApp : null,
       doc: document,
@@ -135,6 +134,9 @@ Promise.resolve()
         ),
       });
     }
+    // Make native lifecycle and Back handling ready before the library
+    // becomes interactive. The callbacks resolve the current app lazily.
+    await import('./main.js');
   })
   .catch((err) => {
     console.error(err);

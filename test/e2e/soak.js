@@ -14,7 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFileSync } = require('child_process');
-const { launch, root } = require('./harness/app');
+const { WEB, launch, root } = require('./harness/app');
 const { check, errors, finish } = require('./harness/report');
 
 const ROUNDS = Number(process.env.ROUNDS || 4);
@@ -78,7 +78,7 @@ const ROUNDS = Number(process.env.ROUNDS || 4);
         editors: (window.__app.editors || window.__app.tabs || []).length,
       };
     });
-    const mem = await app.evaluate(({ app }) => app.getAppMetrics().filter((p) => p.type === 'Tab' || p.type === 'Renderer').map((p) => Math.round(p.memory.workingSetSize / 1024)));
+    const mem = WEB ? ['unavailable'] : await app.evaluate(({ app }) => app.getAppMetrics().filter((p) => p.type === 'Tab' || p.type === 'Renderer').map((p) => Math.round(p.memory.workingSetSize / 1024)));
     const count = async (expr) => {
       try {
         const { result } = await cdp.send('Runtime.evaluate', { expression: expr, objectGroup: 'soak' });
