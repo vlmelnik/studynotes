@@ -218,9 +218,12 @@ class Recording {
     let preview = null;
     for (const raw of this.audio.take(final)) {
       // Filtered audio has already passed Silero. With filtering disabled
-      // retain pauses, and let a positive VAD result override the noise floor.
+      // retain pauses, but Silero still says whether anybody spoke at all:
+      // offline models invent words for noise. A stream hears everything
+      // above the noise floor, the speech may come later.
       if (!raw.length) continue;
-      if (!(this.useVad && (this.filterSilence || this.audio.hasSpeech())) && !hasSound(raw)) continue;
+      const spoken = this.useVad && (this.filterSilence || this.audio.hasSpeech());
+      if (!spoken && ((this.useVad && !this.nativeStreaming) || !hasSound(raw))) continue;
       const pcm = withGain(raw);
       this.heardAudio = true;
       if (this.nativeStreaming) {

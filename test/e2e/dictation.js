@@ -137,6 +137,15 @@ function onDisk(dir) {
   const prog = await ed((t) => window.__prog.filter(([id]) => !/^s/.test(id)).map(([, f, at]) => [f, at > t]), removedAt);
   check('removing the recording stops its transcription', prog.length > 0 && !prog.some(([f]) => f === 1) && prog.filter(([, after]) => after).length <= 1, JSON.stringify(prog));
 
+  // ---- a window that goes away during a dictation ends it ----
+  const begun = await ed(() => window.api.speechBegin({}));
+  await win.reload({ waitUntil: 'load' });
+  await win.waitForFunction(() => !!window.__app?.settings, null, { timeout: 20000 });
+  const after = await ed(() => Promise.race([
+    window.api.speechTranscribe(Float32Array.from({ length: 16000 }, (_, k) => 0.2 * Math.sin(k / 5)), {}).then((r) => r.text),
+    new Promise((r) => setTimeout(() => r('still waiting'), 15000))]));
+  check('a window reloaded while it dictates does not block audio files', begun.streaming === true && /^fake transcript/.test(after), JSON.stringify([begun, after]));
+
   // ---- Settings → Add-ons → Speech to text ----
   await ed(() => window.__app.showSettings('addons'));
   const card = win.locator('.addon', { has: win.locator('.addon-title b', { hasText: /^Speech to text$/ }) });

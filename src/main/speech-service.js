@@ -2,7 +2,8 @@
 // Speech recordings of all windows (main process), on one SpeechClient:
 // - one dictation at a time, with a session id. A window that starts one while
 //   another window dictates takes over; the earlier one ends with the text
-//   heard so far, which its window gets with a clear message.
+//   heard so far, which its window gets with a clear message. A window that
+//   closes or reloads ends its dictation (leave), so nothing waits for it.
 // - audio files of the chat in pieces (speech-audio.js splitAudio), one after
 //   the other, so a dictation started meanwhile waits for one piece at most;
 //   a file removed from the chat stops at the next piece.
@@ -17,7 +18,7 @@ class SpeechService {
   constructor({ client, request }) {
     this.client = client;
     this.request = request;
-    this.session = null; // { id }
+    this.session = null; // { id, owner }
     this.seq = 0;
     this.ended = new Map(); // session id → text heard before another window took over
     this.early = new Set(); // removed before the renderer finished decoding
@@ -25,13 +26,15 @@ class SpeechService {
     this.cancelled = new Set(); // file jobs removed from the chat
   }
 
-  async begin(opts = {}) {
+  /** owner: the window (anything comparable), see leave. */
+  async begin(opts = {}, owner = null) {
     const id = ++this.seq;
     const earlier = this.session;
-    this.session = { id };
+    this.session = { id, owner };
     if (earlier) await this.endEarlier(earlier);
     try {
       const req = await this.request(opts);
+      if (!this.current(id)) throw new Error('There is no dictation running.'); // (closed or taken over meanwhile)
       const res = await this.client.begin(req);
       return { ...res, session: id };
     } catch (err) {
@@ -76,6 +79,11 @@ class SpeechService {
     if (!this.current(id)) { this.ended.delete(id); return; }
     this.session = null;
     await this.client.cancel();
+  }
+
+  /** The window is gone: nobody will finish its dictation. */
+  async leave(owner) {
+    if (this.session && this.session.owner === owner) await this.cancel(this.session.id);
   }
 
   /** An audio file: → { text, language } or { cancelled: true }; progress(fraction). */

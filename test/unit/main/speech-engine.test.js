@@ -175,6 +175,14 @@ test('engine: Silero can keep speech below the fallback noise floor', async () =
   }
 });
 
+test('engine: noise in which Silero hears nobody gives no words, also without the speech filter', async () => {
+  const w = new SpeechWorker(fake);
+  await w.begin(req({ filterSilence: false }));
+  w.live.rec.vad.score = () => 0.01;
+  await w.feed(tone(3, 0.01)); // well above the noise floor
+  assert.strictEqual(await w.finish(), '');
+});
+
 test('engine: silence gives no words, also without the speech filter (Whisper invents text for silence)', async () => {
   const w = new SpeechWorker(fake);
   assert.strictEqual(await w.transcribe(quiet(3), req({ vadPath: null })), '');

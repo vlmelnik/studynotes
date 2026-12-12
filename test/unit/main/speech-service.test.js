@@ -101,3 +101,30 @@ test('removing a file during decoding skips the model request', async () => {
   assert.deepStrictEqual(await s.transcribeFile(tone(1), {}, { job: 'decoding' }), { cancelled: true });
   assert.deepStrictEqual(client.log, []);
 });
+
+test('a window that closes ends its dictation; another window\'s dictation goes on', async () => {
+  const client = fakeClient();
+  const s = new SpeechService({ client, request });
+  const a = (await s.begin({}, 'window A')).session;
+  await s.leave('window B');
+  assert.strictEqual(client.streaming, true);
+  await s.leave('window A');
+  assert.strictEqual(client.streaming, false, 'the engine is free for audio files again');
+  await assert.rejects(s.feed(a, tone(1)), /no dictation/i);
+  const b = (await s.begin({}, 'window B')).session;
+  await s.leave('window A');
+  await s.feed(b, tone(1));
+  assert.deepStrictEqual(await s.finish(b), { text: 'text of 1.0 s' });
+});
+
+test('a window that closes while its dictation is still starting leaves nothing running', async () => {
+  const client = fakeClient();
+  let go;
+  const s = new SpeechService({ client, request: () => new Promise((r) => { go = () => r({ language: 'auto' }); }) });
+  const begun = s.begin({}, 'window A');
+  await new Promise(setImmediate);
+  await s.leave('window A');
+  go();
+  await assert.rejects(begun, /no dictation/i);
+  assert.ok(!client.log.includes('begin'));
+});

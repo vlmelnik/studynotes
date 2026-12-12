@@ -9,10 +9,12 @@
 
 const path = require('path');
 
-// ms: loading a model (also its first use on the graphics card), the text at the
+// ms: loading a model (also its first use on the graphics card), the next part of a
+// dictation (as long as load + finish: after a graphics failure it loads the model on
+// the processor and hears everything again), the text at the
 // end of a dictation (up to 5 minutes of audio on a slow processor), one piece of
 // an audio file (30 s of audio)
-const TIMEOUTS = { cancel: 2500, feed: 2 * 60 * 1000, load: 2 * 60 * 1000, finish: 3 * 60 * 1000, piece: 2 * 60 * 1000 };
+const TIMEOUTS = { cancel: 2500, feed: 5 * 60 * 1000, load: 2 * 60 * 1000, finish: 3 * 60 * 1000, piece: 2 * 60 * 1000 };
 const TIMEOUT_TEXT = {
   load: 'Loading the speech model took too long. Try again, or choose the processor in Settings → Add-ons → Speech to text.',
   cancel: 'Cancelling speech recognition took too long.',

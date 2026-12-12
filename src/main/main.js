@@ -1107,7 +1107,22 @@ let speechService = null;
 const speechServiceInst = () => (speechService ||= new SpeechService({ client: speechClientInst(), request: speechRequest }));
 // the engine's own messages (time limits) in the app language
 const speechTr = (p) => p.catch((err) => { throw new Error(tr(String((err && err.message) || err))); });
-handle('speech:begin', (opts) => speechTr(speechServiceInst().begin(opts)));
+// A window that closes, crashes or reloads during a dictation ends it; otherwise
+// audio files would wait for ever for a recording nobody finishes.
+const speechWindows = new WeakSet();
+function watchSpeechWindow(contents) {
+  if (speechWindows.has(contents)) return;
+  speechWindows.add(contents);
+  const leave = () => { speechService?.leave(contents).catch(() => {}); };
+  contents.on('destroyed', leave);
+  contents.on('render-process-gone', leave);
+  contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) leave(); });
+}
+ipcMain.handle('speech:begin', (e, opts) => {
+  logIpc('speech:begin');
+  watchSpeechWindow(e.sender);
+  return speechTr(speechServiceInst().begin(opts, e.sender));
+});
 handle('speech:feed', async (session, pcm) => {
   const r = await speechServiceInst().feed(session, pcm);
   return r && r.ended ? { ...r, message: tr(r.message) } : r;
