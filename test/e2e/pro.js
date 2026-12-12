@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const http = require('http');
 const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
-const { PRO_FEATURES } = require('../../src/shared/pro-features');
+const { PRO_FEATURES, FREE_FEATURES } = require('../../src/shared/pro-features');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
 const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
 
@@ -91,7 +91,7 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     const settings = win.getByRole('dialog', { name: 'Settings' });
     const getPro = settings.getByRole('button', { name: 'Get StudyNotes Pro' });
     await win.emulateMedia({ reducedMotion: 'no-preference' });
-    const proWindow = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
+    const proPage = settings.locator('.pro-page');
     const proTab = settings.locator('.settings-tab[data-key=pro]');
     const unlock = win.getByRole('dialog', { name: 'Pro is unlocked', exact: true });
     const animation = (selector) => unlock.locator(selector).evaluate((el) => getComputedStyle(el).animationName);
@@ -99,12 +99,10 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
       await settings.getByText('The AI assistant is part of StudyNotes Pro', { exact: true }).isVisible() &&
       await settings.getByRole('switch').count() === 0);
     await proTab.click();
-    const appSize = win.viewportSize();
-    const showcaseSize = await proWindow.boundingBox();
-    check('the Pro tab opens a full-window showcase', showcaseSize?.x === 0 && showcaseSize?.y === 0 &&
-      showcaseSize.width === appSize.width && showcaseSize.height === appSize.height);
-    const rows = proWindow.locator('.pro-feature');
-    check('the showcase lists every Pro feature with its description and icon',
+    check('the Pro tab is a section of Settings, not a window of its own', await proPage.isVisible() &&
+      await win.getByRole('dialog').count() === 1 && await proTab.evaluate((el) => el.classList.contains('active')));
+    const rows = proPage.locator('.pro-feature');
+    check('the comparison lists every Pro feature with its description and icon',
       await rows.count() === PRO_FEATURES.length &&
       (await Promise.all(PRO_FEATURES.map(async (f, i) => {
         const row = rows.nth(i);
@@ -112,14 +110,31 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
           await row.getByText(f.what, { exact: true }).isVisible() &&
           await row.locator('.pro-tile svg path, .pro-tile svg rect').count() > 0;
       }))).every(Boolean));
-    check('the free showcase shows a lock in every row', await proWindow.locator('.pro-lock').count() === PRO_FEATURES.length &&
-      await proWindow.locator('.pro-check').count() === 0);
-    await ed(() => window.__app.showAbout());
-    await win.getByRole('dialog', { name: 'About StudyNotes', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
-    check('a later modal opens above Pro and can be dismissed independently', await proWindow.isVisible());
-    await win.keyboard.press('Escape');
-    check('Escape closes the showcase and returns focus to the Pro tab', !await proWindow.isVisible() &&
-      await proTab.evaluate((el) => el === document.activeElement));
+    check('Pro rows have a dash in the Free column and a check under Pro',
+      await rows.locator('.pro-no').count() === PRO_FEATURES.length &&
+      await rows.locator('.pro-column .pro-yes').count() === PRO_FEATURES.length &&
+      await rows.locator('td:not(.pro-column) .pro-yes').count() === 0);
+    const basics = proPage.locator('.pro-basic');
+    check('what is free is checked in both columns', await basics.count() === FREE_FEATURES.length &&
+      await basics.locator('.pro-yes').count() === FREE_FEATURES.length * 2 && await basics.locator('.pro-no').count() === 0);
+    const button = proPage.getByRole('button', { name: 'Get StudyNotes Pro' });
+    const [buttonBox, paneBox] = await Promise.all([button.boundingBox(), settings.locator('.settings-pane').boundingBox()]);
+    check('the button stays in view and names no price', buttonBox.y + buttonBox.height <= paneBox.y + paneBox.height &&
+      await proPage.getByText('one-time purchase', { exact: true }).count() === 1 &&
+      !/[€$₽]|\d+[.,]\d\d/.test(await proPage.textContent()));
+    const sparkle = () => proPage.locator('.pro-fly').first().evaluate((el) => getComputedStyle(el).animationName);
+    check('sparkles fly out of the logo', await sparkle() === 'pro-fly');
+    await win.emulateMedia({ reducedMotion: 'reduce' });
+    check('reduced motion leaves them still', await sparkle() === 'none' &&
+      await proPage.evaluate((el) => el.getAnimations({ subtree: true }).length === 0));
+    await win.emulateMedia({ reducedMotion: 'no-preference' });
+    // a laptop at 150 % scaling: stuck to the bottom, the buttons would hide half of the table
+    const size = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    await win.setViewportSize({ width: 853, height: 480 });
+    const footer = await proPage.locator('.pro-controls').evaluate((el) => getComputedStyle(el).position);
+    check('on a low window the Pro buttons scroll with the page', footer === 'static', footer);
+    await win.setViewportSize(size);
+    await settings.locator('.settings-tab[data-key=ai]').click();
     await settings.getByRole('button', { name: 'What does it do?' }).click({ timeout: 5000 });
     check('AI settings opens the assistant topic in the guide',
       await settings.locator('.guide-detail[data-id="ai"]').getByText(/Ask about your notes/).isVisible());
@@ -148,8 +163,8 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     }, what);
     check('without Pro dictation says it is Pro', /Speech to text – part of StudyNotes Pro/.test(await gate('mic')));
     await win.locator('.toast-action', { hasText: 'Get StudyNotes Pro' }).click();
-    check('a locked notebook feature opens the same showcase', await proWindow.isVisible());
-    await proWindow.getByRole('button', { name: 'Close', exact: true }).click();
+    check('a locked notebook feature opens the same section', await proPage.isVisible());
+    await settings.getByRole('button', { name: 'Done', exact: true }).click();
     check('without Pro "Make text editable" says it is Pro', /Editable scans – part of StudyNotes Pro/.test(await gate('editable')));
     check('without Pro "Remove background" says it is Pro', /Remove background – part of StudyNotes Pro/.test(await gate('bg')));
     check('without Pro "Handwriting becomes text" stays off', /Handwriting becomes text – part/.test(await gate('ink')) && !(await ed(() => window.__app.active.liveInk.on)));
@@ -162,12 +177,15 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
       await win.locator('.addon').count() === 4 && await win.locator('.addon .pro-tag').count() === 4 &&
       await win.locator('.addon input:enabled').count() === 0);
     await getPro.click();
-    check('the locked add-ons open the same showcase', await proWindow.isVisible());
-    await win.keyboard.press('Escape');
+    check('the locked add-ons open the same section', await proPage.isVisible() && await win.getByRole('dialog').count() === 1);
     await win.locator('.settings-tab[data-key=ai]').click();
     await getPro.click();
-    check('the locked AI settings open the same showcase', await proWindow.isVisible());
-    await proWindow.getByRole('button', { name: 'I have a key', exact: true }).click();
+    check('the locked AI settings open the same section', await proPage.isVisible());
+    await proPage.getByRole('button', { name: 'Get StudyNotes Pro' }).click();
+    check('the section button leads to the key field', await win.getByLabel('StudyNotes Pro key')
+      .evaluate((el) => el === document.activeElement));
+    await proTab.click();
+    await proPage.getByRole('button', { name: 'I have a key', exact: true }).click();
     const field = win.getByLabel('StudyNotes Pro key');
     await field.waitFor();
     check('key entry reuses the existing Settings dialog and focuses the field', await settings.count() === 1 &&
@@ -207,12 +225,11 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
         check('dismissing the unlock animation returns focus to Settings',
           await settings.evaluate((el) => el.contains(document.activeElement)));
         await proTab.click();
-        check('the active showcase shows checks and the licensee', await proWindow.getByText('Pro is active', { exact: true }).isVisible() &&
-          !!(await proWindow.locator('.pro-licensee').textContent()).trim() &&
-          await proWindow.locator('.pro-check').count() === PRO_FEATURES.length &&
-          await proWindow.locator('.pro-lock').count() === 0 &&
-          await proWindow.getByRole('button', { name: 'Get StudyNotes Pro' }).count() === 0);
-        await proWindow.getByRole('button', { name: 'Close', exact: true }).click();
+        check('the section of an active Pro names the licensee and offers nothing to buy',
+          await proPage.getByText('Pro is active', { exact: true }).isVisible() &&
+          !!(await proPage.locator('.pro-licensee').textContent()).trim() &&
+          await proPage.locator('.pro-feature .pro-column .pro-yes').count() === PRO_FEATURES.length &&
+          await proPage.getByRole('button', { name: 'Get StudyNotes Pro' }).count() === 0);
       }
       await win.locator(`.settings-tab[data-key=${section}]`).click();
       check(`${section} replaces the invitation with a thank-you after activation`, await win.getByText('StudyNotes Pro is on – thank you', { exact: true }).isVisible());

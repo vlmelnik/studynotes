@@ -2,7 +2,17 @@
 
 ## Unreleased
 
-- Chat: choose the assistant, model and reasoning effort right under the message box (for example "Sonnet 5.5 High"). Claude Code and Codex installed on the computer are found by themselves: the AI button appears and the assistant starts with one click, after a short note about what is sent where – no trip to Settings. The list shows only the models and levels your installed program reports, and your choice is remembered. (If you had switched the AI button off before and it shows again, switch it off once more in Settings → AI assistant.)
+- Settings window: bigger – it uses the screen, with a margin around it.
+
+- Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
+
+- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro.
+
+- Guide: every topic about a feature now has a clip or a picture that shows where to find it, with a loading animation while it downloads.
+
+- Notes style (Settings → AI assistant and the chat settings): preset cards that show their colours, a tidier font and size list, paper previews and compact colour fields.
+
+- Chat: choose the assistant, model and reasoning effort right under the message box (for example "Sonnet 5.5 High"). Claude Code and Codex installed on the computer are found by themselves: the AI button appears and the assistant starts with one click, after a short note about what is sent where – no trip to Settings. The list shows only the models and levels your installed program reports, and your choice is remembered. An AI button you had switched off stays off.
 
 - Settings → Add-ons: an add-on's page no longer stays without its state line when it is opened before the state is known.
 

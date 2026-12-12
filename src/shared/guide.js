@@ -32,7 +32,7 @@ const GUIDE_ENTRIES = [
   {
     id: 'pdf', group: 'PDF & scans', title: 'Annotate PDFs',
     text: 'Import a PDF and write or highlight directly on its pages. Export the notebook as a PDF to share the annotated pages.',
-    media: null, pro: null,
+    media: 'pdf.webp', pro: null,
   },
   {
     id: 'recognize-text', group: 'PDF & scans', title: 'Recognize text in scans',
@@ -42,7 +42,7 @@ const GUIDE_ENTRIES = [
   {
     id: 'study-capture', group: 'Study mode', title: 'Capture during a study session',
     text: 'Start a study session from the notebook menu. Hold Ctrl and drag to capture an area, or right-click an image to capture it. Review your captures before adding them to the notebook.',
-    media: null, pro: null,
+    media: 'study-capture.webp', pro: null,
   },
   {
     id: 'study-roles', group: 'Study mode', title: 'Study session: text or picture',
@@ -52,42 +52,42 @@ const GUIDE_ENTRIES = [
   {
     id: 'folders', group: 'Organising', title: 'Folders and notebooks',
     text: 'Create folders in the Library to organise notebooks and PDFs. Use a notebook’s menu to move it to a different folder.',
-    media: null, pro: null,
+    media: 'folders.webp', pro: null,
   },
   {
     id: 'contents', group: 'Organising', title: 'Notebook contents',
     text: 'Open Contents in the notebook sidebar to jump to headings and PDF outline entries. Format text as headings to add your own sections.',
-    media: null, pro: null,
+    media: 'contents.webp', pro: null,
   },
   {
     id: 'drive', group: 'Sync & backup', title: 'Google Drive sync',
     text: 'Connect Google Drive in Settings to sync your library. Sign in with the same Google account in StudyNotes on another computer to access your synced notes.',
-    media: null, pro: null,
+    media: 'drive.webp', pro: null,
   },
   {
     id: 'backups', group: 'Sync & backup', title: 'Library backups',
     text: 'Use Library & backups in Settings to export all your notes to a StudyNotes backup. Importing a backup puts its notebooks in a new folder.',
-    media: null, pro: null,
+    media: 'backups.webp', pro: null,
   },
   {
     id: 'ai', group: 'Pro', title: 'AI assistant and chat',
     text: 'Ask about your notes, get summaries or explanations, and generate practice questions. You can preview suggested edits before applying them to your notebook.',
-    media: null, pro: 'ai',
+    media: 'ai.webp', pro: 'ai',
   },
   {
     id: 'dictation', group: 'Pro', title: 'Speech to text',
     text: 'Set up Speech to text in Add-ons and use the notebook microphone to dictate a note. Once the model is downloaded, transcription runs on your computer.',
-    media: null, pro: 'dictation',
+    media: 'dictation.webp', pro: 'dictation',
   },
   {
     id: 'liveInk', group: 'Pro', title: 'Handwriting becomes text',
     text: 'Turn on live handwriting conversion to see words turn into typed text as you write. Use the resulting text as you would any text box.',
-    media: null, pro: 'liveInk',
+    media: 'liveInk.webp', pro: 'liveInk',
   },
   {
     id: 'editableScans', group: 'Pro', title: 'Editable scans',
     text: 'Use Make text editable to turn printed text in a scan into text boxes you can change. Select Text area in the Lasso to convert just one region.',
-    media: null, pro: 'editableScans',
+    media: 'editableScans.webp', pro: 'editableScans',
   },
   {
     id: 'bgRemove', group: 'Pro', title: 'Remove background',
@@ -97,7 +97,7 @@ const GUIDE_ENTRIES = [
   {
     id: 'mcp', group: 'Pro', title: 'Claude app connection',
     text: 'Set up the Claude app connection so Claude can read and write your notebooks. You can ask Claude to work with the notebook you have open in StudyNotes.',
-    media: null, pro: 'mcp',
+    media: 'mcp.webp', pro: 'mcp',
   },
 ];
 
