@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Settings → General → Animations: like Windows, on or off. Windows can switch off animations for all apps; "On" shows them in StudyNotes anyway (the Pro page, handwriting that turns into text, the guide).
+- Settings → General → Animations: like Windows, on or off, for the effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.
 
 - Settings window: bigger – it uses the screen, with a margin around it.
 

@@ -294,7 +294,7 @@ const words = {
   'Telegram opened – paste the file into a chat': 'Telegram открыт. Вставьте файл в чат',
   'Decrease size': 'Уменьшить размер',
   'Animations': 'Анимации',
-  'Windows can switch off animations for all apps. "On" shows them in StudyNotes anyway.': 'Windows может отключать анимации во всех приложениях. «Вкл.» показывает их в StudyNotes всё равно.',
+  'Effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.': 'Эффекты страницы Pro, справки и превращения почерка в текст. Windows может отключать анимации во всех приложениях; «Вкл.» всё равно показывает эти.',
   'Play the unlock animation': 'Показать анимацию активации',
   'On': 'Вкл.',
   'Off': 'Выкл.',

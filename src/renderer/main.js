@@ -749,10 +749,10 @@ class App {
           }, label)))),
         h('div', { class: 'field' }, h('span', {}, 'Animations'),
           h('div', { class: 'row' }, ...[['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']].map(([v, label]) => h('button', {
-            class: `chip${(s.motion || 'system') === v ? ' active' : ''}`, dataset: { motion: v },
+            class: `chip${(['on', 'off'].includes(s.motion) ? s.motion : 'system') === v ? ' active' : ''}`, dataset: { motion: v },
             onclick: (e) => { s.motion = v; this.applyMotion(); this.saveSettings(); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label))),
-          h('small', { class: 'hint' }, 'Windows can switch off animations for all apps. "On" shows them in StudyNotes anyway.')),
+          h('small', { class: 'hint' }, 'Effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.')),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
@@ -817,6 +817,7 @@ class App {
     const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
+      if (sec[0] === 'general') built.delete('general'); // (an import may have changed its values)
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
       guide?.dispose();
       guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
@@ -1457,6 +1458,8 @@ class App {
       }
       for (const { editor } of this.editors) editor.renderOptions();
       this.refreshShortcutLabels();
+      this.applyTheme();
+      this.applyMotion();
       toast('Settings imported');
     } catch (err) { toast('Import failed: ' + err.message, { error: true }); }
   }

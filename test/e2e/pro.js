@@ -138,6 +138,13 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     check('animations switched on in StudyNotes play although Windows asks for less', await sparkle() === 'pro-fly');
     await motion('off');
     check('animations switched off leave everything still', await still());
+    const exported = path.join(tmp, 'settings-import.json');
+    fs.writeFileSync(exported, JSON.stringify({ format: 'studynotes-settings', version: 1, settings: { motion: 'on' } }));
+    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, exported);
+    await ed(() => window.__app.importSettings());
+    await settings.locator('.settings-tab[data-key=general]').click();
+    check('imported settings switch the animations at once', await ed(() => document.documentElement.dataset.motion === 'full') &&
+      await settings.locator('.chip.active[data-motion]').getAttribute('data-motion') === 'on');
     await motion('system');
     const colours = () => proPage.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
     const light = await colours();
