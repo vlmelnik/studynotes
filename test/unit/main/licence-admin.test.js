@@ -9,7 +9,7 @@ const { main } = require('../../../tools/licence/admin');
 const { verify, keyId, hash } = require('../../../src/main/licence');
 const { makeKey } = require('../../../tools/licence/issue');
 
-function fixture(t) {
+function fixture(t, { shop } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pro-admin-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -23,7 +23,7 @@ function fixture(t) {
     activation: fingerprint, shop: null, google: true, rateLimit: true, shopEnabled: false };
   const run = (...args) => main(args, {
     env: { ADMIN_TOKEN: 'test-only', STUDYNOTES_LICENCE_ADMIN_URL: 'https://worker.example.test' },
-    issuer: pub, activation: pub, shop: '',
+    issuer: pub, activation: pub, shop: shop ? pub : '',
     fetch: async (url, opts) => {
       calls.push({ url: url.href, ...opts });
       return Response.json(url.pathname.endsWith('/check') ? response : [{ created: 0, last_transfer: null }]);
@@ -76,4 +76,17 @@ test('check compares public fingerprints, detects drift and exposes no secret', 
   assert.doesNotMatch(JSON.stringify(info), /test-only|PRIVATE KEY|PUBLIC KEY/);
   response.activation = 'wrong';
   assert.equal((await run('check')).keys.activation, false);
+});
+
+test('check: a shop key known to the app but not on the Worker yet is fine; a wrong one is not', async t => {
+  const { run, response } = fixture(t, { shop: true });
+  Object.assign(response.secrets, { LICENCE_SIGNING_KEY: true, LICENCE_ACCOUNT_SECRET: true });
+  const closed = await run('check');
+  assert.equal(closed.keys.shop, null);
+  assert.equal(closed.ok, true);
+  response.secrets.LICENCE_SHOP_SIGNING_KEY = true;
+  Object.assign(response, { shop: 'other', shopEnabled: true });
+  assert.equal((await run('check')).ok, false);
+  response.shop = response.issuer;
+  assert.equal((await run('check')).ok, true);
 });

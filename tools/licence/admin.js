@@ -70,7 +70,8 @@ async function main([command, ...args], { env = process.env, fetch = globalThis.
   const keys = {
     issuer: !!data.issuer && data.issuer === fingerprint(issuer),
     activation: !!data.activation && data.activation === fingerprint(activation),
-    shop: !shop && !data.secrets.LICENCE_SHOP_SIGNING_KEY ? null : !!data.shop && data.shop === fingerprint(shop),
+    // null: not on the Worker yet – the app knows the public half before the shop opens
+    shop: !data.secrets.LICENCE_SHOP_SIGNING_KEY ? null : !!data.shop && data.shop === fingerprint(shop),
     localIssuer: localIssuer === undefined ? null : !!localIssuer && fingerprint(localIssuer, true) === fingerprint(issuer),
   };
   const { migration, secrets, google, rateLimit, shopEnabled } = data;

@@ -10,8 +10,11 @@ const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA3xaoWhdwpGnqoTyKodBczVSHlNMJUQGEjKKSAOpOtvk=
 -----END PUBLIC KEY-----`;
 
-// Separate Ed25519 SPKI for shop orders. Empty disables the shop.
-const SHOP_PUBLIC_KEY = '';
+// Separate Ed25519 SPKI for keys the shop makes. The shop opens only when the Worker
+// holds its private half and the shop settings; empty disables the shop for good.
+const SHOP_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA46acKhWP0o6IZZtOyfknVWzuzLM7FM26L7ynletRG7U=
+-----END PUBLIC KEY-----`;
 
 // Ed25519, SPKI PEM: checks the activation tokens the licence server signs
 // (worker secret LICENCE_SIGNING_KEY). Replacing it invalidates every activation.
