@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { launch, root } = require('./harness/app');
+const { onDesktop, launch, root } = require('./harness/app');
 const { check, finish } = require('./harness/report');
 const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shared/guide');
 
@@ -90,6 +90,8 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     // (study sessions are Windows only: elsewhere the Guide does not list that topic)
     const listed = GUIDE_ENTRIES.filter(({ id, media }) => media !== 'scribble-erase.webm' && (id !== 'study-capture' || process.platform === 'win32'));
     for (const { id, media } of listed) {
+      if (['handwriting', 'drive', 'backups', 'recognize-text', 'study-capture', 'study-roles', 'dictation', 'liveInk', 'editableScans', 'mcp'].includes(id) &&
+          !onDesktop('guide: ' + id, 'topic hidden in the standard web build')) continue;
       await ed((id) => window.__app.openGuide(id), id);
       const detail = settings.locator(`.guide-detail[data-id="${id}"]`);
       if (media.endsWith('.webm')) {
@@ -126,4 +128,4 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   finish(errors, { ignore: /net::ERR_ADDRESS_UNREACHABLE/ });
-})().catch((error) => { console.error(error); process.exitCode = 2; });
+})().catch((error) => { console.error(error); process.exit(2); });

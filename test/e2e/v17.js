@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v17-'));
 const shot = (win, name) => win.screenshot({ path: path.join(out, `v17-${name}.png`) });
@@ -281,7 +281,7 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
   }
 
   // ===================================================================== E. handwriting → text (fake recognizer outside Windows)
-  if (sections.includes('E')) {
+  if (sections.includes('E') && onDesktop('E: handwriting', 'requires the fake desktop recognizer')) {
     await setData({ strokes: [
       { id: 'w1', t: 'pen', c: '#1a4fd6', s: 2, p: [100, 400, 0.5, 130, 390, 0.5, 160, 405, 0.5] },
       { id: 'w2', t: 'pen', c: '#1a4fd6', s: 2, p: [180, 400, 0.5, 210, 392, 0.5, 240, 404, 0.5] },
@@ -542,16 +542,18 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     const handFonts = ['hand', 'caveat', 'pangolin', 'marck', 'badscript'];
     check('J: handwriting becomes text in a handwriting font, straight and sharp', t.length >= 2 && t.every((q) => handFonts.includes(q.ff) && !q.fx && !q.q),
       JSON.stringify(t.map((q) => [q.text, q.ff, q.fx || 0])));
-    const btn = win.locator('.toast-action', { hasText: 'Read better with Google' });
-    check('J: "Read better with Google" is offered', await btn.count() === 1);
-    if (await btn.count()) {
-      await btn.click();
-      await win.waitForFunction(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts.some((q) => q.text === 'Google line ok'), null, { timeout: 20000 }).catch(() => {});
-      const t2 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
-      check('J: Google\'s reading replaces the text (one undo step)', t2.length === t.length && t2.every((q) => q.text === 'Google line ok'), JSON.stringify(t2.map((q) => q.text)));
-      await ed(() => window.__app.active.undo());
-      const t3 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
-      check('J: undo brings the offline reading back', t3.length === t.length && t3.every((q) => q.text !== 'Google line ok'));
+    if (onDesktop('cloud OCR', 'requires the simulated Google service')) {
+      const btn = win.locator('.toast-action', { hasText: 'Read better with Google' });
+      check('J: "Read better with Google" is offered', await btn.count() === 1);
+      if (await btn.count()) {
+        await btn.click();
+        await win.waitForFunction(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts.some((q) => q.text === 'Google line ok'), null, { timeout: 20000 }).catch(() => {});
+        const t2 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
+        check('J: Google\'s reading replaces the text (one undo step)', t2.length === t.length && t2.every((q) => q.text === 'Google line ok'), JSON.stringify(t2.map((q) => q.text)));
+        await ed(() => window.__app.active.undo());
+        const t3 = await ed(() => window.__app.active.pageData(window.__app.active.pages[0].id).texts);
+        check('J: undo brings the offline reading back', t3.length === t.length && t3.every((q) => q.text !== 'Google line ok'));
+      }
     }
   }
 
@@ -685,7 +687,7 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     await writeScannedPdf(ed, pdfFile);
     const ready = await ed(async () => (await window.api.ocrStatus()).installed);
     await ed(async (f) => { const [r] = await window.api.importFiles('', [f]); await window.__app.openNotebook(r); }, pdfFile);
-    if (ready) {
+    if (ready && onDesktop('L: automatic OCR', 'background indexing is disabled on web')) {
       // recognition there (built in): the scan becomes searchable by itself
       await win.waitForFunction(() => { const e = window.__app.active; return e.doc.ocr && e.doc.ocr.main && Object.keys(e.doc.ocr.main.pages).length > 0 && !e._ocrRun; }, null, { timeout: 60000 }).catch(() => {});
       check('L: a scanned PDF is made searchable by itself when it is opened', await ed(() => { const e = window.__app.active; return !!(e.doc.ocr && e.doc.ocr.main && e.doc.ocr.main.pages[1]); }));
@@ -699,19 +701,21 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
     check('L: scanned PDF: text recognised into the search index, the page itself unchanged', /Kaution/.test(txt) && /Monatsende/.test(txt) && st.ocr === 1 && st.texts === 0, JSON.stringify(st));
     const rects = await ed(() => window.__app.active.findTextRects(0, 'Kaution'));
     check('L: the recognised word can be found on the page (search highlight / selection)', Array.isArray(rects) && rects.length >= 1, JSON.stringify(rects));
-    const failed = await ed(async () => {
-      const e = window.__app.active;
-      delete e.doc.ocr.main.pages[1];
-      e.doc.textIndexes.main.pages[1] = '';
-      window.__testApi.stub('ocr:recognize', () => { throw new Error('Text recognition data is missing or damaged – please reinstall StudyNotes'); });
-      try {
-        await e.runOcr('main');
-        return { showedError: [...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('please reinstall StudyNotes')), saved: !!e.doc.ocr.main.pages[1] };
-      } finally {
-        window.__testApi.unstub('ocr:recognize');
-      }
-    });
-    check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
+    if (onDesktop('L: missing desktop language data', 'requires the Electron OCR IPC stub')) {
+      const failed = await ed(async () => {
+        const e = window.__app.active;
+        delete e.doc.ocr.main.pages[1];
+        e.doc.textIndexes.main.pages[1] = '';
+        window.__testApi.stub('ocr:recognize', () => { throw new Error('Text recognition data is missing or damaged – please reinstall StudyNotes'); });
+        try {
+          await e.runOcr('main');
+          return { showedError: [...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('please reinstall StudyNotes')), saved: !!e.doc.ocr.main.pages[1] };
+        } finally {
+          window.__testApi.unstub('ocr:recognize');
+        }
+      });
+      check('L: a language load error on a single page shows a reinstall message and saves no OCR', failed.showedError && !failed.saved, JSON.stringify(failed));
+    }
 
     // Hold the first OCR run until the inserted source has completed indexing.
     await ed(async (file) => {
@@ -740,8 +744,10 @@ const launch = () => launchApp({ tmp, env: { STUDYNOTES_FAKE_INK: '1', STUDYNOTE
       const e = window.__app.active;
       return !!e.doc.ocr[e.pages[1].src]?.pages[1] && !e._ocrRun;
     };
-    check('L: the second scan is recognised after indexing during the first OCR run',
-      await win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false));
+    if (onDesktop('L: auto OCR after insertion', 'web requires explicit recognition')) {
+      check('L: the second scan is recognised after indexing during the first OCR run',
+        await win.waitForFunction(secondRecognised, null, { timeout: 20000 }).then(() => true, () => false));
+    }
 
     await ed(() => {
       const e = window.__app.active;

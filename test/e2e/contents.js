@@ -192,9 +192,7 @@ async function makePdf(file, count, title, named) {
     await currentPage(3);
     check('A row on the inserted page jumps to the heading', true);
 
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-    }, second);
+    await session.host.answerOpenDialog([second]);
     await win.getByRole('button', { name: 'Add a PDF…' }).click();
     await win.getByRole('button', { name: 'Insert', exact: true }).click();
     await row('Appendix outline').waitFor();

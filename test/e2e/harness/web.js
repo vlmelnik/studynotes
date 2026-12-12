@@ -35,6 +35,13 @@ async function serve(variant) {
   return servers.get(variant).url;
 }
 
+// A browser page may only read fixtures and its own scratch files.
+function inside(dir, file) {
+  const resolved = path.resolve(dir, file);
+  if (!resolved.startsWith(path.resolve(dir) + path.sep)) throw new Error('Outside test folder');
+  return resolved;
+}
+
 const walk = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   const f = path.join(dir, e.name);
   return e.isDirectory() ? walk(f, base) : [path.relative(base, f).split(path.sep).join('/')];
@@ -79,8 +86,7 @@ function bridgeApi() {
       // the desktop's test-only export without a dialog: here the real export, its download saved as `target`
       value.exportTo = async (rel, pageIds, target, inline, editorPages) => {
         const saved = window.__snHostDownload(target);
-        await Promise.race([saved, exportPdf(rel, pageIds, inline, editorPages)]);
-        await saved;
+        await Promise.all([saved, exportPdf(rel, pageIds, inline, editorPages)]);
         return target;
       };
     },
@@ -113,10 +119,12 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
   win.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   win.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   if (viewport) await win.setViewportSize(viewport);
-  await win.exposeFunction('__snHostRead', (file) => ({ name: path.basename(file), b64: fs.readFileSync(file).toString('base64') }));
+  await win.exposeFunction('__snHostRead', (file) => ({ name: path.basename(file), b64: fs.readFileSync(
+    path.resolve(file).startsWith(path.resolve(tmp) + path.sep) ? inside(tmp, file) : inside(path.join(root, 'test', 'fixtures'), file)
+  ).toString('base64') }));
   await win.exposeFunction('__snHostDownload', async (target) => {
     const download = await win.waitForEvent('download', { timeout: 120000 });
-    await download.saveAs(target);
+    await download.saveAs(inside(tmp, target));
   });
   await win.addInitScript(bridgeApi);
   await win.goto(url + WEB_PATH, { waitUntil: 'load' });
@@ -166,7 +174,7 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
         return { changed: out, all: keys };
       }, [LIBRARY_DB, Object.fromEntries(mirrored)]);
       for (const [file, stamp, b64] of changed) {
-        const target = path.join(libDir, file);
+        const target = inside(libDir, file);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, Buffer.from(b64, 'base64'));
         mirrored.set(file, stamp);
@@ -175,7 +183,7 @@ async function launch({ tmp, env = {}, viewport = { width: 1500, height: 940 }, 
       for (const file of [...mirrored.keys()]) if (!keep.has(file)) { mirrored.delete(file); fs.rmSync(path.join(libDir, file), { force: true }); }
     }),
     /** Puts a file into the library behind the app's back (another program, a sync client). */
-    writeLibraryFile: (file, data) => withReader((page) => putFiles(page, LIBRARY_DB, [[file, data]])),
+    writeLibraryFile: (file, data) => withReader((page) => putFiles(page, LIBRARY_DB, [[file.split(path.sep).join('/'), data]])),
     clipboardWrite: (data) => ed(async (d) => {
       const map = {};
       for (const [k, v] of Object.entries(d)) map[k] = new Blob([k.startsWith('image/') ? Uint8Array.from(atob(v), (c) => c.charCodeAt(0)) : v], { type: k });

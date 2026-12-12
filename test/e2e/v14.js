@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 const { at: atPage } = require('./harness/page');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v14-'));
 const libDir = path.join(tmp, 'Library');
@@ -281,7 +281,7 @@ const launch = (extraArgs = [], size) => launchApp({ tmp, args: extraArgs, viewp
   await app.close();
 
   // ===================================================================== L. open a PDF from the computer
-  if (sections.includes('L')) {
+  if (sections.includes('L') && onDesktop('external PDF', 'OS file association and in-place save')) {
     const docs = path.join(tmp, 'Documents');
     fs.mkdirSync(docs, { recursive: true });
     const file = path.join(docs, 'Lecture 7.pdf');

@@ -37,12 +37,13 @@ const WEB_SUITES = {
   'extensions/formula-export': true,
   'extensions/dark-view': true,
   'extensions/rich-paste': true,
-  'live-ink': true,
+  'live-ink': 'requires the desktop handwriting recognizer and its test double',
   pro: true,
 
   capabilities: 'it switches the desktop features on and off; web-smoke checks the set of the web build',
   'extensions-host-v2': 'extensions ask the AI through the main process; the web build has no AI connection',
   ai: 'AI requests and their keys are handled in the main process',
+  providers: CHAT,
   'claude-chat': CHAT,
   'chat-picker': CHAT,
   'write-notes': 'notes by Claude come in through the MCP tools of the desktop app',
@@ -55,3 +56,33 @@ const WEB_SUITES = {
 };
 
 module.exports = { WEB_SUITES };
+
+async function run() {
+  const path = require('path');
+  const { spawnSync } = require('child_process');
+  const { build } = require('../../scripts/build');
+  const { skip } = require('./harness/report');
+  const builds = path.resolve(__dirname, '../out/web');
+  const filter = (process.env.SUITE_FILTER || '').split(',').map(s => s.trim().replace(/^test\/e2e\//, '').replace(/\.js$/, '')).filter(Boolean);
+  const selected = Object.entries(WEB_SUITES).filter(([suite]) => !filter.length || filter.includes(suite));
+  if (!selected.length) throw new Error('No matching web suites');
+  for (const variant of ['open', 'locked']) {
+    await build({ web: true, proOpen: variant === 'open', outDir: path.join(builds, variant) });
+  }
+  const failed = [];
+  for (const [suite, enabled] of selected) {
+    if (enabled !== true) { skip(suite, enabled); continue; }
+    console.log('Web suite:', suite);
+    const result = spawnSync(process.execPath, [path.join(__dirname, suite + '.js')], {
+      stdio: 'inherit', timeout: 480000,
+      env: { ...process.env, STUDYNOTES_HOST: 'web', STUDYNOTES_WEB_BUILDS: builds },
+    });
+    if (result.status !== 0) {
+      console.error('FAIL ', suite, result.error || result.signal || result.status);
+      failed.push(suite);
+    }
+  }
+  if (failed.length) throw new Error('Web suites failed: ' + failed.join(', '));
+}
+
+if (require.main === module) run().catch(err => { console.error(err); process.exitCode = 1; });

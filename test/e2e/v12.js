@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v12-'));
@@ -238,7 +238,7 @@ const { launch: launchApp } = require('./harness/app');
   check('dark mode is remembered', saved === 'dark');
 
   // ---------- Google Drive sync (simulated Drive) ----------
-  if (!packaged) {
+  if (!packaged && onDesktop('Drive sync', 'uses the desktop fake Drive')) {
     // An open notebook is saved and uploaded (v1.3: upload-only while open).
     const sOpen = await ed(() => window.__app.syncAll({ quiet: true }).then(() => null));
     await win.waitForTimeout(200);

@@ -9,12 +9,12 @@ const root = path.join(__dirname, '..', '..');
 const out = path.join(root, 'test', 'out');
 fs.mkdirSync(out, { recursive: true });
 const { check, errors, finish } = require('./harness/report');
-const { launch: launchApp } = require('./harness/app');
+const { onDesktop, launch: launchApp } = require('./harness/app');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v11-'));
   const libDir = path.join(tmp, 'Library');
-  let { app, win } = await launchApp({ tmp });
+  let { app, win, host } = await launchApp({ tmp });
 
   const ed = (fn, arg) => win.evaluate(fn, arg);
   const pageData = (i = 0) => ed((k) => { const e = window.__app.active; return e.pageData(e.pages[k].id); }, i);
@@ -28,12 +28,7 @@ const { launch: launchApp } = require('./harness/app');
   const focusViewer = () => ed(() => window.__app.active.viewer.scroller.focus());
 
   // ---------- 1. paste a picture from the system clipboard ----------
-  // Electron 44+: async ClipboardItem API
-  const setClip = (data) => app.evaluate(async ({ clipboard, ClipboardItem }, d) => {
-    const map = {};
-    for (const [k, v] of Object.entries(d)) map[k] = k.startsWith('image/') ? new Blob([Uint8Array.from(atob(v), (c) => c.charCodeAt(0))], { type: k }) : v;
-    await clipboard.write([new ClipboardItem(map)]);
-  }, data);
+  const setClip = host.clipboardWrite;
   await setClip({ 'image/png': fs.readFileSync(path.join(root, 'assets', 'icon-256.png')).toString('base64') });
   await focusViewer();
   await win.keyboard.press('Control+v');
@@ -43,6 +38,7 @@ const { launch: launchApp } = require('./harness/app');
   const afterImg = await ed(() => ({ tool: window.__app.active.toolState.tool, sel: !!window.__app.active.tools.sel }));
   check('paste picture from clipboard', !!img, img ? `${Math.round(img.w)}×${Math.round(img.h)} pt` : '');
   check('after pasting, select tool is active with the picture selected', afterImg.tool === 'select' && afterImg.sel, JSON.stringify(afterImg));
+  await host.syncDisk();
   check('picture file stored in the notebook', img && fs.existsSync(path.join(libDir, rel, img.src)), img && img.src);
 
   // ---------- 2. paste text ----------
@@ -269,30 +265,32 @@ const { launch: launchApp } = require('./harness/app');
   check('zoom animates in several steps', zs.steps >= 4 && Math.abs(zs.z1 - zs.z0 * 2) < 0.02, JSON.stringify(zs));
 
   // ---------- 13. backup: export everything, import into an empty library ----------
-  const backup = path.join(tmp, 'all-notes.studynotes');
-  await ed((f) => window.api.testExportBackup(f), backup);
-  check('export all notes to one backup file', fs.existsSync(backup) && fs.statSync(backup).size > 1000, `${(fs.statSync(backup).size / 1024).toFixed(0)} KB`);
-  await app.close();
+  if (onDesktop('library backup', 'desktop archive import and export')) {
+    const backup = path.join(tmp, 'all-notes.studynotes');
+    await ed((f) => window.api.testExportBackup(f), backup);
+    check('export all notes to one backup file', fs.existsSync(backup) && fs.statSync(backup).size > 1000, `${(fs.statSync(backup).size / 1024).toFixed(0)} KB`);
+    await app.close();
 
-  const lib2 = path.join(tmp, 'Library2');
-  // the second start keeps the default window size, as before
-  ({ app, win } = await launchApp({ tmp, library: lib2, userData: path.join(tmp, 'u2'), viewport: null }));
-  const imported = await win.evaluate((f) => window.api.testImportBackup(f), backup);
-  await win.evaluate((f) => window.__app.library.load(f), imported.rel);
-  await win.waitForTimeout(500);
-  const cards = await win.evaluate(() => [...document.querySelectorAll('.nb-card .card-title')].map((e) => e.textContent));
-  check('import backup restores the notebooks (into an "Imported …" folder)', cards.includes('Feature test') && cards.includes('Board'), `${JSON.stringify(imported)} → ${cards.join(', ')}`);
-  const reopened = await win.evaluate(async (folder) => {
-    const list = await window.api.list(folder);
-    const nb = list.notebooks.find((n) => n.title === 'Feature test');
-    const e = await window.__app.openNotebook(nb.path);
-    const d0 = e.pageData(e.pages[0].id);
-    return { items: d0.items.length, texts: d0.texts.length, strokes: d0.strokes.length };
-  }, imported.rel);
-  check('restored notebook has its pictures, tables, text and ink', reopened.items === 2 && reopened.texts >= 2 && reopened.strokes >= 8, JSON.stringify(reopened));
-  await win.waitForTimeout(800);
-  const imgLoaded = await win.evaluate(() => [...document.querySelectorAll('.page img')].every((i) => i.complete && i.naturalWidth > 0));
-  check('restored picture loads', imgLoaded);
+    const lib2 = path.join(tmp, 'Library2');
+    // the second start keeps the default window size, as before
+    ({ app, win } = await launchApp({ tmp, library: lib2, userData: path.join(tmp, 'u2'), viewport: null }));
+    const imported = await win.evaluate((f) => window.api.testImportBackup(f), backup);
+    await win.evaluate((f) => window.__app.library.load(f), imported.rel);
+    await win.waitForTimeout(500);
+    const cards = await win.evaluate(() => [...document.querySelectorAll('.nb-card .card-title')].map((e) => e.textContent));
+    check('import backup restores the notebooks (into an "Imported …" folder)', cards.includes('Feature test') && cards.includes('Board'), `${JSON.stringify(imported)} → ${cards.join(', ')}`);
+    const reopened = await win.evaluate(async (folder) => {
+      const list = await window.api.list(folder);
+      const nb = list.notebooks.find((n) => n.title === 'Feature test');
+      const e = await window.__app.openNotebook(nb.path);
+      const d0 = e.pageData(e.pages[0].id);
+      return { items: d0.items.length, texts: d0.texts.length, strokes: d0.strokes.length };
+    }, imported.rel);
+    check('restored notebook has its pictures, tables, text and ink', reopened.items === 2 && reopened.texts >= 2 && reopened.strokes >= 8, JSON.stringify(reopened));
+    await win.waitForTimeout(800);
+    const imgLoaded = await win.evaluate(() => [...document.querySelectorAll('.page img')].every((i) => i.complete && i.naturalWidth > 0));
+    check('restored picture loads', imgLoaded);
+  }
 
   // settings export / import keeps tool state
   await app.close();

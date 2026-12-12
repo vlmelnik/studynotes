@@ -87,9 +87,10 @@ const { launch, root } = require('./harness/app');
   await app.close();
 
   // ---- PDF text: Ctrl+C copies the selection ----
-  const pdf = path.join(tmp, 'Lecture.pdf');
+  const secondTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v19b-'));
+  const pdf = path.join(secondTmp, 'Lecture.pdf');
   execFileSync(process.execPath, [path.join(root, 'scripts', 'make-test-pdf.js'), pdf, '2'], { stdio: 'ignore' });
-  const b = await launch({ tmp: fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v19b-')) });
+  const b = await launch({ tmp: secondTmp });
   await b.win.waitForFunction(() => window.__app && document.querySelector('.library'));
   const rel = await b.ed(async (f) => (await window.api.importFiles('', [f]))[0], pdf);
   await b.ed((r) => window.__app.openNotebook(r), rel);
@@ -106,10 +107,10 @@ const { launch, root } = require('./harness/app');
   await b.win.mouse.up();
   await b.win.waitForTimeout(300);
   const menu = await b.win.locator('.pdf-sel-menu').count();
-  await b.app.evaluate(async ({ clipboard }) => clipboard.writeText('old'));
+  await b.host.clipboardWrite({ 'text/plain': 'old' });
   await b.win.keyboard.press('Control+C');
   await b.win.waitForTimeout(300);
-  const clip = await b.app.evaluate(async ({ clipboard }) => clipboard.readText());
+  const clip = (await b.host.clipboardRead()).text;
   check('Ctrl+C copies selected PDF text', menu === 1 && clip !== 'old' && clip.length > 3, JSON.stringify({ menu, clip }));
   await b.app.close();
   fs.rmSync(tmp, { recursive: true, force: true });

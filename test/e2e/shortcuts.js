@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { check, errors, finish } = require('./harness/report');
-const { launch } = require('./harness/app');
+const { onDesktop, launch } = require('./harness/app');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-keys-'));
@@ -44,13 +44,17 @@ const { launch } = require('./harness/app');
     await win.keyboard.press('Escape');
     check('Escape cancels recording and leaves Settings open', await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).isVisible());
     await record(ink(), 'Ctrl+Space');
-    // The test harness leaves OS hotkeys free. Deliver the same event as main.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('study:hotkey', false, 'Ctrl+E'));
+    if (onDesktop('global shortcut event', 'Electron study hotkey')) {
+      // The test harness leaves OS hotkeys free. Deliver the same event as main.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('study:hotkey', false, 'Ctrl+E'));
+    }
     const conflict = ink().locator('.shortcut-conflict');
-    await conflict.getByText('Already used by').waitFor();
-    check('a binding used by another command is refused and names it',
-      (await conflict.textContent()) === 'Already used by Study session: start, pause, go on (also in other apps)',
-      await conflict.textContent());
+    if (onDesktop('study key conflict', 'study session is unavailable')) {
+      await conflict.getByText('Already used by').waitFor();
+      check('a binding used by another command is refused and names it',
+        (await conflict.textContent()) === 'Already used by Study session: start, pause, go on (also in other apps)',
+        await conflict.textContent());
+    }
     await win.keyboard.press('Control+C');
     check('a standard shortcut is also refused, and the button keeps listening',
       (await conflict.textContent()) === 'That shortcut is already in use.' &&
@@ -60,10 +64,12 @@ const { launch } = require('./harness/app');
     check('a changed key offers its reset and the message is gone',
       await ink().getByRole('button', { name: 'Reset to default' }).isVisible() && (await conflict.textContent()) === '' &&
       await settings.getByRole('button', { name: 'Reset to default' }).count() === 1);
-    const study = () => row('Study session: start, pause, go on');
-    await record(study(), 'Ctrl+E');
-    await win.keyboard.press('Control+Shift+E');
-    await study().getByRole('button', { name: 'Ctrl+Shift+E', exact: true }).waitFor();
+    if (onDesktop('study shortcut', 'desktop capture')) {
+      const study = () => row('Study session: start, pause, go on');
+      await record(study(), 'Ctrl+E');
+      await win.keyboard.press('Control+Shift+E');
+      await study().getByRole('button', { name: 'Ctrl+Shift+E', exact: true }).waitFor();
+    }
     await closeSettings();
     await app.close();
     ({ win, ed } = await open());
@@ -75,12 +81,14 @@ const { launch } = require('./harness/app');
     check('the old binding no longer toggles live ink or pans', await ed(() => !window.__app.settings.liveInk && !window.__app.active.tools.spaceHeld));
     await win.keyboard.press('Control+Shift+Q');
     check('the new binding works after restarting', await ed(() => window.__app.settings.liveInk === true));
-    await win.keyboard.press('Control+E');
-    check('the old study binding no longer starts a session', await ed(() => window.api.studyState()) === null);
-    await win.keyboard.press('Control+Shift+E');
-    await win.waitForFunction(async () => (await window.api.studyState())?.toggleKey === 'Ctrl+Shift+E');
-    check('the new study binding starts a session', true);
-    await ed(() => window.api.studyFinish(true));
+    if (onDesktop('study session', 'desktop capture')) {
+      await win.keyboard.press('Control+E');
+      check('the old study binding no longer starts a session', await ed(() => window.api.studyState()) === null);
+      await win.keyboard.press('Control+Shift+E');
+      await win.waitForFunction(async () => (await window.api.studyState())?.toggleKey === 'Ctrl+Shift+E');
+      check('the new study binding starts a session', true);
+      await ed(() => window.api.studyFinish(true));
+    }
     await ed(() => window.__app.showSettings('shortcuts'));
     await ink().getByRole('button', { name: 'Reset to default' }).click();
     await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).waitFor();

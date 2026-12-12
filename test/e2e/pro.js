@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const http = require('http');
 const { check, errors, finish } = require('./harness/report');
-const { launch, root } = require('./harness/app');
+const { WEB, onDesktop, launch, root } = require('./harness/app');
 const { PRO_FEATURES, FREE_FEATURES } = require('../../src/shared/pro-features');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
 const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/main/licence');
@@ -76,36 +76,41 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
     settings: { proKey: key, extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, modelId: 'handy-computer/parakeet-ultra-gguf', version: 2 } },
   }));
   let { app, win, ed } = await launch({
-    tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    tmp, env, args: WEB ? [] : ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
   try {
     await win.waitForFunction(() => document.querySelector('.library'));
     check('a saved key from an earlier version does not unlock Pro without activation',
       (await ed(() => window.__app.info.pro)).reason === 'activation_required');
-    const gated = await ed(async k => Promise.all([window.api.activatePro(k), window.api.restorePro()]), key);
-    check('activation and restore require agreement acceptance before any licence request',
-      gated.every(r => r.code === 'agreement') && requests.length === 0);
-    await ed(async () => {
-      await window.api.setSettings({ agreement: 1 });
-      window.__app.settings.agreement = 1;
-    });
+    if (onDesktop('licence agreement IPC', 'web builds have no licence server')) {
+      const gated = await ed(async k => Promise.all([window.api.activatePro(k), window.api.restorePro()]), key);
+      check('activation and restore require agreement acceptance before any licence request',
+        gated.every(r => r.code === 'agreement') && requests.length === 0);
+      await ed(async () => {
+        await window.api.setSettings({ agreement: 1 });
+        window.__app.settings.agreement = 1;
+      });
+    }
     // The notebook button takes free users to the AI settings.
     await ed(async () => { const r = await window.api.createNotebook('', { title: 'P', paper: 'blank', pageCount: 1 }); await window.__app.openNotebook(r); });
     await win.waitForFunction(() => window.__app.active?.viewer?.views.size > 0);
-    const [bar] = await Promise.all([
-      app.waitForEvent('window'),
-      ed(() => { window.api.studyStart({ rel: window.__app.active.rel }); }),
-    ]);
-    const barMic = bar.getByRole('button', { name: 'Spoken note' });
-    bar.on('pageerror', (err) => errors.push('study bar: ' + err.message));
-    await barMic.click({ timeout: 5000 });
-    const lockedMessage = bar.getByText('Dictation – part of StudyNotes Pro', { exact: true });
-    check('without Pro the study-bar mic explains the lock', await lockedMessage.waitFor({ timeout: 3000 }).then(() => true, () => false));
-    const transcribe = () => ed(() => {
-      const tone = new Float32Array(16000).map((_, i) => 0.3 * Math.sin(i / 5));
-      return window.api.speechTranscribe(tone, {}).then((r) => r.text, (err) => err.message);
-    });
-    check('without Pro the transcription IPC rejects audio', /part of StudyNotes Pro/.test(await transcribe()));
+    let bar, barMic, transcribe;
+    if (onDesktop('study dictation', 'native recorder and speech IPC')) {
+      [bar] = await Promise.all([
+        app.waitForEvent('window'),
+        ed(() => { window.api.studyStart({ rel: window.__app.active.rel }); }),
+      ]);
+      barMic = bar.getByRole('button', { name: 'Spoken note' });
+      bar.on('pageerror', (err) => errors.push('study bar: ' + err.message));
+      await barMic.click({ timeout: 5000 });
+      const lockedMessage = bar.getByText('Dictation – part of StudyNotes Pro', { exact: true });
+      check('without Pro the study-bar mic explains the lock', await lockedMessage.waitFor({ timeout: 3000 }).then(() => true, () => false));
+      transcribe = () => ed(() => {
+        const tone = new Float32Array(16000).map((_, i) => 0.3 * Math.sin(i / 5));
+        return window.api.speechTranscribe(tone, {}).then((r) => r.text, (err) => err.message);
+      });
+      check('without Pro the transcription IPC rejects audio', /part of StudyNotes Pro/.test(await transcribe()));
+    }
     const aiText = () => ed(() => { const e = window.__app.active; e.aiPanel.close(); e.aiPanel.open(); return document.querySelector('.ai-empty, .chat-input') ? (document.querySelector('.ai-empty') || {}).textContent || 'chat' : ''; });
     await win.locator('.ai-btn').click();
     const settings = win.getByRole('dialog', { name: 'Settings' });
@@ -158,13 +163,15 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
     check('animations switched on in StudyNotes play although Windows asks for less', await sparkle() === 'pro-fly');
     await motion('off');
     check('animations switched off leave everything still', await still());
-    const exported = path.join(tmp, 'settings-import.json');
-    fs.writeFileSync(exported, JSON.stringify({ format: 'studynotes-settings', version: 1, settings: { motion: 'on' } }));
-    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, exported);
-    await ed(() => window.__app.importSettings());
-    await settings.locator('.settings-tab[data-key=general]').click();
-    check('imported settings switch the animations at once', await ed(() => document.documentElement.dataset.motion === 'full') &&
-      await settings.locator('.chip.active[data-motion]').getAttribute('data-motion') === 'on');
+    if (onDesktop('settings file dialog', 'Electron dialog stub')) {
+      const exported = path.join(tmp, 'settings-import.json');
+      fs.writeFileSync(exported, JSON.stringify({ format: 'studynotes-settings', version: 1, settings: { motion: 'on' } }));
+      await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, exported);
+      await ed(() => window.__app.importSettings());
+      await settings.locator('.settings-tab[data-key=general]').click();
+      check('imported settings switch the animations at once', await ed(() => document.documentElement.dataset.motion === 'full') &&
+        await settings.locator('.chip.active[data-motion]').getAttribute('data-motion') === 'on');
+    }
     await motion('system');
     const colours = () => proPage.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
     const light = await colours();
@@ -196,6 +203,12 @@ const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/mai
       btn.click();
       return !btn.querySelector('.pro-tag') && [...document.querySelectorAll('.toast')].some((t) => /PDF is still loading/.test(t.textContent));
     }));
+    if (!onDesktop('licence activation and native add-ons', 'requires desktop test keys, checkout and speech IPC')) {
+      await app.close();
+      server.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+      finish(errors);
+    }
     // the other neural features: a short note instead, nothing runs; left-over settings do nothing
     const gate = (what) => ed(async (w) => {
       document.querySelectorAll('.toast').forEach((t) => t.remove());

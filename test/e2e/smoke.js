@@ -7,7 +7,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const { exitsWithRunner } = require('./harness/orphan-check');
 const { check, errors, finish } = require('./harness/report');
-const { launch } = require('./harness/app');
+const { onDesktop, launch } = require('./harness/app');
 const { at } = require('./harness/page');
 
 const runnerTmp = process.argv[2];
@@ -22,7 +22,9 @@ if (runnerTmp) {
   const pageData = (ed) => ed(() => { const e = window.__app.active; return e.pageData(e.pages[0].id); });
 
   const orphanTmp = path.join(tmp, 'orphan');
-  check('cleanup: Electron exits when the test runner is killed', await exitsWithRunner(__filename, orphanTmp));
+  if (onDesktop('runner cleanup', 'Electron process lifetime')) {
+    check('cleanup: Electron exits when the test runner is killed', await exitsWithRunner(__filename, orphanTmp));
+  }
 
   // ---------- boot ----------
   let { app, win, ed } = await launch({ tmp });
