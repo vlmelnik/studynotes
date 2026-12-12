@@ -11,14 +11,18 @@ const { check, errors, finish } = require('./harness/report');
 const { launch, root } = require('./harness/app');
 const { PRO_FEATURES, FREE_FEATURES } = require('../../src/shared/pro-features');
 const { makeKey } = require(path.join(root, 'tools', 'licence', 'make-key.js'));
-const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
+const { hash, keyId, proofMessage, purchaseId, verify } = require('../../src/main/licence');
 
 (async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pub = publicKey.export({ type: 'spki', format: 'pem' });
   const priv = privateKey.export({ type: 'pkcs8', format: 'pem' });
   const activation = crypto.generateKeyPairSync('ed25519');
-  const key = makeKey(priv, { name: 'Example licensee' });
+  const key = makeKey(priv, { name: 'Example licensee', expires: '2099-12-31' });
+  const shop = crypto.generateKeyPairSync('ed25519');
+  const shopPub = shop.publicKey.export({ type: 'spki', format: 'pem' });
+  const bought = makeKey(shop.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  let offer = false, paid = false, purchase;
   let response = 'offline';
   let revocations = { version: 0, revoked: [], superseded: [] };
   const requests = [];
@@ -30,25 +34,37 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     };
     if (response === 'offline') return json(503, { code: 'offline' });
     if (req.url === '/v1/licence/revoked') return json(200, revocations);
-    if (req.method !== 'POST' || req.url !== '/v1/licence/activate') return json(404, {});
+    if (req.url === '/v1/licence/offer') return json(200, offer ? {
+      available: true, price: '12.34', currency: 'EUR', provider: 'lemon', checkout: 'https://test.lemonsqueezy.com/checkout/buy/test',
+    } : { available: false });
+    const route = req.url.split('/').at(-1);
+    if (req.method !== 'POST' || !['activate', 'release', 'claim'].includes(route)) return json(404, {});
     let body = '';
     for await (const chunk of req) body += chunk;
     const posted = JSON.parse(body);
     const der = Buffer.from(posted.publicKey, 'base64url');
     const deviceKey = crypto.createPublicKey({ key: der, type: 'spki', format: 'der' });
-    if (!verify(posted.key, pub) || posted.device !== hash(der) || posted.idToken ||
-        !crypto.verify(null, proofMessage('activate', posted), deviceKey, Buffer.from(posted.signature, 'base64url'))) {
+    if (posted.device !== hash(der) || posted.idToken ||
+        !crypto.verify(null, proofMessage(route, posted), deviceKey, Buffer.from(posted.signature, 'base64url'))) {
       return json(400, { code: 'invalid_key' });
     }
+    if (route === 'claim') {
+      purchase = purchaseId(posted.reference, posted.device);
+      if (!paid) return json(404, { code: 'pending' });
+      posted.key = bought;
+    }
+    if (!verify(posted.key, [pub, shopPub])) return json(400, { code: 'invalid_key' });
+    if (route === 'release') return json(200, { released: true });
     if (response === 'cooldown') return json(409, { code: 'in_use', canTransfer: false, transferAt: Date.now() + 86400000 });
     if (response === 'move' && !posted.transfer) return json(409, { code: 'in_use', canTransfer: true, transferAt: Date.now() });
     const data = Buffer.from(JSON.stringify({ v: 1, keyId: keyId(posted.key), device: posted.device, issued: Date.now(), gen: 1 })).toString('base64url');
     const token = data + '.' + crypto.sign(null, Buffer.from(data), activation.privateKey).toString('base64url');
-    json(200, { token, accountBound: false });
+    json(200, { token, accountBound: false, ...(route === 'claim' && { key: bought }) });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const env = {
     STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub,
+    STUDYNOTES_SHOP_TEST_PUBLIC_KEY: shopPub,
     STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY: activation.publicKey.export({ type: 'spki', format: 'pem' }),
     STUDYNOTES_LICENCE_SERVER_URL: 'http://127.0.0.1:' + server.address().port, STUDYNOTES_SPEECH_FAKE: '1',
   };
@@ -182,6 +198,13 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await getPro.click();
     check('the locked AI settings open the same section', await proPage.isVisible());
     await proPage.getByRole('button', { name: 'Get StudyNotes Pro' }).click();
+    await win.getByLabel('StudyNotes Pro key').waitFor();
+    check('offline offer falls back to key entry', requests.includes('/v1/licence/offer'));
+    response = 'ok';
+    await proTab.click();
+    await proPage.getByRole('button', { name: 'Get StudyNotes Pro' }).click();
+    await win.getByLabel('StudyNotes Pro key').waitFor();
+    response = 'offline';
     check('the section button leads to the key field', await win.getByLabel('StudyNotes Pro key')
       .evaluate((el) => el === document.activeElement));
     await proTab.click();
@@ -211,6 +234,7 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await move.click();
     const activated = win.getByText('Activated on this computer', { exact: true });
     await activated.waitFor();
+    check('status names the licensee and expiry', /Example licensee.*2099-12-31/.test(await hint()));
     check('moving an eligible key activates this computer', (await ed(() => window.__app.info.pro)).pro === true);
     for (const section of ['ai', 'addons']) {
       if (section === 'ai') {
@@ -328,6 +352,9 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     const restoredUnlock = unlockFor(win);
     await restoredUnlock.waitFor();
     check('a successful Google restore shows the unlock', await restoredUnlock.isVisible());
+    check('Google status names the licensee without a device release action',
+      /Google account.*Example licensee/.test(await win.locator('.pro-status').textContent()) &&
+      !await win.getByRole('button', { name: 'Remove Pro from this computer' }).isVisible());
     await win.keyboard.press('Escape');
     await restoredUnlock.waitFor({ state: 'hidden' });
     check('dismissing the restored unlock keeps focus in Settings', await win.getByRole('dialog', { name: 'Settings' })
@@ -345,6 +372,58 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await win.getByText('Activated on this computer', { exact: true }).waitFor();
     check('explicit activation force-refreshes a stale revocation snapshot after unrevoke',
       (await ed(() => window.__app.info.pro)).pro === true);
+    await unlockFor(win).waitFor();
+    await win.keyboard.press('Escape');
+    const removePro = async () => {
+      await win.getByRole('button', { name: 'Remove Pro from this computer', exact: true }).click();
+      await win.getByRole('button', { name: 'Remove Pro', exact: true }).click();
+    };
+    response = 'offline';
+    await removePro();
+    await win.getByText(/Could not remove Pro/).waitFor();
+    check('offline release keeps the key and activation', await ed(async () => (await window.api.info()).pro.pro) &&
+      await win.getByLabel('StudyNotes Pro key').inputValue() === key);
+    response = 'ok';
+    await removePro();
+    await win.getByText('Without a key: the free features.', { exact: true }).waitFor();
+    check('confirmed release clears the local key and token', requests.includes('/v1/licence/release') &&
+      !JSON.parse(fs.readFileSync(configFile, 'utf8')).settings.proActivation &&
+      !await win.getByLabel('StudyNotes Pro key').inputValue());
+    offer = true;
+    const begin = async () => {
+      await win.locator('.settings-tab[data-key=pro]').click();
+      await win.locator('.pro-page').getByRole('button', { name: 'Get StudyNotes Pro' }).click();
+      await win.getByText(/12.34 EUR/).waitFor();
+      await win.getByRole('button', { name: 'Open checkout' }).press('Enter');
+      await win.getByText('Waiting for payment…').waitFor();
+    };
+    await begin();
+    await win.getByRole('button', { name: 'Stop waiting', exact: true }).click();
+    await win.getByRole('dialog', { name: 'Stop waiting?' }).getByRole('button', { name: 'Stop waiting' }).click();
+    await win.getByText('Waiting for payment…').waitFor({ state: 'hidden' });
+    check('cancel clears the pending purchase', !await ed(async () => (await window.api.info()).purchasePending));
+    purchase = null;
+    await begin();
+    const pending = JSON.parse(fs.readFileSync(configFile, 'utf8')).settings.proPurchase;
+    const checkout = new URL(fs.readFileSync(path.join(tmp, 'u', 'test-checkout.txt'), 'utf8'));
+    check('checkout gets a digest, the private reference stays in the main process',
+      checkout.searchParams.get('checkout[custom][purchase]') === purchaseId(pending.reference, pending.device) &&
+      !checkout.href.includes(pending.reference) && !await ed(async () => (await window.api.info()).settings.proPurchase));
+    await app.close();
+    ({ app, win, ed } = await launch({ tmp, env }));
+    await win.getByText('Waiting for payment…').waitFor();
+    check('restart resumes the pending purchase', await ed(async () => (await window.api.info()).purchasePending));
+    paid = true;
+    await unlockFor(win).waitFor({ timeout: 10000 });
+    check('paid claim uses the original device, saves the key and plays the unlock',
+      purchase === purchaseId(pending.reference, pending.device) &&
+      await ed(async k => { const i = await window.api.info(); return i.pro.pro && !i.purchasePending && i.settings.proKey === k; }, bought));
+    await win.keyboard.press('Escape');
+    const receipt = win.getByRole('dialog', { name: 'StudyNotes Pro key' });
+    await receipt.getByText(/Keep this key/).waitFor();
+    await ed(() => window.__testApi.stub('clip:text', text => { window.__copied = text; }));
+    await receipt.getByRole('button', { name: 'Copy' }).click();
+    check('the receipt copies the signed key', await ed(() => window.__copied) === bought);
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
     // a test build: everything open without a key

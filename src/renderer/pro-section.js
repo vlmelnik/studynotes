@@ -3,6 +3,7 @@
 import { compareRows } from '../shared/pro-features.js';
 import { icon } from './icons.js';
 import { h } from './ui.js';
+import { getPro } from './pro-purchase.js';
 
 // Sparkles that leave the logo, and stars that twinkle around it.
 function sparkles() {
@@ -58,7 +59,7 @@ export function proSection(app, openKey) {
         : desktop ? 'AI, dictation and live handwriting. One purchase unlocks Pro for good.' : 'One purchase unlocks Pro for good.')),
     comparison(app.info),
     active ? null : h('footer', { class: 'pro-controls' },
-      h('button', { type: 'button', class: 'pro-cta', onclick: openKey }, 'Get StudyNotes Pro'),
+      h('button', { type: 'button', class: 'pro-cta', onclick: e => getPro(app, openKey, e.currentTarget) }, 'Get StudyNotes Pro'),
       h('div', { class: 'pro-purchase' },
         h('button', { type: 'button', class: 'pro-key-link', onclick: openKey }, 'I have a key'),
         h('span', { 'aria-hidden': 'true' }, ' · '), h('span', {}, 'one-time purchase'))));

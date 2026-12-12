@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Settings → About now shows who a Pro key belongs to, where it is activated and when it expires. Remove Pro from this computer to use a device-only key on another computer right away.
+
 - Settings window: bigger – it uses the screen, with a margin around it.
 
 - Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.

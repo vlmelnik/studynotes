@@ -162,3 +162,44 @@ test('Pro state: test builds open everything; stable needs a valid, unexpired ke
   assert.strictEqual(licenceState({ version: '1.9.0', key: noPro, verified: true }).pro, false);
   assert.strictEqual(licenceState({ version: '1.9.0', key: makeKey(k.priv, {}), verified: false }).pro, false, 'unsigned: never');
 });
+
+test('empty shop slots never verify, both issuers work and proofs keep the old wire format', () => {
+  const local = pair(), shop = pair();
+  const key = makeKey(local.priv), bought = makeKey(shop.priv);
+  assert.equal(verify(bought, ''), false);
+  assert.equal(verify(bought, [local.pub, '']), false);
+  for (const k of [key, bought]) assert.ok(verify(k, [local.pub, shop.pub]));
+  const { hash } = require('../../../src/main/licence');
+  const body = { key, device: 'd', timestamp: 1, nonce: 'n' };
+  assert.equal(proofMessage('activate', body).toString(), JSON.stringify([
+    'StudyNotes licence proof v1', 'activate', keyId(key), 'd', 1, 'n', hash(key), '', false,
+  ]));
+});
+
+test('checkout validates hosts and saves a private device-bound reference before opening the browser', async () => {
+  const { startPurchase } = require('../../../src/main/licence-purchase');
+  const { purchaseId } = require('../../../src/main/licence');
+  const offer = { provider: 'lemon', available: true, price: '1.23', currency: 'USD',
+    checkout: 'https://test.lemonsqueezy.com/checkout/buy/test' };
+  const device = 'a'.repeat(64);
+  let pending;
+  let url;
+  const start = (info, open = async u => { assert.ok(pending); url = new URL(u); }) =>
+    startPurchase(info, device, async p => { pending = p; }, open);
+  for (const checkout of ['http://test.lemonsqueezy.com/checkout/buy/test', 'https://bad.example/',
+    offer.checkout + '?redirect=bad', 'https://test.lemonsqueezy.com@bad.example/checkout/buy/test',
+    'https://test.lemonsqueezy.com.bad.example/checkout/buy/test', 'file:///test']) {
+    await assert.rejects(start({ ...offer, checkout }));
+  }
+  assert.equal(pending, undefined);
+  assert.equal(url, undefined);
+  await start(offer);
+  assert.match(pending.reference, /^[a-f0-9]{64}$/);
+  assert.equal(url.searchParams.get('checkout[custom][purchase]'), purchaseId(pending.reference, device));
+  assert.equal(url.href.includes(pending.reference), false);
+  await start({ ...offer, provider: 'paddle', checkout: 'https://bad.example' });
+  assert.equal(url.origin, new URL(require('../../../src/main/app-update').UPDATE_WORKER_URL).origin);
+  assert.equal(url.searchParams.get('purchase'), purchaseId(pending.reference, device));
+  await assert.rejects(start(offer, async () => { throw new Error('failed'); }));
+  assert.equal(pending, null);
+});
