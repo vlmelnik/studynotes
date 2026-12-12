@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFileSync, spawnSync } = require('child_process');
 const { lineReader } = require('../shared/mcp-protocol');
 
 function findBin(name, configured, extraPaths) {
@@ -33,7 +33,11 @@ function cmdLine(bin, args) { return `""${bin}" ${args.map(cmdArg).join(' ')}"`;
 // Prompts are sent over stdin.
 function launch(bin, args, opts) {
   if (!isCmd(bin)) return spawn(bin, args, opts);
-  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine(bin, args)], { ...opts, windowsVerbatimArguments: true });
+  // The shim path can come from settings. Expand it once inside fixed quotes,
+  // with delayed expansion off. Never interpolate a path into the shell command.
+  if (/["\r\n]/.test(bin)) throw new Error('Invalid program path');
+  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', cmdLine('%SN_CLI_SHIM%', args)],
+    { ...opts, env: { ...(opts.env || process.env), SN_CLI_SHIM: bin }, windowsVerbatimArguments: true });
 }
 
 /** Runs a CLI and returns its output (also npm .cmd shims). */
@@ -50,11 +54,14 @@ function binInfo(bin) {
   return { found: true, path: bin, version };
 }
 
-function killTree(p) {
+// sync: the app is quitting – it would be gone before taskkill has walked the tree
+function killTree(p, { sync = false } = {}) {
   if (!p.pid || p.exitCode != null || p.signalCode != null) return;
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+      const args = ['/pid', String(p.pid), '/T', '/F'];
+      if (sync) spawnSync('taskkill', args, { windowsHide: true, timeout: 5000 });
+      else spawn('taskkill', args, { windowsHide: true }).on('error', () => {});
     } else p.kill();
   } catch { /* gone */ }
 }

@@ -26,7 +26,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `info` | none | `{ libraryRoot, settings, version, platform, capabilities, test, pro }` | Returns the library folder, the saved settings, the app version, the platform and the host capabilities. | needed |
+| `info` | none | `{ libraryRoot, settings, version, platform, capabilities, test, pro, purchasePending? }` | Returns the library folder, the saved settings, the app version, the platform and the host capabilities. Desktop reports whether a purchase is pending without exposing its reference. | needed |
 | `setSettings` | `settings` (partial object) | the merged settings object | Merges settings and writes the config file. If supplied, `keys` replaces the shortcut overrides and updates the global study binding. Invalid or unavailable bindings reject the update. | needed |
 | `setTheme` | `pref` (`'dark'`, `'system'` or other = light) | nothing | Sets the native window theme and its background colour. | needed |
 | `chooseLibrary` | none | new library path, or `null` if cancelled | Opens a folder dialog and switches the library to the chosen folder. | desktop-only |
@@ -156,6 +156,11 @@ back into the PDF file itself.
 | `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |
 | `activatePro` | `key, transfer?, useGoogle?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates for this computer by default. Pass true for useGoogle to link the signed-in account, or true for transfer to move an eligible activation. An empty key clears the local activation. Requires agreement acceptance. The transfer date is in epoch milliseconds. | desktop-only |
 | `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. Requires agreement acceptance. | desktop-only |
+| `releasePro` | none | `{ state, key?, code? }` | Releases a device-only binding online and clears local credentials on success. | desktop-only |
+| `proOffer` | none | `{ available, price?, currency? }` | Checks the configured shop after agreement acceptance. | desktop-only |
+| `buyPro` | none | boolean | Saves a pending purchase and opens the validated checkout for the current offer. | desktop-only |
+| `claimPro` | none | `{ state?, key?, code? }` | Polls the saved purchase with device proof and installs the verified key and activation. | desktop-only |
+| `cancelPurchase` | none | nothing | Discards the pending local reference. Payments are managed in the browser. | desktop-only |
 | `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after activation, removal or a revocation list changes the local state. | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |
@@ -184,9 +189,10 @@ Each method registers a listener and returns nothing. They are plain
 | `aiSetKey` | `provider`, `key` (empty: remove) | nothing | Saves an API key encrypted with the system key store. | needed |
 | `aiModels` | `{ provider, baseUrl }` | `[model ids]` | The models the provider offers. | needed |
 | `aiRequest` | `{ provider, model, baseUrl, monthlyLimit }`, `{ system, user }` | `{ text, model, usage }` | One AI request (counted and logged without content). | needed |
-| `chatInfo` | `path` (optional) | `{ found, path, version }` | Finds the user's Claude Code (`claude`). | desktop-only |
+| `chatAuth` | `engine`, `action` | `{ state, host?, code? }` or boolean for open | Beta. Start the installed CLI's login or logout, read progress, cancel, or open its validated sign-in link. No credentials or raw CLI output. | desktop-only |
+| `chatInfo` | `path`, `engine` (default claude) | `{ found, state, path?, version?, account?, plan? }` | Checks the installed assistant's version and sign-in status. | desktop-only |
 | `chatDetect` | `{ claude, codex, agy }` (optional paths) | `{ claude, codex, agy }` (booleans) | Which chat assistants are installed. Looks for the programs only; nothing is started. | desktop-only |
-| `chatModels` | `engine`, `path` (optional) | `{ models: [{ id, resolved, name, efforts, effort, more }], model, effort }` or `null` | The models and reasoning efforts the installed program reports, and what a plain run uses. No message is sent to a model. | desktop-only |
+| `chatModels` | `engine`, `path`, `refresh?` (bypass cache) | `{ models: [{ id, resolved, name, efforts, effort, more }], model, effort }` or `null` | The models and reasoning efforts the installed program reports, and what a plain run uses. No message is sent to a model. | desktop-only |
 | `chatSend` | `id`, `{ prompt, sessionId, model, effort, bin, attachments? }` | `true` | One chat turn with Claude Code (or the engine named in `engine`); events come through `onChatEvent`. `attachments`: `[{ name, mime, data }]` (base64 pictures or PDFs, sent as content blocks). | desktop-only |
 | `speechStatus` | – | `{ supported, ready, modelId, model, size, supportsStreaming, streaming, languages, tier, gpus, loaded, downloading }` | The speech model in use (the chosen one, else the best downloaded or suggested one for the user's languages), whether it is on this computer and which graphics cards the engine sees. | desktop-only |
 | `speechModels` | – | `{ models, selectedId, suggestedId, tier, gpus }` | The model catalogue (transcribe.cpp GGUF models with languages, size, licence, reference benchmarks) with each model's `state` (`downloadable`, `downloading`, `verifying`, `installed`), `downloaded` bytes, `linkedFrom` and `active`. | desktop-only |

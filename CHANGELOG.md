@@ -4,11 +4,15 @@
 
 - Speech to text and dictation run on a new engine: much faster, on the graphics card when there is one (otherwise on the processor), and no more repeated words when a sound repeats. The recommended model for Russian, German and English is Parakeet Ultra (about 740 MB); with a model that streams, the words show in a lighter colour while you speak, and the final text replaces them when you stop. Settings → Add-ons → Speech to text lists all models with accuracy grades for your languages, speed, size and licence – search, sort, download with progress, delete, or use a model file you already have; "Test model" and "Test microphone" try them out. Advanced: graphics card or processor, when to unload the model from memory, skip silence and leave out filler words. Speech models of the earlier test versions (Whisper) can be deleted there.
 
+- Settings → AI assistant now lists Claude Code, Codex, Antigravity and local models. Check versions and accounts, refresh the same models as in chat, or switch off an assistant. Sign-in through the installed command-line apps is in beta.
+
 - Settings window: bigger – it uses the screen, with a margin around it.
+
+- Settings → General → Animations: like Windows, on or off, for the effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.
 
 - Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
 
-- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro.
+- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro. It follows the light and the dark theme, and the unlock animation can be played again there.
 
 - Guide: every topic about a feature now has a clip or a picture that shows where to find it, with a loading animation while it downloads.
 
@@ -104,6 +108,8 @@
 
 **Extensions**
 - Optional features can now come as extensions (Settings → Add-ons): each one is switched on and off on its own, and a broken one switches itself off instead of stopping the app. Notes stay readable when an extension is off. For developers: docs/EXTENSIONS.md.
+
+- Settings → About now shows who a Pro key belongs to, where it is activated and when it expires. Remove Pro from this computer to use a device-only key on another computer right away.
 
 ## 1.8.0
 

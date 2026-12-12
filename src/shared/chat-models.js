@@ -78,4 +78,27 @@ function migrateAiButton(ai) {
   return ai;
 }
 
-module.exports = { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton };
+// Absence means enabled for every CLI, including settings saved before the switches.
+const providerOn = (ai, engine) => !ai?.providerOff?.[engine];
+
+// Keep the original provider/model pair for the request code and older builds.
+// Only swap it when actually switching between the two kinds of server.
+function selectSource(ai, source) {
+  if (source === 'local' && ai.provider !== 'local') {
+    ai.apiProvider = ai.provider;
+    ai.apiModel = ai.model;
+    ai.provider = 'local';
+    ai.model = ai.localModel || '';
+  } else if (source === 'api' && ai.provider === 'local') {
+    ai.localModel = ai.model;
+    ai.provider = ai.apiProvider || '';
+    ai.model = ai.apiModel || '';
+  }
+  if (['claude', 'codex', 'agy'].includes(source)) {
+    ai.engine = source;
+    ai.via = 'claudecode';
+    if (ai.chatOk) ai.chatOk = [...new Set([...ai.chatOk, source])];
+  } else ai.via = source === 'desktop' ? 'claude' : source;
+}
+
+module.exports = { providerOn, selectSource, claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton };

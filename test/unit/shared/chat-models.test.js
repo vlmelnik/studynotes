@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton } = require('../../../src/shared/chat-models');
+const { claudeCatalog, codexCatalog, agyCatalog, chatSelection, effortLabel, migrateAiButton, providerOn, selectSource } = require('../../../src/shared/chat-models');
 
 const EFFORTS = ['low', 'medium', 'high'];
 const claudeList = [
@@ -81,6 +81,26 @@ test('selection: a saved model the list no longer has is still sent, without a m
   const c = codexCatalog(codexList, {});
   const s = chatSelection(c, 'gpt-old', 'high');
   assert.deepStrictEqual([s.name, s.effort, s.send], ['gpt-old', '', { model: 'gpt-old', effort: '' }]);
+});
+
+test('old settings keep installed assistants and remember the API and local choices separately', () => {
+  const ai = migrateAiButton({ enabled: true, via: 'api', provider: 'openai', model: 'cloud', ccPath: 'custom' });
+  assert.ok(['claude', 'codex', 'agy'].every((e) => providerOn(ai, e)));
+  selectSource(ai, 'local');
+  assert.equal(ai.model, '');
+  ai.model = 'offline';
+  selectSource(ai, 'codex');
+  assert.equal(ai.via, 'claudecode');
+  assert.equal(ai.engine, 'codex');
+  selectSource(ai, 'api');
+  assert.deepStrictEqual([ai.provider, ai.model, ai.ccPath], ['openai', 'cloud', 'custom']);
+  selectSource(ai, 'local');
+  assert.deepStrictEqual([ai.provider, ai.model], ['local', 'offline']);
+  const old = { provider: 'local', model: 'old', via: 'local' };
+  selectSource(old, 'api');
+  assert.equal(old.model, '');
+  selectSource(old, 'local');
+  assert.equal(old.model, 'old');
 });
 
 test('effort labels', () => {

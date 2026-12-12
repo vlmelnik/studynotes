@@ -8,6 +8,11 @@ const { spawn } = require('child_process');
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const out = (ev) => process.stdout.write(JSON.stringify(ev) + '\n');
+if (args[0] === '--version') { console.log('2.5.0 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth') {
+  if (args[1] === 'status') out({ loggedIn: true, subscriptionType: 'Pro', email: 'demo@example.invalid' });
+  process.exit(args[1] === 'status' ? 0 : 1);
+}
 let prompt = '';
 process.stdin.setEncoding('utf8');
 

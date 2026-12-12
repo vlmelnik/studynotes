@@ -67,8 +67,13 @@ function onDisk(dir) {
   await win.waitForTimeout(2500);
   check('no words while speaking with a model that does not stream', await ed(() => !document.querySelector('.dict-ghost')));
   await mic.click();
-  await win.waitForTimeout(150);
-  const atStop = { free: await micFree(), busy: await ed(() => !!document.querySelector('.tb-right .mic-btn.busy')) };
+  // (one more buffer of audio first: up to 350 ms, more on a slow computer)
+  const atStop = await win.waitForFunction(() => {
+    const free = window.__tracks.length > 0 && window.__tracks.every((t) => t.readyState === 'ended');
+    const btn = document.querySelector('.tb-right .mic-btn');
+    const busy = btn.classList.contains('busy');
+    return (free && busy) || (!busy && !btn.classList.contains('on')) ? { free, busy } : null;
+  }, null, { timeout: 3000 }).then((r) => r.jsonValue(), () => ({ free: false, busy: false }));
   check('the microphone is free as soon as the user stops, while the text is still being made', atStop.free && atStop.busy, JSON.stringify(atStop));
   await win.waitForFunction(() => !document.querySelector('.mic-btn.on') && !document.querySelector('.mic-btn.busy'), null, { timeout: 15000 });
   await win.keyboard.press('Escape');
@@ -110,7 +115,7 @@ function onDisk(dir) {
   await win.waitForFunction(() => window.__tracks.length > 0, null, { timeout: 10000 });
   await win.waitForTimeout(150);
   await mic.click();
-  await win.waitForTimeout(300);
+  await win.waitForFunction(() => window.__tracks.every((t) => t.readyState === 'ended'), null, { timeout: 1000 }).catch(() => {});
   const early = { free: await micFree(), on: await ed(() => !!document.querySelector('.tb-right .mic-btn.on')) };
   check('a click while the model loads stops: the microphone is free at once', early.free && !early.on, JSON.stringify(early));
   await win.waitForFunction(() => !document.querySelector('.mic-btn.busy'), null, { timeout: 15000 });

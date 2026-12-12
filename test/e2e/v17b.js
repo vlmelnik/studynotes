@@ -266,7 +266,11 @@ async function makePdf(file) {
     await win.waitForTimeout(300);
     const ru2 = await latin();
     await shot(win, 'Q-addons-ru');
-    check('Q: Russian: all settings texts are translated', !ru1.length && !ru2.length, JSON.stringify(ru1.concat(ru2)));
+    await win.locator('.settings-tab[data-key=ai]').click();
+    await win.locator('.provider-card[data-state=missing]').first().waitFor();
+    await win.locator('.provider-card summary').first().click();
+    const ruAi = await latin();
+    check('Q: Russian: all settings texts are translated', !ru1.length && !ru2.length && !ruAi.length, JSON.stringify(ru1.concat(ru2, ruAi)));
     await win.locator('.settings-tab[data-key=general]').click();
     await win.locator('.modal [data-lang="en"]').click();
     await win.locator('.modal-actions .btn').first().click();

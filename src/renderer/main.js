@@ -20,14 +20,17 @@ import { shortcutTable } from './shortcut-settings.js';
 import { proFeature } from '../shared/pro-features.js';
 import { hasCap } from '../shared/capabilities.js';
 import { setOpenLibNotebooks } from './lib-url.js';
-import { onProTransition } from './pro-window.js';
+import { onProTransition, showProUnlocked } from './pro-window.js';
 import { proSection } from './pro-section.js';
+import { copyProKey, waitForPurchase } from './pro-purchase.js';
 import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
 import { installDictationKeys } from './dictation-keys.js';
-import { migrateAiButton } from '../shared/chat-models.js';
+import { providerCards } from './provider-settings.js';
+import { ASSISTANTS } from './ai-panel.js';
+import { migrateAiButton, providerOn, selectSource } from '../shared/chat-models.js';
 
 class App {
   /** Whether the host supports a capability reported by window.api.info().capabilities. */
@@ -64,6 +67,12 @@ class App {
     const local = h('button', { class: 'btn small', hidden: true, onclick: () => submit(false) }, 'Activate for this computer only');
     const move = h('button', { class: 'btn small', hidden: true, onclick: () => submit(linkOnMove, true) }, 'Move Pro to this computer');
     const restore = h('button', { class: 'btn small', hidden: true, onclick: () => run(() => window.api.restorePro()) }, 'Restore Pro with Google');
+    const copy = copyProKey(() => this.settings.proKey);
+    const release = h('button', { class: 'btn small', onclick: async () => {
+      if (await confirmDialog('Remove Pro from this computer?', 'Save your key first. You can then activate it on another computer immediately.',
+        { okLabel: 'Remove Pro', danger: true })) await run(() => window.api.releasePro(), true);
+      (release.hidden ? input : release).focus();
+    } }, 'Remove Pro from this computer');
     const binding = h('small', { class: 'hint wrap' }, tr('Activation binds Pro to this computer.'));
     if (this.hasCap('driveSync')) {
       activate.disabled = true;
@@ -81,6 +90,9 @@ class App {
     const newDevice = () => tr('This computer looks new to StudyNotes Pro.');
     const googleRestore = () => tr('Sign in with the Google account linked to Pro to restore it immediately.');
     const show = (p) => {
+      copy.hidden = p.reason !== 'activated';
+      release.hidden = copy.hidden || p.accountBound;
+      copy.textContent = tr('Copy');
       restore.hidden = !signedIn || p.pro;
       move.hidden = true;
       st.textContent = p.reason === 'test build' || p.reason === 'development' ? tr('Test build: everything is open.')
@@ -91,14 +103,22 @@ class App {
               : p.reason === 'superseded' ? tr('Pro was moved to another computer or the activation was reset.')
                 : p.reason && p.reason !== 'no key' ? `${tr('The key does not work')}. ${tr(p.reason)}.`
                   : tr('Without a key: the free features.');
+      if (p.pro && (p.name || p.expires)) {
+        st.replaceChildren(h('span', {}, st.textContent));
+        if (p.name) st.append(h('span', { class: 'no-i18n' }, ' · ', p.name));
+        if (p.expires) st.append(' · ', tr('Valid through'), ' ', p.expires);
+      }
     };
-    this.refreshProField = (p) => { if (st.isConnected) show(p); };
+    this.refreshProField = (p, key) => {
+      if (key) input.value = key;
+      if (st.isConnected) show(p);
+    };
     const submit = (useGoogle, transfer = false) => {
       linkOnMove = useGoogle;
       return run(() => window.api.activatePro(input.value, transfer, useGoogle));
     };
-    const run = async (request) => {
-      const controls = [input, activate, local, move, restore];
+    const run = async (request, releasing = false) => {
+      const controls = [input, activate, local, move, restore, release, copy];
       for (const control of controls) control.disabled = true;
       try {
         const { state, key, code, reason, canTransfer, transferAt } = await request();
@@ -109,7 +129,8 @@ class App {
         const messages = {
           revoked: 'This Pro key has been revoked.',
           superseded: 'Pro was moved to another computer or the activation was reset.',
-          offline: 'Activation is unavailable. Check your connection and try again.',
+          offline: releasing ? 'Could not remove Pro. Your key is still saved. Check your connection and try again.'
+            : 'Activation is unavailable. Check your connection and try again.',
           device_storage: 'Could not unlock the saved device key. Unlock your system keyring or restart StudyNotes, then try again.',
           agreement: 'Accept the StudyNotes agreement before activating Pro.',
           google_sign_in: 'Sign in again in Google Drive settings, then try again.',
@@ -117,6 +138,11 @@ class App {
           invalid_response: 'The activation could not be verified.',
           invalid_device: 'The computer could not be verified. Check its date and time and try again.',
           replayed_request: 'This activation request was already used. Try again.',
+          rate_limit: 'Too many requests. Try again in a minute.',
+          pending: 'A purchase is in progress. Open StudyNotes Pro to check it.',
+          release_limit: 'You can remove Pro from a computer once every seven days.',
+          not_bound: 'This key is no longer bound to this computer.',
+          not_available: 'This action is unavailable. Try again later.',
         };
         if (code === 'in_use') {
           const date = transferAt && new Date(transferAt).toLocaleDateString();
@@ -138,13 +164,14 @@ class App {
     return h('div', { class: 'field' }, h('span', { class: 'no-i18n' }, 'StudyNotes Pro'),
       this.proAbout(),
       h('small', { class: 'hint wrap' }, 'StudyNotes stores your signed key and device or account binding, and verifies a Google ID token when you choose Google activation.'),
-      binding, h('div', { class: 'row wrap' }, input, activate, local, move, restore), st);
+      binding, h('div', { class: 'row wrap' }, input, copy, activate, local, move, restore), st,
+      h('div', { class: 'row wrap' }, release));
   }
 
   // the AI button shows when switched on, or when an assistant is installed and it was not switched off
   aiButtonOn() {
     const ai = this.settings.ai || {};
-    return !!(ai.enabled || (!ai.buttonOff && Object.values(this.assistants || {}).some(Boolean)));
+    return !!(ai.enabled || (!ai.buttonOff && Object.keys(this.assistants || {}).some((e) => this.assistants[e] && providerOn(ai, e))));
   }
 
   /** Which chat assistants are installed on this computer ({ claude, codex, agy }). */
@@ -189,6 +216,7 @@ class App {
     this.settings = { mouseDraws: true, fingerDraws: false, pdfShapes: true, shapeHold: true, scribbleErase: true, smoothInk: true, sidebarHidden: window.innerWidth < 700, pasteFormatting: false, favorites: [], recentPens: [], recentColors: [], theme: 'light', ...(this.info.settings || {}) };
     migrateAiButton(this.settings.ai);
     this.applyTheme();
+    this.applyMotion();
     setLang(this.settings.lang || 'en');
     await loadUserFonts(); // (before notebooks render their text)
     if (this.hasCap('driveSync')) {
@@ -287,7 +315,10 @@ class App {
     // (skip when opened read-only, since acceptance cannot be saved)
     if (!this.info.readOnly) {
       const agreed = this.agreementPending || Promise.resolve();
-      agreed.then(() => maybeShowWhatsNew(this));
+      agreed.then(() => {
+        maybeShowWhatsNew(this);
+        if (this.info.purchasePending && window.api.claimPro) waitForPurchase(this);
+      });
     }
     // PDF files opened with StudyNotes from Explorer.
     if (this.hasCap('externalPdf')) {
@@ -697,6 +728,17 @@ class App {
     }
   }
 
+  // 'system' | 'on' | 'off' → data-motion full, calm (Windows asks for less motion) or off
+  applyMotion() {
+    const pref = this.settings.motion || 'system';
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    document.documentElement.dataset.motion = pref === 'on' ? 'full' : pref === 'off' ? 'off' : mq.matches ? 'calm' : 'full';
+    if (!this._motionWatch) {
+      this._motionWatch = true;
+      mq.addEventListener('change', () => this.applyMotion());
+    }
+  }
+
   setTheme(pref) {
     this.settings.theme = pref;
     this.applyTheme();
@@ -735,6 +777,12 @@ class App {
             class: `chip${(s.theme || 'light') === v ? ' active' : ''}`,
             onclick: (e) => { this.setTheme(v); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
           }, label)))),
+        h('div', { class: 'field' }, h('span', {}, 'Animations'),
+          h('div', { class: 'row' }, ...[['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']].map(([v, label]) => h('button', {
+            class: `chip${(['on', 'off'].includes(s.motion) ? s.motion : 'system') === v ? ' active' : ''}`, dataset: { motion: v },
+            onclick: (e) => { s.motion = v; this.applyMotion(); this.saveSettings(); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget)); },
+          }, label))),
+          h('small', { class: 'hint' }, 'Effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.')),
         check('Round PDF letters', 'pdfShapes', 'Draws the letters of PDFs as smooth shapes (like other PDF readers) instead of through Windows text rendering, which makes small print angular. Applies to notebooks opened afterwards'),
       ]],
       ['pen', 'Pen & input', 'pen', () => [
@@ -787,7 +835,7 @@ class App {
           : `StudyNotes ${this.info.version}.`),
         this.proField(),
       ]],
-      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus())]],
+      ['pro', 'StudyNotes Pro', 'proNib', () => [proSection(this, () => show('about').querySelector('.pro-key').focus(), () => showProUnlocked({ replay: true }))]],
     ];
     const pane = h('div', { class: 'settings-pane form' });
     const built = new Map();
@@ -798,6 +846,7 @@ class App {
     const openPro = () => this.openPro();
     const show = (key, entryId) => {
       const sec = sections.find((x) => x[0] === key) || sections[0];
+      if (sec[0] === 'general') built.delete('general'); // (an import may have changed its values)
       if (sec[0] === 'about' && !pane.querySelector('.pro-key')) built.delete('about');
       guide?.dispose();
       guide = sec[0] === 'guide' ? guideView(this, entryId, openPro) : null;
@@ -805,6 +854,7 @@ class App {
       built.delete('pro');
       current = sec[0];
       if (this.hasPro() !== hasPro) {
+        built.get('ai')?.querySelector('.ai-settings')?.dispose?.();
         built.delete('ai');
         built.delete('addons');
         hasPro = this.hasPro();
@@ -836,6 +886,7 @@ class App {
         if (this.showSettingsSection === show) this.showSettingsSection = null;
         if (this.refreshProSection === refreshPro) this.refreshProSection = null;
         guide?.dispose();
+        built.get('ai')?.querySelector('.ai-settings')?.dispose?.();
         this.shortcutCapture?.stop();
       },
     });
@@ -851,12 +902,15 @@ class App {
         h('button', { class: 'btn small', onclick: openPro }, 'Get StudyNotes Pro')));
   }
 
-  // Three ways to connect: the Claude app with the user's subscription (MCP),
-  // an API key, or a model on this computer. Keys stay in the main process.
+  // Chat providers and the existing API key and Claude Desktop connections.
   aiSettings() {
+    if (['web', 'android'].includes(this.info.platform)) {
+      return h('small', { class: 'hint' }, 'AI providers are available in the desktop app.');
+    }
+    const app = this;
     const s = this.settings;
     const ai = s.ai = { provider: '', model: '', baseUrl: '', monthlyLimit: 200, custom: '', enabled: false, buttonOff: false, ...(s.ai || {}) };
-    ai.via ||= ai.provider === 'local' ? 'local' : ai.provider ? 'api' : (s.mcp ? 'claude' : 'api');
+    ai.via ||= ai.provider === 'local' ? 'local' : ai.provider ? 'api' : (s.mcp ? 'claude' : 'none');
     const save = () => this.saveSettings();
     const sw = (on, onChange, label) => h('label', { class: 'switch', title: label },
       h('input', { type: 'checkbox', role: 'switch', checked: on, 'aria-label': label, onchange: (e) => onChange(e.target.checked) }), h('span', { class: 'switch-track' }));
@@ -866,8 +920,12 @@ class App {
       info = await window.api.aiInfo().catch(() => null);
       if (!info) return;
       const p = info.providers[ai.provider];
-      status.textContent = ai.via === 'claude' || ai.via === 'claudecode' ? '' : !ai.provider ? 'Not set up'
-        : `${p ? p.name : ai.provider}${p && p.key ? (info.keys[ai.provider] ? ' · key saved' : ' · no key yet') : ''}${ai.model ? ' · ' + ai.model : ''} · ${info.used} requests this month`;
+      status.replaceChildren();
+      if (!ai.provider) status.textContent = 'Not set up';
+      else {
+        if (p?.key) status.append(h('span', {}, info.keys[ai.provider] ? 'Key saved' : 'No key yet'), ' · ');
+        status.append(h('span', {}, 'Requests this month'), ' · ' + info.used);
+      }
       keyRow.hidden = !(p && p.key);
     };
 
@@ -906,138 +964,116 @@ class App {
       modelSel.setOptions([['', '– choose a model –'], ...all.map((m) => [m, m])], ai.model);
     };
     const providers = [['', '– choose –'], ['anthropic', 'Anthropic (Claude)'], ['openai', 'OpenAI (GPT)'], ['gemini', 'Google (Gemini)']];
-    const provSel = dropdown('AI provider', providers, ai.provider, (v) => { ai.provider = v; ai.model = ''; setModels([]); save(); refresh(); });
-    const keyIn = h('input', { type: 'password', class: 'ai-key', placeholder: 'API key', autocomplete: 'off', 'aria-label': 'API key' });
-    const keyRow = h('div', { class: 'row' }, keyIn,
+    const provSel = dropdown('AI provider', providers, ai.provider, (v) => { keyIn.value = ''; keyRow.hidden = !v; ai.provider = v; ai.model = ''; setModels([]); save(); refresh(); });
+    const keyIn = h('input', { type: 'password', class: 'input ai-key', placeholder: 'API key', autocomplete: 'off', 'aria-label': 'API key' });
+    const keyRow = h('div', { class: 'row', hidden: true }, keyIn,
       h('button', { class: 'btn small', onclick: async () => {
         try { await window.api.aiSetKey(ai.provider, keyIn.value); keyIn.value = ''; toast('Key saved (encrypted on this computer)'); refresh(); } catch (err) { toast(errorText(err), { error: true }); }
       } }, 'Save key'),
       h('button', { class: 'btn ghost small', onclick: async () => { await window.api.aiSetKey(ai.provider, '').catch(() => {}); refresh(); } }, 'Remove key'));
-    const baseIn = h('input', { type: 'text', value: ai.baseUrl || 'http://localhost:11434/v1', class: 'ai-base', 'aria-label': 'Server address', onchange: () => { ai.baseUrl = baseIn.value.trim(); save(); } });
+    const baseIn = h('input', { type: 'text', value: ai.baseUrl || 'http://localhost:11434/v1', class: 'input ai-base', 'aria-label': 'Server address', onchange: () => { ai.baseUrl = baseIn.value.trim(); save(); resetLocal(); setModels([]); } });
     const modelRow = h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), modelSel,
       h('button', { class: 'btn small', onclick: async () => {
-        try { setModels(await window.api.aiModels({ provider: ai.provider, baseUrl: ai.baseUrl })); toast('Models loaded'); } catch (err) { toast(errorText(err), { error: true }); }
+        if (ai.via === 'local') return loadLocal();
+        const provider = ai.provider;
+        try {
+          const list = await window.api.aiModels({ provider });
+          if (ai.via === 'api' && provider === ai.provider) { setModels(list); toast('Models loaded'); }
+        } catch (err) { toast(errorText(err), { error: true }); }
       } }, 'Load models'));
     const apiBox = h('div', { class: 'ai-way-body' }, h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Provider'), provSel), keyRow,
       h('small', { class: 'hint wrap' }, 'The key is stored encrypted on this computer and only sent to this provider. Requests are billed by the provider.'));
     const localBox = h('div', { class: 'ai-way-body' }, h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Server'), baseIn),
       h('small', { class: 'hint wrap' }, 'Ollama or LM Studio on this computer (or in your own network). Nothing leaves it.'));
     const shared = h('div', { class: 'ai-shared' },
-      modelRow,
       h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Requests per month (0: no limit)'),
-        h('input', { type: 'number', min: 0, step: 10, value: ai.monthlyLimit, class: 'ai-limit', 'aria-label': 'Monthly limit', onchange: (e) => { ai.monthlyLimit = Math.max(0, Number(e.target.value) || 0); save(); } })),
+        h('input', { type: 'number', min: 0, step: 10, value: ai.monthlyLimit, class: 'input ai-limit', 'aria-label': 'Monthly limit', onchange: (e) => { ai.monthlyLimit = Math.max(0, Number(e.target.value) || 0); save(); } })),
       h('textarea', { rows: 2, class: 'ai-custom', placeholder: 'Your standing instructions, e.g. "Answer in German, short, keep formulas in LaTeX."', 'aria-label': 'Standing instructions', onchange: (e) => { ai.custom = e.target.value; save(); } }, ai.custom || ''));
 
-    // --- Claude Code: a chat in StudyNotes with the user's own Claude Code (subscription) ---
-    const ccOut = h('div', { class: 'mcp-test' });
-    const cx = () => ai.engine === 'codex';
-    const ag = () => ai.engine === 'agy';
-    // Gemini: the models of the user's plan, filled in once Antigravity was found
-    const agModel = dropdown('Antigravity model', [['', 'Default'], ...(ai.agModel ? [[ai.agModel, ai.agModel]] : [])],
-      ai.agModel, (v) => { ai.agModel = v; save(); }, { literal: (v) => !!v });
-    const ccFind = async () => {
-      const r = await window.api.chatInfo((cx() ? ai.cxPath : ag() ? ai.agPath : ai.ccPath) || '', cx() ? 'codex' : ag() ? 'agy' : 'claude').catch((err) => ({ found: false, error: errorText(err) }));
-      const ok = r.found;
-      if (ag() && r.models && r.models.length) agModel.setOptions([['', 'Default'], ...r.models.map((m) => [m.id, m.name])], ai.agModel);
-      const name = cx() ? 'Codex' : ag() ? 'Antigravity' : 'Claude Code';
-      ccOut.replaceChildren(h('div', { class: `mcp-line ${ok ? 'ok' : 'bad'}` }, h('span', { html: icon(ok ? 'check' : 'close', 14) }),
-        h('span', { class: 'no-i18n' }, ok ? `${name} found: ${r.path}${r.version ? ' (' + r.version + ')' : ''}` : cx()
-          ? 'Codex was not found. Install it (npm install -g @openai/codex), run "codex" once in a terminal and sign in with your ChatGPT account – or enter its path below.'
-          : ag() ? 'Antigravity was not found. Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account – or enter its path below.'
-            : 'Claude Code was not found. Install it, run "claude" once in a terminal and sign in – or enter its path below.')));
-    };
-    // Chat with: Claude Code (Claude plan) or ChatGPT through Codex (ChatGPT plan, also Free/Plus)
-    const engineSel = dropdown('Chat with', [['claude', 'Claude Code'], ['codex', 'ChatGPT (Codex)'], ['agy', 'Gemini (Antigravity)']],
-      ai.engine, (v) => {
-        ai.engine = v;
-        // chosen here, next to its note: the chat does not ask again
-        if (ai.chatOk) ai.chatOk = [...new Set([...ai.chatOk, v])];
-        save(); drawEngine(); ccFind();
-      });
-    const claudeOnly = h('div', {});
-    const codexOnly = h('div', {},
-      h('ol', { class: 'steps' },
-        h('li', {}, 'Install Codex: in a terminal run "npm install -g @openai/codex", then "codex" and sign in with your ChatGPT account (Free, Plus or Pro).'),
-        h('li', {}, 'Open the AI assistant in a notebook to chat.')),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
-        h('input', { type: 'text', class: 'ai-base', value: ai.cxPath || '', placeholder: 'found automatically', 'aria-label': 'Codex path', onchange: (e) => { ai.cxPath = e.target.value.trim(); save(); } })),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
-        h('input', { type: 'text', class: 'ai-base', value: ai.cxModel || '', placeholder: 'Codex default', 'aria-label': 'Codex model', onchange: (e) => { ai.cxModel = e.target.value.trim(); save(); } })),
-      h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Codex, which uses your ChatGPT plan and its limits. Codex runs read-only in a folder of its own and is told to use only the StudyNotes tools; unlike Claude Code it cannot be fully cut off from reading files on this computer.'));
-    const agyOnly = h('div', {},
-      h('ol', { class: 'steps' },
-        h('li', {}, 'Install the Antigravity CLI (agy), run "agy" once in a terminal and sign in with your Google account (Gemini plan).'),
-        h('li', {}, 'Open the AI assistant in a notebook to chat.')),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
-        h('input', { type: 'text', class: 'ai-base', value: ai.agPath || '', placeholder: 'found automatically', 'aria-label': 'Antigravity path', onchange: (e) => { ai.agPath = e.target.value.trim(); save(); } })),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model (optional)'),
-        agModel),
-      h('small', { class: 'hint wrap ai-note' }, 'StudyNotes starts your Antigravity, which uses your Google plan and its limits. Commands and changes to files are always refused. Gemini is told to use only the StudyNotes tools, but Antigravity lets it read files on this computer and search the web without asking – it cannot be cut off from that.'));
-    const drawEngine = () => { claudeOnly.hidden = cx() || ag(); codexOnly.hidden = !cx(); agyOnly.hidden = !ag(); };
-    const ccBox = h('div', { class: 'ai-way-body' },
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Chat with'), engineSel, h('button', { class: 'btn small', onclick: ccFind }, 'Find')),
-      ccOut,
-      codexOnly,
-      agyOnly,
-      claudeOnly);
-    claudeOnly.append(
-      h('ol', { class: 'steps' },
-        h('li', {}, 'Install Claude Code and sign in once: in a terminal run "claude", then log in with your Claude account.'),
-        h('li', {}, 'Switch on "AI button in notebooks" above, then open the AI assistant in a notebook.')),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Path (optional)'),
-        h('input', { type: 'text', class: 'ai-base', value: ai.ccPath || '', placeholder: 'found automatically', 'aria-label': 'Claude Code path', onchange: (e) => { ai.ccPath = e.target.value.trim(); save(); } })),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'),
-        dropdown('Claude Code model', [['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku'],
-          // (any other model chosen in the chat's picker)
-          ...(ai.ccModel && !['sonnet', 'opus', 'haiku'].includes(ai.ccModel) ? [[ai.ccModel, ai.ccModel]] : [])],
-          ai.ccModel, (v) => { ai.ccModel = v; save(); })),
-      h('small', { class: 'hint wrap ai-note' }, 'Like the Claude plugins for Obsidian: StudyNotes starts your Claude Code, which uses your Claude plan. Anthropic allows a subscription only in its own apps; whether starting Claude Code from another app is covered is not settled – you decide. Claude can only use the StudyNotes tools here, not your files or commands.'));
-    drawEngine();
-
-    const ways = [
-      ['claudecode', 'Chat in StudyNotes', 'Claude Code, ChatGPT (Codex) or Gemini (Antigravity), with your subscription', ccBox],
-      ['claude', 'Claude app', 'With your Claude subscription', claudeBox],
-      ['api', 'API key', 'Anthropic, OpenAI or Gemini', apiBox],
-      ['local', 'Local model', 'Ollama, LM Studio – offline', localBox],
-    ];
-    const wayBody = h('div', {});
-    const wayBtns = h('div', { class: 'ai-ways', role: 'radiogroup', 'aria-label': 'How to connect' });
-    const pick = (key) => {
-      ai.via = key;
-      if (key === 'local') ai.provider = 'local';
-      else if (key === 'api' && ai.provider === 'local') { ai.provider = ''; ai.model = ''; }
-      provSel.setOptions(providers, ai.provider);
+    const toolbar = sw(this.aiButtonOn(), (v) => {
+      ai.enabled = v;
+      ai.buttonOff = !v;
       save();
-      for (const b of wayBtns.children) b.setAttribute('aria-checked', String(b.dataset.key === key));
-      const w = ways.find((x) => x[0] === key);
-      wayBody.replaceChildren(w[3], ...(key === 'claude' || key === 'claudecode' ? [] : [shared]));
-      if (key === 'claudecode') ccFind();
-      setModels([]);
+      changed();
+    }, 'AI button in notebooks');
+    const active = () => ai.via === 'claudecode' ? ai.engine || 'claude' : ai.via === 'claude' ? 'desktop' : ai.via;
+    const source = dropdown('Chat with', [], '', pick);
+    const setup = h('div', { class: 'provider-setup' });
+    const cards = providerCards(this, sw, changed, {
+      active: () => ai.via === 'local', select: (on) => pick(on ? 'local' : 'none'), body: localBox, refresh: loadLocal,
+    });
+    const local = cards.server;
+    const draw = (switching = false) => {
+      const current = active();
+      const options = Object.entries(ASSISTANTS).filter(([id]) => providerOn(ai, id)).map(([id, a]) => [id, a.title]);
+      source.setOptions([['none', '– choose –'], ...options, ['local', 'Local model'], ['api', 'API key'], ['desktop', 'Claude app']],
+        providerOn(ai, current) ? current : 'none');
+      local.toggle.checked = current === 'local';
+      setup.replaceChildren();
+      if (current === 'desktop') setup.append(claudeBox);
+      if (current === 'api') setup.append(apiBox, modelRow, shared, status);
+      if (current === 'local') localBox.append(modelRow, shared, status);
+      if (Object.hasOwn(ASSISTANTS, current) && providerOn(ai, current)) {
+        setup.append(h('small', { class: 'hint wrap ai-note' }, ASSISTANTS[current].sends));
+      }
+      keyRow.hidden = !ai.provider || ai.provider === 'local';
+      provSel.setOptions(providers, ai.provider);
+      if (switching) setModels([]);
       refresh();
     };
-    for (const [key, title, sub] of ways) wayBtns.append(h('button', { class: 'ai-way', role: 'radio', 'aria-checked': 'false', dataset: { key }, onclick: () => {
-      // the button's switch already shows "on" when an assistant is installed: choosing a way keeps it so
-      if (this.aiButtonOn()) ai.enabled = true;
-      pick(key);
-    } }, h('b', {}, title), h('small', {}, sub)));
-    pick(ai.via);
-    return h('div', { class: 'ai-settings' },
-      h('div', { class: 'row ai-top' }, sw(this.aiButtonOn(), (v) => {
-        ai.enabled = v;
-        ai.buttonOff = !v;
+    function changed(engine) {
+      // A refresh also updates automatic detection, without changing the saved choice.
+      toolbar.querySelector('input').checked = app.aiButtonOn();
+      if (typeof engine === 'string') {
         save();
-        for (const { editor } of this.editors) {
-          if (!v) editor.aiPanel.close();
-          editor.fitToolbarButtons();
-        }
-      }, 'AI button in notebooks'),
-        h('div', {}, h('b', {}, 'AI button in notebooks'), h('small', { class: 'hint wrap' }, 'Shows the AI assistant button in the notebook toolbar.'))),
-      status,
-      h('div', { class: 'settings-h3' }, 'How to connect'),
-      wayBtns, wayBody,
+        draw(engine === 'source');
+      }
+      for (const { editor } of app.editors) {
+        const panel = editor.aiPanel;
+        if (!app.aiButtonOn() || engine === active() || engine === 'source' || panel.el?.querySelector('.ai-offer')) panel.close();
+        editor.fitToolbarButtons();
+      }
+    }
+    function pick(value) {
+      selectSource(ai, value);
+      if (!ai.buttonOff && value !== 'none') ai.enabled = true;
+      keyIn.value = '';
+      local.details.open = value === 'local';
+      changed('source');
+      resetLocal();
+    }
+    function resetLocal() {
+      local.display(ai.via === 'local' ? 'idle' : 'off', ai.via === 'local' ? 'Load models to check the server.' : '', ['Ollama / LM Studio']);
+      local.details.hidden = ai.via !== 'local';
+      if (local.details.hidden) local.details.open = false;
+    }
+    async function loadLocal() {
+      if (ai.via !== 'local') return;
+      const baseUrl = ai.baseUrl;
+      local.display('checking');
+      try {
+        const list = await window.api.aiModels({ provider: 'local', baseUrl });
+        if (ai.via !== 'local' || baseUrl !== ai.baseUrl) return;
+        setModels(list);
+        local.display(list.length ? 'ready' : 'error', list.length ? '' : 'No models found. Refresh to try again.', ['Ollama / LM Studio'], list);
+      } catch {
+        if (ai.via === 'local' && baseUrl === ai.baseUrl) local.display('error', 'Check the server address and refresh.');
+      }
+    }
+    draw(true);
+    resetLocal();
+    if (ai.via === 'local') loadLocal();
+    const page = h('div', { class: 'ai-settings' },
+      h('div', { class: 'provider-line ai-top' },
+        h('b', {}, 'AI button in notebooks'), toolbar,
+        h('span', { class: 'provider-source' }, 'Chat with'), source),
+      setup,
+      ...cards.elements,
       h('div', { class: 'settings-h3' }, 'Notes style'),
       h('small', { class: 'hint wrap' }, 'How Claude writes notes: on the lines of the paper, headings bigger and coloured, colours to suit white or dark paper. A notebook can have its own style (chat settings).'),
       notesStyleEditor(s.notesStyle, (v) => { s.notesStyle = v; save(); }));
+    page.dispose = cards.dispose;
+    return page;
   }
 
   // ---------- add-ons ----------
@@ -1352,6 +1388,8 @@ class App {
       }
       for (const { editor } of this.editors) editor.renderOptions();
       this.refreshShortcutLabels();
+      this.applyTheme();
+      this.applyMotion();
       toast('Settings imported');
     } catch (err) { toast('Import failed: ' + err.message, { error: true }); }
   }
