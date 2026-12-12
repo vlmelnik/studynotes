@@ -7,7 +7,7 @@
 - Settings → AI assistant now lists Claude Code, Codex, Antigravity and local models. Check versions and accounts, refresh the same models as in chat, or switch off an assistant. Sign-in through the installed command-line apps is in beta.
 
 - Settings window: bigger – it uses the screen, with a margin around it.
-- Web and Android: Settings no longer offers the desktop-only speech model.
+- Web and Android: pick colours from paper and PDFs, copy ink as a picture, and see only available add-ons. The text toolbar now clears the rotate handle.
 
 - Settings → General → Animations: like Windows, on or off, for the effects of the Pro page, the guide and handwriting that becomes text. Windows can switch off animations for all apps; "On" shows these anyway.
 

@@ -294,7 +294,10 @@ export class TextBar {
     const hr = host.getBoundingClientRect();
     const bw = this.el.offsetWidth, bh = this.el.offsetHeight;
     let x = (r.left + r.right) / 2 - hr.left - bw / 2;
-    let y = r.bottom - hr.top + 42; // room for the rotate spot at the bottom-right corner
+    // The selection has its own padding and can extend beyond the text
+    // element. Position below the actual handle, including at fractional zoom.
+    const rotate = v.overlay.querySelector('.sel-rotate')?.getBoundingClientRect();
+    let y = Math.max(r.bottom + 42, (rotate?.bottom ?? r.bottom) + 4) - hr.top;
     if (y + bh > hr.height - 8) y = r.top - hr.top - bh - 14;
     x = Math.max(8, Math.min(x, hr.width - bw - 8));
     y = Math.max(8, Math.min(y, hr.height - bh - 8));
