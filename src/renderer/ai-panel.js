@@ -116,7 +116,7 @@ export class AiPanel {
   ready() {
     if (!this.editor.app.hasPro() || !this.cfg.enabled) return false;
     if (this.isChat) return providerOn(this.cfg, this.engine);
-    return !['none', 'claude'].includes(this.cfg.via) && !!(this.cfg.provider && this.cfg.model);
+    return this.cfg.via !== 'none' && !!(this.cfg.provider && this.cfg.model);
   }
 
   get isChat() { return this.cfg.via === 'claudecode'; }

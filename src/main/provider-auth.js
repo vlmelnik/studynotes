@@ -23,6 +23,7 @@ function signInUrl(engine, text) {
   const { hostname, pathname } = url;
   if (engine === 'claude' && ['claude.ai', 'console.anthropic.com', 'platform.claude.com'].includes(hostname)
     && pathname === '/oauth/authorize') return url;
+  if (engine === 'claude' && hostname === 'claude.com' && pathname === '/cai/oauth/authorize') return url;
   if (engine === 'codex' && hostname === 'auth.openai.com' && pathname === '/codex/device') return url;
   if (engine === 'agy' && hostname === 'accounts.google.com' && /^\/o\/oauth2\/(v2\/)?auth$/.test(pathname)) return url;
   return null;
@@ -45,9 +46,9 @@ function readLogin(stream, engine, flow) {
 }
 
 class ProviderAuth {
-  constructor({ spawn = launch, kill = killTree, openExternal, timeout = 300000 }) {
+  constructor({ spawn = launch, kill = killTree, openExternal, timeout = 300000, drain = 1000 }) {
     this.flows = new Map();
-    Object.assign(this, { spawn, kill, openExternal, timeout });
+    Object.assign(this, { spawn, kill, openExternal, timeout, drain });
   }
 
   start(engine, action, bin) {
@@ -57,21 +58,24 @@ class ProviderAuth {
     this.flows.set(engine, flow);
     if (!bin) return;
     let timer, child;
-    const finish = (state) => {
+    const finish = (state, quitting) => {
       if (flow.state !== 'running') return;
       clearTimeout(timer);
       this.flows.set(engine, { state });
       flow.state = state;
       flow.url = flow.code = null;
-      if (state === 'cancelled' || state === 'timeout') this.kill(child);
+      if (state === 'cancelled' || state === 'timeout') this.kill(child, { sync: quitting === true });
     };
-    flow.cancel = () => finish('cancelled');
+    flow.cancel = (quitting) => finish('cancelled', quitting);
     const fail = (err) => finish(err.code === 'ENOENT' ? 'missing' : 'error');
     try {
       child = this.spawn(bin, commands[engine][action], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) { fail(err); return; }
     child.on('error', fail);
-    child.once('close', (code) => finish(code === 0 ? 'done' : 'error'));
+    const ended = (code) => finish(code === 0 ? 'done' : 'error');
+    child.once('close', ended);
+    // (a helper the CLI leaves behind can hold its output open: then 'close' never comes)
+    child.once('exit', (code) => setTimeout(ended, this.drain, code));
     timer = setTimeout(() => finish('timeout'), this.timeout);
     for (const stream of [child.stdout, child.stderr]) {
       if (action === 'login') readLogin(stream, engine, flow);
@@ -91,7 +95,8 @@ class ProviderAuth {
   }
 
   cancel(engine) { this.flows.get(engine)?.cancel?.(); }
-  close() { for (const key of this.flows.keys()) this.cancel(key); }
+  /** The app quits: ends every pending CLI before returning. */
+  close() { for (const flow of this.flows.values()) flow.cancel?.(true); }
 }
 
 module.exports = { ProviderAuth, signInUrl };

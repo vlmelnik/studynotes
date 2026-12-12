@@ -71,12 +71,14 @@ const { chooseDropdown } = require('./harness/page');
     await codex.getByText('ABCD-12345').waitFor();
     check('only the device code and trusted host are shown', await button(codex, 'auth.openai.com').isVisible() &&
       !(await codex.innerText()).includes('untrusted'));
+    check('the keyboard moves to Cancel while the sign-in runs', await button(codex, 'Cancel').evaluate((b) => b === document.activeElement));
     await shot('sign-in');
     await win.setViewportSize({ width: 390, height: 844 });
     check('narrow sign-in fits', await width() <= 0);
     await shot('narrow');
     await button(codex, 'Cancel').click();
     await button(codex, /Sign in/).waitFor();
+    check('after Cancel the keyboard is back on Sign in', await button(codex, /Sign in/).evaluate((b) => b === document.activeElement));
     check('cancel clears the code', !await codex.getByText('ABCD-12345').count() && !fs.existsSync(signedIn));
     await win.setViewportSize({ width: 1440, height: 1060 });
     await signIn();
@@ -156,8 +158,25 @@ const { chooseDropdown } = require('./harness/page');
     await claude.locator('summary').click();
     check('Russian status and details fit at 390 px', /Готово/.test(await claude.innerText()) &&
       /Подробнее/.test(await claude.innerText()) && await width() <= 0);
-  } finally {
+
+    await ed(() => {
+      const a = window.__app, ai = a.settings.ai;
+      Object.assign(ai, { enabled: true, via: 'claude', provider: 'openai', model: 'mini' });
+    });
+    check('an API key set up before "Claude app" was chosen still works in the notebook', await ed(() => window.__app.editors[0].editor.aiPanel.ready()));
+
+    fs.rmSync(signedIn, { force: true });
+    await codex.getByRole('switch').press('Space');
+    await state('codex', 'signedOut');
+    await button(codex, /Войти/).click();
+    await codex.getByText('ABCD-12345').waitFor();
+    const pid = Number(fs.readFileSync(signedIn + '.pid', 'utf8'));
     await app.close();
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    check('quitting during a sign-in ends the CLI', !alive());
+    if (alive()) process.kill(pid);
+  } finally {
+    await app.close().catch(() => {});
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   finish(errors);

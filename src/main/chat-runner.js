@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFileSync, spawnSync } = require('child_process');
 const { lineReader } = require('../shared/mcp-protocol');
 
 function findBin(name, configured, extraPaths) {
@@ -54,11 +54,14 @@ function binInfo(bin) {
   return { found: true, path: bin, version };
 }
 
-function killTree(p) {
+// sync: the app is quitting – it would be gone before taskkill has walked the tree
+function killTree(p, { sync = false } = {}) {
   if (!p.pid || p.exitCode != null || p.signalCode != null) return;
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+      const args = ['/pid', String(p.pid), '/T', '/F'];
+      if (sync) spawnSync('taskkill', args, { windowsHide: true, timeout: 5000 });
+      else spawn('taskkill', args, { windowsHide: true }).on('error', () => {});
     } else p.kill();
   } catch { /* gone */ }
 }

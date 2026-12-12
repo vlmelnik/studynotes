@@ -2,6 +2,7 @@
 import { h, confirmDialog, toast } from './ui.js';
 
 const login = { claude: 'claude auth login', codex: 'codex login', agy: 'agy login' };
+const install = { claude: 'npm install -g @anthropic-ai/claude-code', codex: 'npm install -g @openai/codex' };
 const logout = { claude: 'claude auth logout', codex: 'codex logout', agy: 'agy logout' };
 
 function terminal(command) {
@@ -15,7 +16,7 @@ export function authControls(app, engine, onBusy, refresh) {
   const box = h('div', { class: 'provider-auth' });
   const progress = h('div', { class: 'provider-progress', role: 'status' });
   const call = (action) => window.api.chatAuth(engine, action);
-  let disposed = false, running = false, pending, timer;
+  let disposed = false, running = false, refocus = false, pending, timer;
 
   const start = async (action) => {
     if (action === 'logout' && !await confirmDialog('Sign out?',
@@ -36,6 +37,7 @@ export function authControls(app, engine, onBusy, refresh) {
     } });
     const code = h('code', { hidden: true });
     progress.replaceChildren(h('div', { class: 'spinner small' }), message, link, code, cancel);
+    cancel.focus();
     const update = async (request) => {
       const result = await call(request).catch(() => ({ state: 'error' }));
       if (disposed) return;
@@ -48,6 +50,7 @@ export function authControls(app, engine, onBusy, refresh) {
       running = false;
       onBusy(false);
       pending = result.state === 'done' ? action : null;
+      refocus = progress.contains(document.activeElement);
       progress.replaceChildren();
       if (!['done', 'cancelled'].includes(result.state)) {
         progress.append(h('small', {}, result.state === 'timeout' ? 'Time ran out.' : 'The command failed.'),
@@ -75,7 +78,11 @@ export function authControls(app, engine, onBusy, refresh) {
       const out = state === 'ready';
       box.append(h('button', { class: 'btn small' + (out ? ' ghost' : ''), onclick: () => start(out ? 'logout' : 'login') },
         h('span', {}, out ? 'Sign out' : 'Sign in'), h('span', { class: 'provider-beta' }, 'Beta')));
-    } else if (state === 'error' && !progress.childNodes.length) box.append(terminal(login[engine]));
+    } else if (state === 'missing' && install[engine]) box.append(terminal(install[engine]));
+    else if (state === 'error' && !progress.childNodes.length) box.append(terminal(login[engine]));
+    // keep the keyboard where it was when its button went away
+    if (refocus && document.activeElement === document.body) (box.querySelector('button') || progress.querySelector('button'))?.focus();
+    refocus = false;
   }
 
   return { box, progress, show, dispose() {

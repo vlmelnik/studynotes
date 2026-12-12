@@ -9,6 +9,7 @@ const fs = require('fs');
 const signedIn = process.env.FAKE_CODEX_SIGNED_IN;
 if (args[0] === '--version') { console.log('codex-cli 0.120.0'); process.exit(0); }
 if (args[0] === 'login' && args[1] === '--device-auth' && signedIn) {
+  fs.writeFileSync(signedIn + '.pid', String(process.pid));
   console.error('https://auth.openai.com/codex/device');
   console.error('ABCD-12345');
   console.error('<b>untrusted output</b>');

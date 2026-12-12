@@ -28,13 +28,18 @@ function card(engine, sw, on, change, refresh) {
       h('span', { class: 'provider-logo', html: local ? icon('plug', 19) : providerIcon(engine, 20) }),
       h('b', {}, local ? label : literal(label)), state, check, toggle),
     info, models, actions);
+  let refocus = false;
   function display(status, hint, meta = [], list = []) {
+    refocus ||= document.activeElement === check;
     state.textContent = states[status];
     el.dataset.state = status;
     info.textContent = meta.filter(Boolean).join(' · ');
     models.replaceChildren(...list.map((name) => literal(name)));
     if (hint) models.append(h('small', { class: 'provider-hint' }, hint));
     check.disabled = status === 'checking' || status === 'off';
+    if (check.disabled) return;
+    if (refocus && document.activeElement === document.body) check.focus();
+    refocus = false;
   }
   return { el, details, check, toggle: toggle.querySelector('input'), actions, display };
 }

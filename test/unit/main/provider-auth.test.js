@@ -25,8 +25,8 @@ function fixture(timeout = 5000) {
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
   const auth = new ProviderAuth({
     spawn: (...args) => { calls.push(args); return child; },
-    kill: (p) => { p.killed = true; },
-    openExternal: (url) => opened.push(url), timeout,
+    kill: (p, opts) => { p.killed = opts || true; },
+    openExternal: (url) => opened.push(url), timeout, drain: 5,
   });
   return { auth, child, calls, opened };
 }
@@ -48,11 +48,13 @@ test('device flow: fixed arguments, partial ANSI output, only link and code, suc
 
 test('reject other hosts, provider mixups, userinfo, tokens and unsafe schemes', () => {
   for (const url of ['http://claude.ai/oauth/authorize', 'file:///tmp/a', 'https://x@claude.ai/oauth/authorize',
-    'https://claude.ai.example.org/', 'https://auth.openai.com/', 'https://claude.ai:3000/',
-    'https://claude.ai/oauth/authorize?access_token=x', 'https://claude.ai/#token=x']) {
+    'https://claude.ai.example.org/oauth/authorize', 'https://notclaude.com/cai/oauth/authorize', 'https://claude.com/oauth/authorize',
+    'https://claude.com/cai/oauth/authorize/../../x', 'https://auth.openai.com/codex/device', 'https://claude.ai:3000/oauth/authorize',
+    'https://claude.ai/oauth/authorize?access_token=x', 'https://claude.ai/oauth/authorize#token=x']) {
     assert.equal(signInUrl('claude', url), null);
   }
   assert.ok(signInUrl('claude', 'https://claude.ai/oauth/authorize?code=true&state=a'));
+  assert.ok(signInUrl('claude', 'https://claude.com/cai/oauth/authorize?code=true&client_id=a&state=b'));
   assert.equal(signInUrl('claude', 'https://claude.ai/oauth/authorize?code=private'), null);
   assert.ok(signInUrl('agy', 'https://accounts.google.com/o/oauth2/v2/auth?state=a'));
   const { auth } = fixture();
@@ -93,4 +95,20 @@ test('missing CLI, spawn error, failed logout and death by signal never report s
   auth.start('codex', 'login', 'test');
   child.emit('close', null, 'SIGKILL');
   assert.equal(auth.read('codex').state, 'error');
+});
+
+test('quitting ends the pending CLI before the app is gone', () => {
+  const { auth, child } = fixture();
+  auth.start('codex', 'login', 'test');
+  auth.close();
+  assert.deepEqual(child.killed, { sync: true });
+});
+
+test('a CLI that exited is finished although a helper keeps its output open', async () => {
+  const { auth, child } = fixture();
+  auth.start('claude', 'login', 'test');
+  child.emit('exit', 0);
+  assert.equal(auth.read('claude').state, 'running');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(auth.read('claude').state, 'done');
 });
