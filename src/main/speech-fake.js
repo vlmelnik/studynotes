@@ -26,6 +26,7 @@ const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : null);
 class TranscribeError extends Error {
   constructor(message, status) { super(message); this.name = new.target.name; this.status = status; }
 }
+class Busy extends TranscribeError {}
 class InputTooLong extends TranscribeError {}
 class InputTooShort extends TranscribeError {}
 class OutputTruncated extends TranscribeError {}
@@ -79,6 +80,7 @@ class FakeModel {
     const model = this;
     return {
       async run(pcm, opts) {
+        if (model.busy) throw new Busy('Busy');
         if (model.failing) throw new Error('Fake GPU failure');
         if (hooks.failRun?.(pcm, model)) throw new Error('Fake decode failure');
         const ms = hook('runMs', 'STUDYNOTES_SPEECH_FAKE_RUN_MS');
@@ -90,6 +92,8 @@ class FakeModel {
         return { text: `fake transcript ${seconds(pcm.length)} s${opts?.language ? ` ${opts.language}` : ''} ${model.backend}.` };
       },
       async stream() {
+        if (model.busy) throw new Busy('Busy');
+        model.busy = true;
         let heard = 0, feeds = 0, done = false;
         return {
           async feed(pcm) {
@@ -105,7 +109,7 @@ class FakeModel {
             return done ? { full: `fake streamed ${seconds(heard)} s ${model.backend}.`, committed: '', tentative: '' }
               : { full: '', committed: `zzlive ${feeds}`, tentative: 'zzmore' };
           },
-          reset() {},
+          reset() { model.busy = false; },
         };
       },
       dispose() {},
@@ -116,7 +120,7 @@ class FakeModel {
 
 module.exports = {
   hooks,
-  TranscribeError, InputTooLong, InputTooShort, OutputTruncated, OutputRepetition,
+  TranscribeError, Busy, InputTooLong, InputTooShort, OutputTruncated, OutputRepetition,
   TranscribeModel: FakeModel,
   getAvailableBackends: () => (gpu() ? [GPU, CPU] : [CPU]),
   artifactDir: () => __dirname,

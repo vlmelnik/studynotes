@@ -37,10 +37,19 @@ async function loadSpeechModule() {
 
 const isGpu = (d) => d.deviceType === 'gpu' || d.deviceType === 'igpu';
 
-// Some sound at all: a 32 ms frame louder than the hum of a quiet room. Whisper
-// models write words for silence, so silent pieces never reach the model (also
-// without the optional speech filter).
-const SOUND_RMS = 0.005;
+// Give quiet recordings headroom before both Silero and the recogniser.
+// Limit the boost so a nearly silent input stays quiet. Keep the original
+// samples for replay and for the noise floor when no speech was detected.
+function withGain(pcm) {
+  let peak = 0;
+  for (const sample of pcm) peak = Math.max(peak, Math.abs(sample));
+  if (!peak || peak >= 0.1) return pcm;
+  const gain = Math.min(12, 0.1 / peak);
+  return pcm.map((sample) => sample * gain);
+}
+
+// Without Silero, avoid asking Whisper to invent words for near silence.
+const SOUND_RMS = 0.001;
 function hasSound(pcm) {
   for (let at = 0; at < pcm.length; at += FRAME) {
     const end = Math.min(pcm.length, at + FRAME);
@@ -138,7 +147,7 @@ class Recording {
   }
 
   async open() {
-    this.useVad = !!this.vadPath && (this.filterSilence || (!this.nativeStreaming && !this.model.supports('long_form')));
+    this.useVad = !!this.vadPath;
     if (this.useVad) {
       try {
         this.vad = await this.native.vadSession(this.vadPath);
@@ -207,8 +216,12 @@ class Recording {
 
   async decode(final) {
     let preview = null;
-    for (const pcm of this.audio.take(final)) {
-      if (!pcm.length || !hasSound(pcm)) continue;
+    for (const raw of this.audio.take(final)) {
+      // Filtered audio has already passed Silero. With filtering disabled
+      // retain pauses, and let a positive VAD result override the noise floor.
+      if (!raw.length) continue;
+      if (!(this.useVad && (this.filterSilence || this.audio.hasSpeech())) && !hasSound(raw)) continue;
+      const pcm = withGain(raw);
       this.heardAudio = true;
       if (this.nativeStreaming) {
         const update = await this.stream.feed(pcm);
@@ -230,7 +243,7 @@ class Recording {
     try {
       if (this.useVad) {
         if (pcm) {
-          const r = await this.vad.streamFeed(pcm);
+          const r = await this.vad.streamFeed(withGain(pcm));
           audio.score(r.firstFrame, r.probs);
           if (r.firstFrame + r.probs.length !== Math.floor(audio.samples() / FRAME)) throw new Error('Incomplete Silero frames.');
         }
@@ -327,7 +340,7 @@ class SpeechWorker {
       this.caps = await native.load(modelPath, placed, this.nThreads);
     } catch (err) {
       native.dispose();
-      if (placed !== 'auto') throw err;
+      if (placed !== 'auto' || isKind(this.speech, err, 'Busy')) throw err;
       this.autoCpu.add(modelPath);
       return this.prepare({ modelPath, device });
     }
@@ -343,8 +356,8 @@ class SpeechWorker {
     this.caps = null;
   }
 
-  canRetryOnCpu(req) {
-    return (req.device || 'auto') === 'auto' && this.native && this.native.backend.toLowerCase() !== 'cpu';
+  canRetryOnCpu(req, err) {
+    return !isKind(this.speech, err, 'Busy') && (req.device || 'auto') === 'auto' && this.native && this.native.backend.toLowerCase() !== 'cpu';
   }
 
   async onCpu(req) {
@@ -385,7 +398,7 @@ class SpeechWorker {
   }
 
   async replayOnCpu(live, err) {
-    if (live.retried || !this.canRetryOnCpu(live.req)) throw err;
+    if (live.retried || !this.canRetryOnCpu(live.req, err)) throw err;
     live.retried = true;
     await this.onCpu(live.req);
     return this.replay(live);
@@ -394,17 +407,19 @@ class SpeechWorker {
   /** req: { modelPath, vadPath, device, language, filterSilence, removeFillers, streaming } */
   async begin(req) {
     this.live?.rec?.dispose();
-    const live = this.live = { req, rec: null, received: [], retried: false, revisionBase: 0, lastRevision: 0 };
+    this.live?.done.resolve();
+    const live = this.live = { done: Promise.withResolvers(), req, rec: null, received: [], retried: false, revisionBase: 0, lastRevision: 0 };
     try {
       try {
         await this.openLive(live);
       } catch (err) {
-        if (!this.canRetryOnCpu(req)) throw err;
+        if (!this.canRetryOnCpu(req, err)) throw err;
         await this.onCpu(req);
         await this.openLive(live);
       }
     } catch (err) {
       if (this.live === live) this.live = null;
+      live.done.resolve();
       throw err;
     }
     return { streaming: live.rec.nativeStreaming, backend: this.caps.backend };
@@ -446,6 +461,7 @@ class SpeechWorker {
     } finally {
       live.rec?.dispose();
       if (this.live === live) this.live = null;
+      live.done.resolve();
     }
   }
 
@@ -453,11 +469,14 @@ class SpeechWorker {
     const live = this.live;
     this.live = null;
     live?.rec?.dispose();
+    live?.done.resolve();
   }
 
   /** A whole recording (a piece of an audio file in the chat); a dictation goes on meanwhile. */
   async transcribe(pcm, req) {
     if (!(pcm instanceof Float32Array) || !pcm.length) throw new Error('No audio.');
+    // A native stream holds the model across feeds, even for separate sessions.
+    while (this.live?.rec?.nativeStreaming) await this.live.done.promise;
     const run = async () => {
       await this.prepare(req);
       const rec = new Recording(this.native, { options: this.options(req), filterSilence: !!req.filterSilence, vadPath: req.vadPath, live: false });
@@ -472,7 +491,7 @@ class SpeechWorker {
     try {
       text = await run();
     } catch (err) {
-      if (!this.canRetryOnCpu(req)) throw err;
+      if (!this.canRetryOnCpu(req, err)) throw err;
       await this.onCpu(req);
       text = await run();
     }
@@ -480,15 +499,11 @@ class SpeechWorker {
   }
 }
 
-/**
- * Requests from the main process, one after the other; those of a dictation go
- * before pieces of audio files still waiting, so a dictation waits for one piece
- * at most.
- */
+// SpeechClient sends one request at a time, in priority order.
 function attachSpeechPort(port, getWorker) {
-  const lanes = { live: [], file: [] };
-  let running = false;
-  const handle = async (msg) => {
+  port.on('message', async (e) => {
+    const msg = e && e.data;
+    if (!msg || typeof msg !== 'object') return;
     const { id, op } = msg;
     try {
       const worker = await getWorker();
@@ -506,18 +521,6 @@ function attachSpeechPort(port, getWorker) {
     } catch (err) {
       port.postMessage({ id, err: String((err && err.message) || err) });
     }
-  };
-  const run = async () => {
-    if (running) return;
-    running = true;
-    while (lanes.live.length || lanes.file.length) await handle(lanes.live.shift() || lanes.file.shift());
-    running = false;
-  };
-  port.on('message', (e) => {
-    const msg = e && e.data;
-    if (!msg || typeof msg !== 'object') return;
-    (msg.op === 'transcribe' ? lanes.file : lanes.live).push(msg);
-    run();
   });
 }
 

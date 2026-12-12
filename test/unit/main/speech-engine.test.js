@@ -117,20 +117,62 @@ test('engine: when decoding fails for good, the text already transcribed is kept
   assert.match(await w.finish(), /^fake transcript 1\.0 s/);
 }));
 
-test('engine: a chat recording transcribed during a dictation leaves the dictation running', async () => {
+test('engine: a file waits for a live stream without switching Auto to CPU', withEnv({ STUDYNOTES_SPEECH_FAKE_GPU: '1' }, async () => {
+  for (const device of ['cpu', 'auto', 'gpu']) {
+    const w = new SpeechWorker(fake);
+    const opts = req({ modelPath: STREAMING, device });
+    const { backend } = await w.begin(opts);
+    await w.feed(tone(1));
+    const file = w.transcribe(tone(2), opts);
+    assert.ok((await w.feed(tone(1))).preview);
+    assert.strictEqual(await w.finish(), `fake streamed 2.0 s ${backend}.`);
+    assert.strictEqual(await file, `fake transcript 2.0 s ${backend}.`);
+    assert.strictEqual(w.autoCpu.size, 0);
+  }
+}));
+
+test('engine: a file using another model leaves all the dictation audio intact', async () => {
   const w = new SpeechWorker(fake);
   await w.begin(req({ modelPath: STREAMING }));
   await w.feed(tone(1));
-  assert.match(await w.transcribe(tone(2), req({ modelPath: STREAMING, streaming: false })), /^fake transcript 2\.0 s/);
-  const u = await w.feed(tone(1));
-  assert.ok(u.preview, JSON.stringify(u));
-  assert.match(await w.finish(), /^fake streamed 2\.0 s CPU\.$/);
-  // also when the recording needs another model: the dictation goes on with all its audio
+  const file = w.transcribe(tone(1), req());
+  await w.feed(tone(1));
+  assert.strictEqual(await w.finish(), 'fake streamed 2.0 s CPU.');
+  assert.strictEqual(await file, 'fake transcript 1.0 s CPU.');
+});
+
+test('engine: Busy is never a graphics failure', withEnv({ STUDYNOTES_SPEECH_FAKE_GPU: '1' }, async () => {
+  const w = new SpeechWorker(fake);
+  await w.prepare(req());
+  w.native.model.busy = true;
+  await assert.rejects(w.transcribe(tone(1), req()), fake.Busy);
+  assert.strictEqual(w.autoCpu.size, 0);
+}));
+
+test('engine: quiet speech gets gain before Silero and recognition, in files and dictation', withHooks({
+  failRun: (pcm) => !pcm.some((sample) => Math.abs(sample) > 0.01),
+}, async () => {
+  const w = new SpeechWorker(fake);
+  const pcm = tone(1, 0.002);
+  const original = pcm.slice();
+  assert.match(await w.transcribe(pcm, req()), /fake transcript/);
   await w.begin(req({ modelPath: STREAMING }));
-  await w.feed(tone(1));
-  assert.match(await w.transcribe(tone(1), req()), /^fake transcript 1\.0 s/);
-  await w.feed(tone(1));
-  assert.match(await w.finish(), /^fake streamed 2\.0 s CPU\.$/);
+  assert.ok((await w.feed(pcm)).preview);
+  assert.match(await w.finish(), /fake streamed/);
+  assert.deepStrictEqual(pcm, original);
+  assert.match(await w.transcribe(pcm, req({ vadPath: null })), /fake transcript/);
+  assert.strictEqual(await w.transcribe(tone(1, 0.00005), req()), '');
+  assert.strictEqual(await w.transcribe(tone(1, 0.00005), req({ vadPath: null })), '');
+}));
+
+test('engine: Silero can keep speech below the fallback noise floor', async () => {
+  const w = new SpeechWorker(fake);
+  for (const filterSilence of [true, false]) {
+    await w.begin(req({ filterSilence }));
+    w.live.rec.vad.score = () => 0.9;
+    await w.feed(tone(1, 0.00005));
+    assert.match(await w.finish(), /fake transcript/);
+  }
 });
 
 test('engine: silence gives no words, also without the speech filter (Whisper invents text for silence)', async () => {

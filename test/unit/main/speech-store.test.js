@@ -19,6 +19,7 @@ function setup({ serve = {}, slow = false, hang = [], opts = {} } = {}) {
   const calls = [];
   const fetch = async (url, { headers = {}, signal } = {}) => {
     calls.push({ url, range: headers.Range });
+    signal?.throwIfAborted(); // Like fetch, also reject if the deadline passed during local file checks.
     if (hang.some((h) => url.endsWith(h))) {
       return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason || new Error('aborted'))));
     }
@@ -150,9 +151,10 @@ test('the speech filter: a download that hangs is given up after its time, and n
 
 test('a cancelled download leaves its part, which Settings shows and can delete', async () => {
   const { store } = setup({ serve: { 'b-Q8_0.gguf': B, [SILERO_VAD.filename]: Buffer.alloc(0) }, slow: true });
-  const p = store.download(modelB.id);
-  await new Promise((r) => setTimeout(r, 70));
-  store.cancel(modelB.id);
+  // Wait for several chunks instead of assuming the first write takes under 70 ms.
+  const p = store.download(modelB.id, (bytes) => {
+    if (bytes >= 3 * 8192) store.cancel(modelB.id);
+  });
   assert.deepStrictEqual(await p, { cancelled: true });
   const row = (await store.list()).find((m) => m.id === modelB.id);
   assert.ok(row.state === 'downloadable' && row.partial > 0 && row.partial < B.length, JSON.stringify(row));

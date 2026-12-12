@@ -20,6 +20,7 @@ class SpeechService {
     this.session = null; // { id }
     this.seq = 0;
     this.ended = new Map(); // session id → text heard before another window took over
+    this.early = new Set(); // removed before the renderer finished decoding
     this.running = new Set(); // file jobs under way
     this.cancelled = new Set(); // file jobs removed from the chat
   }
@@ -39,11 +40,12 @@ class SpeechService {
     }
   }
 
-  async endEarlier(earlier) {
-    let text = '';
-    try { text = await this.client.finish(); } catch { /* nothing kept */ }
-    this.ended.set(earlier.id, String(text || ''));
+  endEarlier(earlier) {
+    // Publish the pending result before the next feed or finish from that window.
+    const text = this.client.finish().then((value) => String(value || ''), () => '');
+    this.ended.set(earlier.id, text);
     while (this.ended.size > KEEP_ENDED) this.ended.delete(this.ended.keys().next().value);
+    return text;
   }
 
   current(id) { return !!this.session && this.session.id === id; }
@@ -64,7 +66,7 @@ class SpeechService {
       this.stale(id);
       const text = this.ended.get(id);
       this.ended.delete(id);
-      return { text, ended: true };
+      return { text: await text, ended: true };
     }
     this.session = null;
     return { text: await this.client.finish() };
@@ -78,6 +80,7 @@ class SpeechService {
 
   /** An audio file: → { text, language } or { cancelled: true }; progress(fraction). */
   async transcribeFile(pcm, opts = {}, { job, progress = () => {} } = {}) {
+    if (job && this.early.delete(job)) return { cancelled: true };
     if (job) this.running.add(job);
     try {
       const req = await this.request(opts);
@@ -97,7 +100,15 @@ class SpeechService {
     }
   }
 
-  cancelFile(job) { if (this.running.has(job)) this.cancelled.add(job); }
+  cancelFile(job) {
+    if (!job) return;
+    if (this.running.has(job)) this.cancelled.add(job);
+    else {
+      // A failed decode may never send its job. Bound these unused ids.
+      this.early.add(job);
+      if (this.early.size > 128) this.early.delete(this.early.values().next().value);
+    }
+  }
 }
 
 module.exports = { SpeechService, ANOTHER_WINDOW };

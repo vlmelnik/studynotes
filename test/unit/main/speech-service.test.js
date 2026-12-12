@@ -78,3 +78,26 @@ test('removing the file in the chat cancels its transcription', async () => {
   assert.deepStrictEqual(await file, { cancelled: true });
   assert.ok(client.log.filter((x) => x === 'piece').length <= 2, client.log.join(','));
 });
+
+test('takeover keeps text from the first window while finish is still pending', async () => {
+  const client = fakeClient();
+  const s = new SpeechService({ client, request });
+  const a = (await s.begin()).session;
+  const final = Promise.withResolvers();
+  client.finish = () => final.promise;
+  const b = s.begin();
+  assert.ok((await s.feed(a, tone(0.1))).ended);
+  const text = s.finish(a);
+  final.resolve('first words');
+  assert.deepStrictEqual(await text, { text: 'first words', ended: true });
+  assert.ok(s.current((await b).session));
+  assert.strictEqual(s.ended.size, 0);
+});
+
+test('removing a file during decoding skips the model request', async () => {
+  const client = fakeClient();
+  const s = new SpeechService({ client, request: assert.fail });
+  s.cancelFile('decoding');
+  assert.deepStrictEqual(await s.transcribeFile(tone(1), {}, { job: 'decoding' }), { cancelled: true });
+  assert.deepStrictEqual(client.log, []);
+});

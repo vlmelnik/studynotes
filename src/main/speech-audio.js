@@ -118,6 +118,7 @@ function createSpeechAudio({ frameSamples: frame, filterSilence, nativeStreaming
     },
     audio: () => raw(0, length),
     samples: () => length,
+    hasSpeech: () => keep.includes(true),
     /** The audio ready for the model: everything new (streaming) or whole stretches between pauses. */
     take(final = false) {
       const samples = Math.min(length, probs.length * frame);

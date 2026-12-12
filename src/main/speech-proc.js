@@ -12,9 +12,11 @@ const path = require('path');
 // ms: loading a model (also its first use on the graphics card), the text at the
 // end of a dictation (up to 5 minutes of audio on a slow processor), one piece of
 // an audio file (30 s of audio)
-const TIMEOUTS = { load: 2 * 60 * 1000, finish: 3 * 60 * 1000, piece: 2 * 60 * 1000 };
+const TIMEOUTS = { cancel: 2500, feed: 2 * 60 * 1000, load: 2 * 60 * 1000, finish: 3 * 60 * 1000, piece: 2 * 60 * 1000 };
 const TIMEOUT_TEXT = {
   load: 'Loading the speech model took too long. Try again, or choose the processor in Settings → Add-ons → Speech to text.',
+  cancel: 'Cancelling speech recognition took too long.',
+  feed: 'Speech recognition took too long for this recording.',
   finish: 'Speech recognition took too long for this recording.',
   piece: 'Speech recognition took too long for this recording.',
 };
@@ -30,6 +32,9 @@ class SpeechClient {
     this.procCpu = false;
     this.cpuAfterCrash = false;
     this.streaming = false;
+    this.generation = 0;
+    this.nativeStream = false;
+    this.active = null;
     this.seq = 0;
     this.wait = new Map();
   }
@@ -41,17 +46,22 @@ class SpeechClient {
     this._idle();
   }
 
-  _rejectFor(proc, err) {
-    for (const [id, w] of this.wait) {
-      if (w.proc !== proc) continue;
-      this.wait.delete(id);
-      w.reject(err);
-    }
+  _rejectAll(err) {
+    this.streaming = this.nativeStream = false;
+    clearTimeout(this.active?.timer);
+    this.active = null;
+    for (const w of this.wait.values()) w.reject(err);
+    this.wait.clear();
   }
 
   ensure(device = 'auto') {
     const cpu = device === 'cpu' || (device === 'auto' && this.cpuAfterCrash);
-    if (this.proc && this.procCpu !== cpu) this.stop();
+    if (this.proc && this.procCpu !== cpu) {
+      // Only dispatch switches devices, after the previous job has finished.
+      const old = this.proc;
+      this.proc = null;
+      try { old.kill(); } catch { /* already gone */ }
+    }
     if (this.proc) return this.proc;
     // backend registration can start graphics drivers even for the processor
     const env = { ...this.env, ...(cpu ? { TRANSCRIBE_BACKENDS: 'cpu' } : {}) };
@@ -59,19 +69,14 @@ class SpeechClient {
     const proc = this.fork(path.join(__dirname, 'speech-engine.js'), [], { serviceName: 'StudyNotes speech', env });
     proc.on('message', (msg) => {
       if (!msg || typeof msg !== 'object') return;
-      const w = this.wait.get(msg.id);
-      if (!w || w.proc !== proc) return;
-      this.wait.delete(msg.id);
-      this._idle();
-      if (msg.err != null) w.reject(new Error(msg.err));
-      else w.resolve(msg.res);
+      if (proc !== this.proc || this.active?.id !== msg.id) return;
+      this._complete(msg.err != null ? new Error(msg.err) : null, msg.res);
     });
     proc.on('exit', (code) => {
       if (this.proc !== proc) return;
       this.proc = null;
-      this.streaming = false;
       if (!cpu && device === 'auto' && this.wait.size) this.cpuAfterCrash = true;
-      this._rejectFor(proc, new Error(`Speech recognition stopped unexpectedly (exit code ${code}). Try again.`));
+      this._rejectAll(new Error(`Speech recognition stopped unexpectedly (exit code ${code}). Try again.`));
     });
     this.proc = proc;
     this.procCpu = cpu;
@@ -89,48 +94,66 @@ class SpeechClient {
     if (this.timer.unref) this.timer.unref();
   }
 
-  // limit: a key of TIMEOUTS – a request without an answer by then ends the process
+  // Keep the priority queue here so only a dispatched job has a deadline,
+  // even if the child hangs before it can acknowledge the message.
   call(msg, device, limit) {
     clearTimeout(this.timer);
-    let proc;
-    try { proc = this.ensure(device); } catch (err) { return Promise.reject(err); }
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
-      let timer = null;
-      const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
-      this.wait.set(id, { proc, resolve: done(resolve), reject: done(reject) });
-      if (limit) {
-        timer = setTimeout(() => {
-          if (!this.wait.has(id)) return;
-          this.wait.delete(id);
-          reject(new Error(TIMEOUT_TEXT[limit]));
-          if (this.proc === proc) this.stop();
-        }, this.timeouts[limit]);
-        if (timer.unref) timer.unref();
-      }
-      try {
-        proc.postMessage({ id, ...msg });
-      } catch (err) {
-        this.wait.delete(id);
-        this._idle();
-        reject(err);
-      }
+      this.wait.set(id, { id, msg, device, limit, resolve, reject });
+      this._dispatch();
     });
   }
 
+  _dispatch() {
+    if (this.active) return;
+    // A native stream owns its model until finish/cancel. Offline dictation
+    // can still share it with files between feeds.
+    const jobs = [...this.wait.values()];
+    const job = jobs.find((w) => w.msg.op !== 'transcribe') || (!this.nativeStream && jobs[0]);
+    if (!job) return this._idle();
+    this.active = job;
+    const { id, msg, device, limit } = job;
+    try {
+      const proc = this.ensure(device);
+      // An active job must keep the event loop alive until it settles.
+      job.timer = setTimeout(() => {
+        this.wait.delete(id);
+        job.reject(new Error(TIMEOUT_TEXT[limit]));
+        this.stop();
+      }, this.timeouts[limit]);
+      proc.postMessage({ id, ...msg });
+    } catch (err) {
+      this._complete(err);
+    }
+  }
+
+  _complete(err, res) {
+    const job = this.active;
+    clearTimeout(job.timer);
+    this.wait.delete(job.id);
+    this.active = null;
+    if (job.msg.op === 'begin') this.nativeStream = !!res?.streaming;
+    if (job.msg.op === 'finish' || job.msg.op === 'cancel') this.nativeStream = false;
+    if (err) job.reject(err);
+    else job.resolve(res);
+    this._dispatch();
+  }
+
   /** Graphics cards the engine can use: [{ name, kind }]. */
-  devices() { return this.call({ op: 'devices' }); }
+  devices() { return this.call({ op: 'devices' }, this.streaming ? this.device : undefined, 'load'); }
 
   prepare(req) { return this.call({ op: 'prepare', req }, req.device, 'load'); }
 
   /** A recording starts: → { streaming, backend }. */
   async begin(req) {
+    const generation = ++this.generation;
     this.streaming = true;
     this.device = req.device;
     try {
       return await this.call({ op: 'begin', req }, req.device, 'load');
     } catch (err) {
-      this.streaming = false;
+      if (generation === this.generation) this.streaming = false;
       this._idle();
       throw err;
     }
@@ -139,16 +162,17 @@ class SpeechClient {
   /** More of the recording: → { revision, preview: { committed, tentative } | null }. */
   feed(pcm) {
     if (!this.streaming || !this.proc) return Promise.reject(new Error('The recording was stopped.'));
-    return this.call({ op: 'feed', pcm: trim(pcm) }, this.device);
+    return this.call({ op: 'feed', pcm: trim(pcm) }, this.device, 'feed');
   }
 
   /** The recording ends: → its text. */
   async finish() {
     if (!this.streaming || !this.proc) throw new Error('The recording was stopped.');
+    const generation = this.generation;
     try {
       return await this.call({ op: 'finish' }, this.device, 'finish');
     } finally {
-      this.streaming = false;
+      if (generation === this.generation) this.streaming = false;
       this._idle();
     }
   }
@@ -159,13 +183,11 @@ class SpeechClient {
     this.streaming = false;
     if (!this.proc) return;
     const proc = this.proc;
-    let timer;
     try {
-      await Promise.race([this.call({ op: 'cancel' }, this.device), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 2500); })]);
+      await this.call({ op: 'cancel' }, this.device, 'cancel');
     } catch {
       if (this.proc === proc) this.stop();
     } finally {
-      clearTimeout(timer);
       this._idle();
     }
   }
@@ -186,9 +208,8 @@ class SpeechClient {
     clearTimeout(this.timer);
     const proc = this.proc;
     this.proc = null;
-    this.streaming = false;
+    this._rejectAll(new Error('Speech recognition stopped.'));
     if (!proc) return;
-    this._rejectFor(proc, new Error('Speech recognition stopped.'));
     // native work in flight must not be disposed: the process just ends
     try { proc.kill(); } catch { /* already gone */ }
   }

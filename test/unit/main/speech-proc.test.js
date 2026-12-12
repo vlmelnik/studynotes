@@ -195,3 +195,49 @@ test('speech-proc: a dictation goes before audio-file pieces waiting in the engi
   assert.deepStrictEqual(order, ['piece 1', 'begin', 'feed', 'piece 2']);
   client.stop();
 });
+
+test('speech-proc: finishing an older recording leaves a newer begin active', async () => {
+  const client = new SpeechClient(makeHarness());
+  await client.begin(req());
+  await client.feed(tone(1));
+  const first = client.finish();
+  await client.begin(req());
+  assert.match(await first, /fake transcript/);
+  await client.feed(tone(2));
+  assert.match(await client.finish(), /2.0 s/);
+  client.stop();
+});
+
+test('speech-proc: a queued piece gets its own deadline after finish or another piece', async () => {
+  const slow = () => new Promise((resolve) => setTimeout(() => resolve('done'), 100));
+  const { fork } = makeHarness(() => ({ begin: () => ({}), finish: slow, transcribe: slow }));
+  const client = new SpeechClient({ fork, timeouts: { piece: 180, finish: 500 } });
+  await client.begin(req());
+  const file = () => client.transcribe(tone(0.1), req());
+  assert.deepStrictEqual(await Promise.all([client.finish(), file(), file()]), ['done', 'done', 'done']);
+  client.stop();
+});
+
+test('speech-proc: a file held by a stream starts its timer after cancel', async () => {
+  const client = new SpeechClient({ ...makeHarness(), timeouts: { piece: 50 } });
+  const opts = req({ modelPath: STREAMING });
+  await client.begin(opts);
+  const file = client.transcribe(tone(0.1), opts);
+  await new Promise((r) => setTimeout(r, 100));
+  await client.cancel();
+  assert.match(await file, /fake transcript/);
+  client.stop();
+});
+
+test('speech-proc: a hung feed releases the microphone for a new recording', async () => {
+  const { fork, spawned } = makeHarness();
+  const client = new SpeechClient({ fork, timeouts: { feed: 50 } });
+  await client.begin(req());
+  spawned[0].parent.postMessage = () => {};
+  await assert.rejects(client.feed(tone(0.1)), /took too long/);
+  assert.ok(spawned[0].parent.killed);
+  await client.begin(req());
+  await client.feed(tone(1));
+  assert.match(await client.finish(), /fake transcript/);
+  client.stop();
+});
