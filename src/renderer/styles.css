@@ -1431,8 +1431,8 @@ label.ns-field { cursor: pointer; }
 .dict-pill[data-state="busy"] .pill-dot { background: #c2410c; }
 .pill-time { flex: none; min-width: 2.6em; font-variant-numeric: tabular-nums; color: var(--text); }
 .pill-mid { position: relative; flex: 1; min-width: 36px; height: 22px; }
-.pill-wave { display: flex; align-items: center; justify-content: space-between; gap: 2px; height: 100%; }
-.pill-wave i { flex: 1 1 0; max-width: 4px; min-width: 2px; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: center; }
+.pill-wave { display: flex; align-items: center; justify-content: space-between; gap: min(2px, 1.8%); height: 100%; }
+.pill-wave i { flex: 1 1 0; max-width: 4px; min-width: 0; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: center; }
 .pill-busy-text { position: absolute; inset: 0; display: none; align-items: center; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dict-pill[data-state="busy"] .pill-wave { visibility: hidden; }
 .dict-pill[data-state="busy"] .pill-busy-text { display: flex; }
@@ -1440,10 +1440,10 @@ label.ns-field { cursor: pointer; }
 .dict-pill.float { position: absolute; z-index: 30; left: 50%; bottom: 54px; transform: translateX(-50%); width: min(300px, calc(100% - 24px)); background: var(--panel); box-shadow: var(--shadow-lg); }
 .dict-pill.float.top { bottom: auto; top: 14px; }
 .dict-pill.float.screen { position: fixed; z-index: 2900; bottom: 70px; top: auto; }
-/* the dot pulses and spins only where motion is wanted; the bars show data and always move */
+/* the dot pulses only where motion is wanted; the bars show data and always move */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="calm"]):not([data-motion="off"]) .dict-pill[data-state="recording"] .pill-dot { animation: pill-pulse 1.4s ease-in-out infinite; }
-  :root:not([data-motion="calm"]):not([data-motion="off"]) .dict-pill[data-state="busy"] .pill-dot { animation: pill-pulse .8s ease-in-out infinite; }
+  [data-motion="full"] .dict-pill[data-state="recording"] .pill-dot { animation: pill-pulse 1.4s ease-in-out infinite; }
+  [data-motion="full"] .dict-pill[data-state="busy"] .pill-dot { animation: pill-pulse .8s ease-in-out infinite; }
 }
 @keyframes pill-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 .mic-pop { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 340px; padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }

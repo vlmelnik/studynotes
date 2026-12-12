@@ -318,14 +318,14 @@ export class AiPanel {
       },
       onEnd: ({ discarded }) => {
         if (discarded) { this.sendLatch.cancel(); return; }
-        if (this.sendLatch.settle(!!this.input.value.trim() || this.files.length)) this.sendChat();
+        if (this.sendLatch.settle(!!this.input.value.trim())) this.sendChat();
       },
     }) });
     this.pickerBtn = h('button', { type: 'button', class: 'chat-model', title: tr('Assistant, model and effort'), 'aria-label': tr('Assistant, model and effort'), 'aria-haspopup': 'menu', 'aria-expanded': 'false',
       onclick: () => { if (this.menu?.isConnected) closeMenu(); else this.openPicker(); } });
     this.consentBox = h('div', { class: 'chat-consent', hidden: true });
     const row = h('div', { class: 'chat-composer-row' }, attach, mic, this.pickerBtn, this.sendBtn);
-    const composer = this.composer = h('div', { class: 'chat-composer' }, picker, this.consentBox, this.fileChips, this.liveLine, this.input, row);
+    const composer = h('div', { class: 'chat-composer' }, picker, this.consentBox, this.fileChips, this.liveLine, this.input, row);
     composer.addEventListener('click', (e) => {
       if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
     });

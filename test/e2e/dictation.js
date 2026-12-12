@@ -189,6 +189,9 @@ function onDisk(dir) {
   await shot('chat-light-recording');
   // motion: the dot pulses only where motion is wanted; the bars show data and keep moving
   const dotAnim = () => win.locator('.dict-pill .pill-dot').evaluate((e) => getComputedStyle(e).animationName);
+  const previousMotion = await ed(() => document.documentElement.dataset.motion);
+  await ed(() => { document.documentElement.dataset.motion = 'full'; });
+  await win.emulateMedia({ reducedMotion: 'no-preference' });
   const full = await dotAnim();
   await win.emulateMedia({ reducedMotion: 'reduce' });
   const reduced = await dotAnim();
@@ -196,8 +199,11 @@ function onDisk(dir) {
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   await ed(() => { document.documentElement.dataset.motion = 'calm'; });
   const calm = await dotAnim();
-  await ed(() => { delete document.documentElement.dataset.motion; });
-  check('reduced motion: no pulsing dot, but the bars still move', full !== 'none' && reduced === 'none' && calm === 'none' && new Set(moving).size > 2, JSON.stringify({ full, reduced, calm }));
+  await ed(() => { document.documentElement.dataset.motion = 'off'; });
+  const offMotion = await dotAnim();
+  await win.evaluate((motion) => { document.documentElement.dataset.motion = motion; }, previousMotion);
+  await win.emulateMedia({ reducedMotion: null });
+  check('reduced motion: no pulsing dot, but the bars still move', full !== 'none' && reduced === 'none' && calm === 'none' && offMotion === 'none' && new Set(moving).size > 2, JSON.stringify({ full, reduced, calm }));
   // the accept button: the busy state takes the same place
   // (a streaming model is quick: the busy state is read the moment it appears)
   await ed(() => {

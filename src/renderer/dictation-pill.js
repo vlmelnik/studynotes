@@ -43,8 +43,9 @@ export function dictationPill({ onCancel, onAccept, alive = () => true, avoid = 
   };
   const tick = () => {
     if (!alive()) { if (!lost) { lost = true; onCancel(); } return; }
-    time.textContent = timerText(performance.now() - started);
     if (busy) return;
+    const elapsed = timerText(performance.now() - started);
+    if (time.textContent !== elapsed) time.textContent = elapsed;
     shown += (meter(level) - shown) * 0.55; // the level arrives a few times a second: glide between
     heights.shift();
     heights.push(shown);
@@ -73,8 +74,7 @@ export function dictationPill({ onCancel, onAccept, alive = () => true, avoid = 
   };
   window.addEventListener('keydown', onKey, true);
   // the words for a screen reader, set after the region is in the page
-  const say = (text) => setTimeout(() => { status.textContent = text; }, 60);
-  say(tr('Recording'));
+  const announce = setTimeout(() => { if (!busy) status.textContent = tr('Recording'); }, 60);
 
   return {
     el,
@@ -87,6 +87,7 @@ export function dictationPill({ onCancel, onAccept, alive = () => true, avoid = 
       status.textContent = tr('Making the text…');
     },
     destroy() {
+      clearTimeout(announce);
       clearInterval(timer);
       window.removeEventListener('keydown', onKey, true);
       el.remove();

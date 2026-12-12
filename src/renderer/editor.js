@@ -700,6 +700,7 @@ export class Editor {
     }
     if (this.aiBtn) set(this.aiBtn, 'ai');
     this.micBtn.relabel?.();
+    this.aiPanel?.micBtn?.relabel();
   }
 
   // Half a screen wide: the right-hand buttons ran over the tools in the

@@ -66,7 +66,7 @@ class Dictation {
     }, (err) => {
       session.failed = err;
       if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
-      this.stop({ discard: true });
+      if (this.session === session) this.stop({ discard: true });
       return false;
     });
     return true;
@@ -194,6 +194,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18, shor
   btn.relabel = () => {
     const key = shortcut ? binding(app.settings.keys, 'dictate') : '';
     btn.title = tr('Dictate (speech to text)') + (key ? ` (${key})` : '');
+    btn.removeAttribute('aria-keyshortcuts');
     if (key) btn.setAttribute('aria-keyshortcuts', key.replace('Ctrl', 'Control'));
   };
   btn.relabel();
@@ -222,7 +223,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18, shor
     if (dictation.session) { if (dictation.on) await dictation.stop(); return; }
     if (!app.needPro('dictation')) return;
     const ok = await setup(app, btn);
-    if (!ok) return;
+    if (!ok || !btn.isConnected) return;
     const t = target();
     if (!t) return;
     try {
