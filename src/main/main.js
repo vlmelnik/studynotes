@@ -996,22 +996,51 @@ const chatInst = (engine) => (engine === 'codex'
     ? (agy ||= new AgyChat({ dir: path.join(app.getPath('userData'), 'agy-chat'), bridge: mcpEntry }))
     : (chat ||= new ClaudeCodeChat({ dir: path.join(app.getPath('userData'), 'claude-chat'), bridge: mcpEntry })));
 const chatEngine = new Map(); // run id → engine (for Stop)
-handle('chat:info', (bin, engine) => chatInst(engine).info(bin));
+const { providerStatus } = require('./provider-status');
+const { ProviderAuth } = require('./provider-auth');
+const auth = new ProviderAuth({ openExternal: TEST_MODE ? async () => {} : (url) => shell.openExternal(url) });
+app.on('will-quit', () => auth.close());
 // which assistants are on this computer (files only, nothing is started)
 const chatBins = { claude: require('./claude-code').findClaude, codex: require('./codex-chat').findCodex, agy: require('./agy-chat').findAgy };
+function checkEngine(engine) {
+  if (typeof engine !== 'string' || !Object.hasOwn(chatBins, engine)) throw new Error('Unknown provider');
+}
+const chatModels = new Map();
+handle('chat:info', async (configured, engine = 'claude') => {
+  checkEngine(engine);
+  const bin = chatBins[engine](configured);
+  const status = await providerStatus(engine, bin, path.join(app.getPath('userData'), 'codex-chat'));
+  const key = `${engine} ${bin}`;
+  if (status.state === 'signedOut') chatModels.set(key, { at: Date.now(), list: null });
+  else if (chatModels.get(key)?.list === null) chatModels.delete(key);
+  return status;
+});
+handle('chat:auth', (engine, action) => {
+  checkEngine(engine);
+  if (action === 'cancel') auth.cancel(engine);
+  else if (action === 'open') return auth.open(engine);
+  else if (action !== 'read') {
+    if (!proState().pro) throw new Error('StudyNotes Pro required');
+    const key = { claude: 'ccPath', codex: 'cxPath', agy: 'agPath' }[engine];
+    const bin = chatBins[engine](TEST_MODE ? '' : config.settings.ai?.[key]);
+    auth.start(engine, action, bin);
+    chatModels.delete(`${engine} ${bin}`);
+  }
+  return auth.read(engine);
+});
 handle('chat:detect', (paths) => Object.fromEntries(Object.entries(chatBins).map(([engine, find]) => [engine, !!find(paths && paths[engine])])));
 // the models and efforts of one assistant, asked once and kept for a while
 const { askClaude, askCodex, askAgy } = require('./chat-models');
-const chatModels = new Map();
-handle('chat:models', async (engine, configured) => {
-  const bin = Object.hasOwn(chatBins, engine) ? chatBins[engine](configured) : null;
+handle('chat:models', async (engine, configured, refresh = false) => {
+  checkEngine(engine);
+  const bin = chatBins[engine](configured);
   if (!bin) return null;
   const key = `${engine} ${bin}`;
   let known = chatModels.get(key);
-  if (!known || Date.now() - known.at > 10 * 60e3) {
+  if (refresh || !known || Date.now() - known.at > 10 * 60e3) {
     const dir = path.join(app.getPath('userData'), engine === 'codex' ? 'codex-chat' : 'claude-chat');
     known = { at: Date.now(), list: (engine === 'codex' ? askCodex(bin, dir) : engine === 'agy' ? askAgy(bin) : askClaude(bin, dir))
-      .catch((err) => { console.warn('chat models:', err.message); chatModels.delete(key); return null; }) };
+      .catch(() => { if (chatModels.get(key) === known) chatModels.delete(key); return null; }) };
     chatModels.set(key, known);
   }
   return known.list;

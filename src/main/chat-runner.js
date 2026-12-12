@@ -33,7 +33,11 @@ function cmdLine(bin, args) { return `""${bin}" ${args.map(cmdArg).join(' ')}"`;
 // Prompts are sent over stdin.
 function launch(bin, args, opts) {
   if (!isCmd(bin)) return spawn(bin, args, opts);
-  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdLine(bin, args)], { ...opts, windowsVerbatimArguments: true });
+  // The shim path can come from settings. Expand it once inside fixed quotes,
+  // with delayed expansion off. Never interpolate a path into the shell command.
+  if (/["\r\n]/.test(bin)) throw new Error('Invalid program path');
+  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', cmdLine('%SN_CLI_SHIM%', args)],
+    { ...opts, env: { ...(opts.env || process.env), SN_CLI_SHIM: bin }, windowsVerbatimArguments: true });
 }
 
 /** Runs a CLI and returns its output (also npm .cmd shims). */

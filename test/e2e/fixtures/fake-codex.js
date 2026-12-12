@@ -5,6 +5,18 @@
 const { spawn } = require('child_process');
 const args = process.argv.slice(2);
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const fs = require('fs');
+const signedIn = process.env.FAKE_CODEX_SIGNED_IN;
+if (args[0] === '--version') { console.log('codex-cli 0.120.0'); process.exit(0); }
+if (args[0] === 'login' && args[1] === '--device-auth' && signedIn) {
+  console.error('https://auth.openai.com/codex/device');
+  console.error('ABCD-12345');
+  console.error('<b>untrusted output</b>');
+  setInterval(() => { if (fs.existsSync(signedIn)) process.exit(0); }, 100);
+} else if (args[0] === 'logout' && signedIn) {
+  fs.rmSync(signedIn, { force: true });
+  process.exit(0);
+}
 const conf = {};
 for (let i = 0; i < args.length; i++) if (args[i] === '-c') { const [k, ...v] = args[i + 1].split('='); conf[k] = v.join('='); }
 const toml = (v) => JSON.parse(v.replace(/^\{(.*)\}$/, (m, b) => '{' + b.replace(/(\w+)=/g, '"$1":') + '}'));
@@ -23,13 +35,18 @@ if (args[0] === 'app-server') {
     for (let i; (i = buf.indexOf('\n')) >= 0;) {
       const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
       if (m.id == null) continue;
+      if (m.method === 'account/read') {
+        const account = !signedIn || fs.existsSync(signedIn) ? { email: 'student@example.invalid', planType: 'Plus' } : null;
+        out({ id: m.id, result: { account } });
+        continue;
+      }
       out({ id: m.id, result: m.method === 'model/list' ? { data } : m.method === 'config/read' ? { config: { model_reasoning_effort: 'medium' } } : {} });
     }
   });
 }
 process.stdin.on('data', (c) => { prompt += c; });
 process.stdin.on('end', async () => {
-  if (args[0] === 'app-server') return;
+  if (args[0] !== 'exec') return;
   const thread = args[1] === 'resume' ? args[2] : 'thread-1';
   out({ type: 'thread.started', thread_id: thread });
   out({ type: 'turn.started' });

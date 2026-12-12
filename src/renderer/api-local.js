@@ -1018,6 +1018,7 @@ export async function createLocalApi({
     aiSetKey: () => notSupported('aiSetKey'),
     aiModels: () => notSupported('aiModels'),
     aiRequest: () => notSupported('aiRequest'),
+    chatAuth: () => notSupported('chatAuth'),
     chatInfo: async () => ({ found: false, path: '', version: '' }),
     chatDetect: async () => ({}),
     chatModels: async () => null,
