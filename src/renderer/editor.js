@@ -23,7 +23,7 @@ import { makeTextEditable } from './scan-edit.js';
 import { fitToolbar } from '../shared/toolbar-fit.js';
 import { extensions } from './extensions.js';
 import { AiPanel } from './ai-panel.js';
-import { micButton } from './dictation.js';
+import { dictation, micButton } from './dictation.js';
 import { showProvisional } from './dictation-ghost.js';
 import speechMod from '../shared/speech-models.js';
 import { notebookTerms } from '../shared/notebook-terms.js';
@@ -584,6 +584,7 @@ export class Editor {
   }
 
   detach() {
+    if (dictation.ownedBy(this) || dictation.ownedBy(this.aiPanel)) dictation.stop({ discard: true });
     closeMenuIn(this.el);
     this.el.remove();
   }
@@ -647,7 +648,7 @@ export class Editor {
     this.liveInk = new LiveInk(this);
     this.undoBtn = iconButton('undo', 'Undo (Ctrl+Z)', () => this.undo(), 'bar-btn');
     this.redoBtn = iconButton('redo', 'Redo (Ctrl+Y)', () => this.redo(), 'bar-btn');
-    this.micBtn = micButton(this.app, { className: 'icon-btn bar-btn', size: 20, target: () => this.dictationTarget() });
+    this.micBtn = micButton(this.app, { className: 'icon-btn bar-btn', size: 20, shortcut: true, target: () => this.dictationTarget() });
     this.stickerBtn = iconButton('sticker', 'Stickers', () => stickerPanel(this, this.stickerBtn), 'bar-btn');
     const center = h('div', { class: 'tb-center' }, ...this.toolButtons.slice(0, 7), imageBtn, ...this.toolButtons.slice(7));
 
@@ -699,6 +700,8 @@ export class Editor {
       if (Object.hasOwn(commands, button.dataset.tool)) set(button, button.dataset.tool);
     }
     if (this.aiBtn) set(this.aiBtn, 'ai');
+    this.micBtn.relabel?.();
+    this.aiPanel?.micBtn?.relabel();
   }
 
   // Half a screen wide: the right-hand buttons ran over the tools in the
@@ -956,6 +959,10 @@ export class Editor {
     }
     const find = () => { const v = this.viewer.viewById(ref.pageId); return v && v.el.querySelector(`.textbox[data-id="${ref.id}"]`); };
     return {
+      owner: this,
+      host: this.viewerHost, // the pill floats at the bottom of the page area, away from the box being written
+      avoid: find,
+      watch: this.el,
       provisional: (text) => { const el = find(); if (el) showProvisional(el, text); },
       insert: (text) => {
         const lost = () => toast(`Dictation: the text box is gone, this text could not be placed: ${text}`, { error: true, timeout: 9000 });
