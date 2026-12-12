@@ -1,14 +1,21 @@
 // Shared result reporting for the e2e suites: check() prints PASS/FAIL and
-// records the result, finish() prints "N/M checks passed" and exits.
+// records the result, skip() prints SKIP with a reason (neither a pass nor a
+// failure), finish() prints "N/M checks passed" and exits.
 const fs = require('fs');
 
 const results = [];
+let skipped = 0;
 // Page and console errors collected by harness/app.js launch().
 const errors = [];
 
 function check(name, ok, info = '') {
   results.push({ name, ok: !!ok, info });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? '  — ' + info : ''}`);
+}
+
+function skip(name, reason) {
+  skipped++;
+  console.log(`SKIP  ${name}  — ${reason}`);
 }
 
 // Optionally adds the "no page errors" check (pass the collected errors; with
@@ -24,9 +31,9 @@ function finish(errs, opts = {}) {
     check(opts.label || 'no page errors', real.length === 0, real.slice(0, 5).join(' | '));
   }
   const failed = results.filter((r) => !r.ok).length;
-  console.log(`${results.length - failed}/${results.length} checks passed`);
+  console.log(`${results.length - failed}/${results.length} checks passed${skipped ? `, ${skipped} skipped` : ''}`);
   if (opts.resultsFile) fs.writeFileSync(opts.resultsFile, JSON.stringify(results, null, 2));
   process.exit(failed ? 1 : 0);
 }
 
-module.exports = { check, results, errors, finish };
+module.exports = { check, skip, results, errors, finish };
