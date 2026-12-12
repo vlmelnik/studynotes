@@ -20,7 +20,7 @@ If nothing is wrong, reply with the phrase unchanged.
 /** The AI assistant can correct: Claude Code in StudyNotes. */
 function claudeAssistant(settings) {
   const ai = settings && settings.ai;
-  return !!(ai && ai.enabled && ai.via === 'claudecode' && (!ai.engine || ai.engine === 'claude'));
+  return !!(ai && ai.enabled && ai.via === 'claudecode' && !ai.providerOff?.claude && (!ai.engine || ai.engine === 'claude'));
 }
 
 const fixAllowed = (settings) => claudeAssistant(settings) && settings.speech?.aiFix !== false;

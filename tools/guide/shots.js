@@ -216,14 +216,8 @@ const shots = {
 
   async mcp(s) {
     await s.ed(() => window.__app.showSettings('ai'));
-    await s.win.getByRole('radio', { name: /Claude app/ }).click();
-    const setup = s.win.locator('.ai-way-body').first();
-    // Start the view at the way-to-use cards, so none of them is cut in half.
-    await setup.evaluate((el) => {
-      const pane = el.closest('.settings-pane');
-      const card = pane.querySelector('[role="radio"]');
-      pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-    });
+    await s.win.getByLabel('Chat with', { exact: true }).click();
+    await s.win.getByRole('menuitemradio', { name: 'Claude app' }).click();
     return [s.win.locator('.ai-way-body .switch').first()];
   },
 };

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Settings → AI assistant now lists Claude Code, Codex, Antigravity and local models. Check versions and accounts, refresh the same models as in chat, or switch off an assistant. Sign-in through the installed command-line apps is in beta.
+
 - Settings window: bigger – it uses the screen, with a margin around it.
 
 - Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.

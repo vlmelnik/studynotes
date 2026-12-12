@@ -370,7 +370,8 @@ async function sizeFits(input) {
     check('General has no key field and keyboard shortcuts have a tab', await win.getByLabel('StudyNotes Pro key').count() === 0 &&
       await win.locator('.settings-tab[data-key=shortcuts]').count() === 1);
     await win.locator('.settings-tab[data-key=ai]').click();
-    await win.getByRole('radio', { name: /Chat in StudyNotes/ }).click();
+    await win.getByLabel('Chat with', { exact: true }).click();
+    await win.getByRole('menuitemradio', { name: 'Claude Code' }).click();
     await shot('settings-ai');
     const engine = win.getByLabel('Chat with', { exact: true });
     if (await engine.evaluate((el) => el.tagName === 'BUTTON')) {
@@ -391,7 +392,7 @@ async function sizeFits(input) {
       await engine.press('Enter');
       await win.keyboard.press('Tab');
       check('Tab closes the dropdown and moves to the next control', await engine.getAttribute('aria-expanded') === 'false' &&
-        await ed(() => document.activeElement.textContent === 'Find'));
+        await ed(() => document.activeElement.matches('.provider-head .icon-btn')));
 
       const notesFont = win.getByLabel('Notes font', { exact: true });
       await notesFont.click();

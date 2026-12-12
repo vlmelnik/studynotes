@@ -13,10 +13,10 @@ import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, transcribe } from './speech.js';
 import { micButton } from './dictation.js';
 import { providerIcon } from './provider-icons.js';
-import { chatSelection, effortLabel } from '../shared/chat-models.js';
+import { chatSelection, effortLabel, providerOn } from '../shared/chat-models.js';
 
 // the assistants the chat can run, and what goes where with each of them
-const ASSISTANTS = {
+export const ASSISTANTS = {
   claude: { key: 'cc', name: 'Claude', title: 'Claude Code', use: 'Use Claude Code',
     sends: 'Your messages, attached files and the notes Claude reads are sent to Anthropic through your Claude Code, on your Claude plan. Anthropic allows a subscription only in its own apps; whether starting Claude Code from another app is covered is not settled – you decide. Claude can only use the StudyNotes tools here.' },
   codex: { key: 'cx', name: 'ChatGPT', title: 'ChatGPT (Codex)', use: 'Use ChatGPT',
@@ -113,7 +113,11 @@ export class AiPanel {
   close() { if (this.el) { this.el.remove(); this.el = null; this.editor.el.classList.remove('ai-open'); this.editor.viewer.scheduleUpdate(); } }
 
   // Claude Code (the user's subscription) needs no provider or model here
-  ready() { return !!(this.editor.app.hasPro() && this.cfg.enabled && (this.cfg.via === 'claudecode' || (this.cfg.provider && this.cfg.model))); }
+  ready() {
+    if (!this.editor.app.hasPro() || !this.cfg.enabled) return false;
+    if (this.isChat) return providerOn(this.cfg, this.engine);
+    return !['none', 'claude'].includes(this.cfg.via) && !!(this.cfg.provider && this.cfg.model);
+  }
 
   get isChat() { return this.cfg.via === 'claudecode'; }
 
@@ -208,7 +212,7 @@ export class AiPanel {
   // the assistants installed here can be used at once, without Settings
   async offerAssistants(body) {
     const found = await this.editor.app.detectAssistants();
-    const engines = Object.keys(ASSISTANTS).filter((e) => found[e]);
+    const engines = Object.keys(ASSISTANTS).filter((e) => found[e] && providerOn(this.cfg, e));
     if (!engines.length || !body.isConnected) return;
     body.replaceChildren(h('div', { class: 'ai-empty ai-offer' },
       h('b', {}, 'Chat with your assistant'),
@@ -356,6 +360,7 @@ export class AiPanel {
     this.catalogs ||= {};
     const path = this.cfg[ASSISTANTS[engine].key + 'Path'] || '';
     const list = await window.api.chatModels(engine, path).catch(() => null);
+    if (path !== (this.cfg[ASSISTANTS[engine].key + 'Path'] || '')) return null;
     this.catalogs[engine] = list;
     this.drawPicker();
     return list;
@@ -385,7 +390,7 @@ export class AiPanel {
     const standard = chatSelection(cat, model, '').effort;
     const items = [{ header: tr('Assistant') }];
     for (const e of Object.keys(ASSISTANTS)) {
-      if (e !== engine && !found[e]) continue;
+      if (!providerOn(this.cfg, e) || (e !== engine && !found[e])) continue;
       items.push({ value: e, label: ASSISTANTS[e].title, literal: true, iconHtml: providerIcon(e, 16), checked: e === engine, onClick: () => this.pickAssistant(e) });
     }
     items.push('sep', { header: tr('Model') });
@@ -606,6 +611,8 @@ export class AiPanel {
   }
 
   async sendChat() {
+    if (!this.isChat || !this.ready()) return;
+    const engine = this.engine;
     const text = this.input.value.trim();
     if (this.files.some((f) => f.busy != null)) { toast(tr('Wait until the recording is transcribed.')); return; }
     const files = this.files.slice();
@@ -650,7 +657,6 @@ export class AiPanel {
     for (const f of files.filter((x) => x.kind === 'text')) prompt += `\n\n--- ${f.name} ---\n${new TextDecoder().decode(f.bytes).slice(0, 200000)}`;
     const attachments = files.filter((x) => x.kind !== 'text').map((f) => ({ name: f.name, mime: f.mime, data: toBase64(f.bytes) }));
     // a chat started with the other engine cannot be resumed by this one: it goes on as a new session
-    const engine = this.engine;
     // (also older chats without an engine: their session belongs to Claude Code)
     if (chat.sessionId && (chat.engine || 'claude') !== engine) chat.sessionId = null;
     chat.engine = engine;
@@ -658,6 +664,10 @@ export class AiPanel {
     let { model, effort } = this.choice(engine);
     if (model || effort) ({ model, effort } = chatSelection(this.catalogs?.[engine] || await this.loadModels(engine), model, effort).send);
     if (!chatHandlers.has(id)) return; // stopped meanwhile
+    if (!this.isChat || !this.ready() || engine !== this.engine) {
+      chatHandlers.get(id)({ kind: 'done', error: tr('The provider changed. Send the message again.') });
+      return;
+    }
     this.unsent = null;
     window.api.chatSend(id, { engine, prompt, attachments, sessionId: chat.sessionId, model, effort, bin: this.cfg[ASSISTANTS[engine].key + 'Path'] || '' });
   }

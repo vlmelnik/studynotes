@@ -65,7 +65,8 @@ function bridge(cfg, env) {
 
   // ---- settings: off by default, switch on, connect Claude Desktop ----
   await ed(() => window.__app.showSettings('ai'));
-  await win.locator('.ai-way', { hasText: 'Claude app' }).click();
+  await win.getByLabel('Chat with', { exact: true }).click();
+  await win.getByRole('menuitemradio', { name: 'Claude app' }).click();
   const toggle = win.getByRole('switch', { name: 'Claude (MCP)' });
   check('Claude access is off by default', !(await toggle.isChecked()));
   await toggle.press('Space');

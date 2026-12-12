@@ -131,6 +131,7 @@ test('the prompt keeps page text and phrase apart; tags in them cannot close the
 test('allowed only with an AI assistant set up on Claude Code, and not switched off', () => {
   const ai = { enabled: true, via: 'claudecode' };
   assert.strictEqual(fixAllowed({ ai }), true);
+  assert.strictEqual(fixAllowed({ ai: { ...ai, providerOff: { claude: true } } }), false);
   assert.strictEqual(fixAllowed({ ai: { ...ai, engine: 'claude' }, speech: { model: 'base' } }), true);
   assert.strictEqual(fixAllowed({ ai, speech: { aiFix: false } }), false);
   for (const other of [undefined, {}, { ...ai, enabled: false }, { ...ai, via: 'api' }, { ...ai, via: 'local' },
