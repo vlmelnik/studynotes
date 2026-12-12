@@ -26,7 +26,7 @@ Two handlers exist only when the app runs with `STUDYNOTES_TEST` set
 
 | Method | Arguments | Result | What it does | Android 2.0 |
 | --- | --- | --- | --- | --- |
-| `info` | none | `{ libraryRoot, settings, version, platform, capabilities, test, pro }` | Returns the library folder, the saved settings, the app version, the platform and the host capabilities. | needed |
+| `info` | none | `{ libraryRoot, settings, version, platform, capabilities, test, pro, purchasePending? }` | Returns the library folder, the saved settings, the app version, the platform and the host capabilities. Desktop reports whether a purchase is pending without exposing its reference. | needed |
 | `setSettings` | `settings` (partial object) | the merged settings object | Merges settings and writes the config file. If supplied, `keys` replaces the shortcut overrides and updates the global study binding. Invalid or unavailable bindings reject the update. | needed |
 | `setTheme` | `pref` (`'dark'`, `'system'` or other = light) | nothing | Sets the native window theme and its background colour. | needed |
 | `chooseLibrary` | none | new library path, or `null` if cancelled | Opens a folder dialog and switches the library to the chosen folder. | desktop-only |
@@ -156,6 +156,11 @@ back into the PDF file itself.
 | `setProKey` | `key` | `{ pro, reason, name?, expires?, accountBound? }` | Activates a key online or clears the local activation with an empty string. Returns the current state. | desktop-only |
 | `activatePro` | `key, transfer?, useGoogle?` | `{ state, key?, code?, reason?, canTransfer?, transferAt? }` | Activates for this computer by default. Pass true for useGoogle to link the signed-in account, or true for transfer to move an eligible activation. An empty key clears the local activation. Requires agreement acceptance. The transfer date is in epoch milliseconds. | desktop-only |
 | `restorePro` | none | `{ state, key?, code? }` | Restores an account-linked activation using the current Google Drive sign-in. Requires agreement acceptance. | desktop-only |
+| `releasePro` | none | `{ state, key?, code? }` | Releases a device-only binding online and clears local credentials on success. | desktop-only |
+| `proOffer` | none | `{ available, price?, currency? }` | Checks the configured shop after agreement acceptance. | desktop-only |
+| `buyPro` | none | boolean | Saves a pending purchase and opens the validated checkout for the current offer. | desktop-only |
+| `claimPro` | none | `{ state?, key?, code? }` | Polls the saved purchase with device proof and installs the verified key and activation. | desktop-only |
+| `cancelPurchase` | none | nothing | Discards the pending local reference. Payments are managed in the browser. | desktop-only |
 | `onProChanged` | `fn(state)` | nothing | Passes the current Pro state to each window after activation, removal or a revocation list changes the local state. | desktop-only |
 | `listFonts` | none | file names | The user's own fonts (.ttf / .otf in the library's `.fonts` folder); also registers them for the export. | desktop-only |
 | `addFonts` | none | file names | Asks for font files and copies them into `.fonts`. | desktop-only |

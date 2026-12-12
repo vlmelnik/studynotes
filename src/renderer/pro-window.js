@@ -6,6 +6,11 @@ import { h, modal } from './ui.js';
 
 let current;
 
+export function afterProUnlock(fn) {
+  if (current) current.afterClose = fn;
+  else fn();
+}
+
 function stars() {
   const field = h('div', { class: 'pro-stars', 'aria-hidden': 'true' });
   for (let i = 0; i < 80; i++) {
@@ -43,6 +48,7 @@ function showProUnlocked() {
   current = modal({
     title, body,
     onClose: () => {
+      const afterClose = current?.afterClose;
       current = null;
       const front = [...document.querySelectorAll('.modal-backdrop > .modal')].at(-1);
       if (opener?.isConnected && opener.tabIndex >= 0 && !opener.matches(':disabled') &&
@@ -50,6 +56,7 @@ function showProUnlocked() {
         opener.focus({ preventScroll: true });
       }
       if (front && !front.contains(document.activeElement)) front.focus({ preventScroll: true });
+      afterClose?.();
     },
   });
   current.box.classList.add('pro-window', 'pro-unlock');

@@ -105,6 +105,8 @@
 **Extensions**
 - Optional features can now come as extensions (Settings → Add-ons): each one is switched on and off on its own, and a broken one switches itself off instead of stopping the app. Notes stay readable when an extension is off. For developers: docs/EXTENSIONS.md.
 
+- Settings → About now shows who a Pro key belongs to, where it is activated and when it expires. Remove Pro from this computer to use a device-only key on another computer right away.
+
 ## 1.8.0
 
 **Faster and steadier**

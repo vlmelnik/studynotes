@@ -216,8 +216,11 @@ const licence = require('./licence');
 const { licenceState } = require('../shared/licence');
 const { createDeviceLoader } = require('./licence-device');
 const { licenceRequest } = require('./licence-client');
+const { startPurchase } = require('./licence-purchase');
+const { validOffer } = require('./licence-offer');
 const licenceTest = !app.isPackaged && TEST_MODE;
-const issuingKey = licenceTest ? process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY : undefined;
+const shopKey = licenceTest ? process.env.STUDYNOTES_SHOP_TEST_PUBLIC_KEY : licence.SHOP_PUBLIC_KEY;
+const issuingKey = licenceTest ? [process.env.STUDYNOTES_LICENCE_TEST_PUBLIC_KEY, shopKey] : undefined;
 const activationKey = licenceTest ? process.env.STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY : undefined;
 const licenceServer = licenceTest ? process.env.STUDYNOTES_LICENCE_SERVER_URL : undefined;
 const proVersion = () => (licenceTest && process.env.STUDYNOTES_PRO_VERSION) || app.getVersion();
@@ -255,28 +258,33 @@ function changeLicence(run) {
 }
 
 const agreementAccepted = () => (config.settings?.agreement || 0) >= 1;
-async function activatePro(rawKey, transfer, useGoogle = false, restore = false) {
+async function activatePro(rawKey, { transfer, useGoogle, restore, purchase } = {}) {
   if (!agreementAccepted()) return { state: proState(), code: 'agreement' };
+  if (!purchase && config.settings.proPurchase) return { state: proState(), code: 'pending' };
   let key = typeof rawKey === 'string' ? rawKey.replace(/\s+/g, '') : '';
-  if (!restore && !key) {
+  if (!restore && !purchase && !key) {
     await updateSettings({ proKey: '', proActivation: '', proAccountBound: false });
     return { state: broadcastPro(), key: '' };
   }
-  if (!restore) {
+  if (!restore && !purchase) {
     const eligibility = licenceState({ key, verified: key.length <= 4096 && licence.verify(key, issuingKey) });
     if (!eligibility.pro) return { state: proState(), code: 'invalid_key', reason: eligibility.reason };
   }
   try {
     const idToken = useGoogle ? await cloud.licenceIdToken() : null;
     if (useGoogle && !idToken) return { state: proState(), code: 'google_sign_in' };
-    const identity = await licenceDevice({ create: true });
-    const route = restore ? 'restore' : 'activate';
-    const body = identity.request(route, {
+    const identity = await licenceDevice({ create: !purchase });
+    if (purchase && identity?.device !== purchase.device) return { state: proState(), code: 'device_storage' };
+    const route = purchase ? 'claim' : restore ? 'restore' : 'activate';
+    const body = identity.request(route, purchase ? { reference: purchase.reference } : {
       ...(idToken && { idToken }), ...(!restore && { key, transfer: transfer === true }),
     });
     const result = await licenceFetch(route, body);
     if (result?.code) return { state: proState(), code: result.code, transferAt: result.transferAt, canTransfer: result.canTransfer };
-    if (restore) key = result?.key;
+    if (restore || purchase) key = result?.key;
+    if (purchase && (!shopKey || !licence.verify(key, shopKey) || result.accountBound !== false)) {
+      return { state: proState(), code: 'invalid_response' };
+    }
     let checked = licence.state({ key, issuingKey, token: result?.token, activationKey, device: identity.device,
       revocations: config.licenceRevocations });
     if (!checked.pro && (checked.reason === 'revoked' || checked.reason === 'superseded')) {
@@ -285,7 +293,7 @@ async function activatePro(rawKey, transfer, useGoogle = false, restore = false)
         revocations: config.licenceRevocations });
     }
     if (!checked.pro) return { state: proState(), code: checked.reason === 'activation_required' ? 'invalid_response' : checked.reason };
-    await updateSettings({ proKey: key, proActivation: result.token, proAccountBound: result.accountBound === true });
+    await updateSettings({ proKey: key, proActivation: result.token, proAccountBound: result.accountBound === true, proPurchase: null });
     return { state: broadcastPro(), key };
   } catch (err) {
     if (err.code === 'device_storage') return { state: proState(), code: 'device_storage' };
@@ -294,12 +302,44 @@ async function activatePro(rawKey, transfer, useGoogle = false, restore = false)
   }
 }
 
-function publicSettings({ proActivation, proAccountBound, ...settings }) { return settings; }
+function publicSettings({ proActivation, proAccountBound, proPurchase, ...settings }) { return settings; }
 function editableSettings({ proKey, ...settings }) { return publicSettings(settings); }
 handle('licence:set', (key) => changeLicence(async () => (await activatePro(key)).state));
-handle('licence:activate', (key, transfer, useGoogle) => changeLicence(() => activatePro(key, transfer, useGoogle === true)));
-handle('licence:restore', () => changeLicence(() => activatePro(null, false, true, true)));
+handle('licence:activate', (key, transfer, useGoogle) => changeLicence(() => activatePro(key, { transfer, useGoogle: useGoogle === true })));
+handle('licence:restore', () => changeLicence(() => activatePro(null, { useGoogle: true, restore: true })));
+handle('licence:release', () => changeLicence(async () => {
+  const state = proState();
+  if (!agreementAccepted()) return { state, code: 'agreement' };
+  if (state.reason !== 'activated' || state.accountBound) return { state, code: 'not_bound' };
+  const identity = await licenceDevice();
+  const result = await licenceFetch('release', identity.request('release', { key: config.settings.proKey }));
+  if (result?.released !== true) return { state, code: result?.code || 'invalid_response' };
+  return activatePro('');
+}));
+let currentOffer;
+handle('licence:offer', async () => {
+  if (!agreementAccepted() || proState().pro || !shopKey) return { available: false };
+  const info = await licenceFetch('offer');
+  currentOffer = validOffer(info) ? info : null;
+  return currentOffer ? { available: true, price: info.price, currency: info.currency } : { available: false };
+});
+const savePurchase = proPurchase => updateSettings({ proPurchase });
+handle('licence:buy', () => changeLicence(async () => {
+  if (!agreementAccepted() || proState().pro || !currentOffer || config.settings.proPurchase) return false;
+  const identity = await licenceDevice({ create: true });
+  const open = TEST_MODE ? url => fsp.writeFile(path.join(app.getPath('userData'), 'test-checkout.txt'), url)
+    : url => shell.openExternal(url);
+  await startPurchase(currentOffer, identity.device, savePurchase, open);
+  currentOffer = null;
+  return true;
+}));
+handle('licence:claim', () => changeLicence(() => config.settings.proPurchase
+  ? activatePro(null, { purchase: config.settings.proPurchase }) : { code: 'cancelled' }));
+handle('licence:cancel', () => changeLicence(async () => {
+  if (config.settings.proPurchase) await savePurchase(null);
+}));
 handle('app:info', () => ({
+  purchasePending: !!config.settings.proPurchase,
   libraryRoot: library.root,
   settings: publicSettings(config.settings),
   version: app.getVersion(),

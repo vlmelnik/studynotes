@@ -978,6 +978,11 @@ export async function createLocalApi({
     },
     activatePro: async () => ({ state: proState(), ...(!proState().pro && { code: 'offline' }) }),
     restorePro: async () => ({ state: proState(), code: 'google_sign_in' }),
+    releasePro: async () => ({ state: proState(), code: 'not_available' }),
+    proOffer: async () => ({ available: false }),
+    buyPro: async () => false,
+    claimPro: async () => ({ code: 'not_available' }),
+    cancelPurchase: async () => {},
     listFonts: async () => {
       const entries = await platform.fs.list('.fonts').catch(() => []);
       const files = entries

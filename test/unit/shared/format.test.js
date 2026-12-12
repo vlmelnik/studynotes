@@ -13,10 +13,11 @@ test('format: v1 notebooks migrate, unknown fields survive', () => {
   assert.deepStrictEqual(pg.items, []);
   assert.strictEqual(pageIsEmpty(pg), false, 'unknown data keeps the page file');
   assert.strictEqual(pageIsEmpty({ strokes: [], texts: [], items: [] }), true);
-  const exp = makeSettingsExport({ a: 1, proKey: 'SNPRO-secret', proActivation: 'tok', proAccountBound: true }, '1.1.0');
+  const exp = makeSettingsExport({ a: 1, proKey: 'SNPRO-secret', proActivation: 'tok', proAccountBound: true, proPurchase: {} }, '1.1.0');
   assert.deepStrictEqual(readSettingsImport(JSON.parse(JSON.stringify(exp))), { a: 1 });
   assert.strictEqual(Object.hasOwn(exp.settings, 'proKey'), false);
   assert.strictEqual(Object.hasOwn(exp.settings, 'proActivation'), false);
   assert.strictEqual(Object.hasOwn(exp.settings, 'proAccountBound'), false);
+  assert.strictEqual(Object.hasOwn(exp.settings, 'proPurchase'), false);
   assert.throws(() => readSettingsImport({ format: 'other' }));
 });
