@@ -235,8 +235,12 @@ const { WEB, onDesktop, launch: launchApp } = require('./harness/app');
   check('dark mode: interface dark, pages keep their paper colour (cream)', dark.theme === 'dark' && dark.desk !== 'rgb(230, 227, 221)' && dark.page === 'rgb(250, 246, 232)', JSON.stringify(dark));
   await win.screenshot({ path: path.join(out, 'v12-04-dark.png') });
   // Settings are debounced for 400 ms. A fast headless screenshot can
-  // finish before that write starts. Observe the saved value through the API.
-  if (WEB) await win.waitForFunction(async () => (await window.api.info()).settings.theme === 'dark', null, { timeout: 5000 });
+  // finish before that write starts. Wait for the timer and its write to
+  // settle without forcing a save, then check the persisted preference.
+  if (WEB) await win.waitForFunction(() => {
+    const save = window.__app.saveSettings;
+    return !save.isPending() && !save.inFlight();
+  }, null, { timeout: 5000 });
   const saved = await ed(() => window.api.info().then((i) => i.settings.theme));
   check('dark mode is remembered', saved === 'dark');
 
