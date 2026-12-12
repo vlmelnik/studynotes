@@ -30,7 +30,8 @@ function featureRow(feature, index) {
       h('span', { class: 'pro-lock', html: icon('proLock', 20) }), h('span', { class: 'pro-check', html: icon('check', 16) })));
 }
 
-function showProUnlocked() {
+/** `replay`: asked for by the user, so it plays in full whatever the animation setting is. */
+export function showProUnlocked({ replay = false } = {}) {
   current?.close();
   const opener = document.activeElement;
   const title = 'Pro is unlocked';
@@ -61,6 +62,7 @@ function showProUnlocked() {
   });
   current.box.classList.add('pro-window', 'pro-unlock');
   current.box.parentElement.classList.add('pro-backdrop');
+  if (replay) current.box.parentElement.dataset.motion = 'full';
 }
 
 export function onProTransition(state) {

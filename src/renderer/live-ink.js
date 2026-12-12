@@ -151,7 +151,7 @@ export class LiveInk {
   // a copy of the ink over the page (made before the page loses it, so nothing blinks)
   inkCopy(pageId, strokes) {
     const v = this.editor.viewer.viewById(pageId);
-    if (!v || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    if (!v || document.documentElement.dataset.motion !== 'full') return null;
     const page = this.editor.pages.find((q) => q.id === pageId);
     const rect = v.el.getBoundingClientRect();
     const k = rect.width / page.w;
@@ -176,7 +176,7 @@ export class LiveInk {
   // the ink shrinks into the line where the words appear; the words come out of a blur
   // from left to right, line after line, as if typed
   typeIn(pageId, boxId, from, ink, to = Infinity) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { if (ink) ink.remove(); return Promise.resolve(); }
+    if (document.documentElement.dataset.motion !== 'full') { if (ink) ink.remove(); return Promise.resolve(); }
     return new Promise((done) => requestAnimationFrame(() => {
       const runs = [];
       const finish = () => Promise.all(runs).then(() => { if (ink) ink.remove(); done(); });
