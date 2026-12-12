@@ -1441,6 +1441,7 @@ label.ns-field { cursor: pointer; }
 .pill-wave i { flex: 1 1 0; max-width: 4px; min-width: 0; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: center; }
 .pill-busy-text { position: absolute; inset: 0; display: none; align-items: center; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dict-pill[data-state="busy"] .pill-wave { visibility: hidden; }
+.dict-pill[data-state="busy"] .pill-time { display: none; }
 .dict-pill[data-state="busy"] .pill-busy-text { display: flex; }
 .pill-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .dict-pill.float { position: absolute; z-index: 30; left: 50%; bottom: 54px; transform: translateX(-50%); width: min(300px, calc(100% - 16px)); background: var(--panel); box-shadow: var(--shadow-lg); }

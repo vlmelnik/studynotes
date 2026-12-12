@@ -189,20 +189,22 @@ function onDisk(dir) {
   await shot('chat-light-recording');
   // motion: the dot pulses only where motion is wanted; the bars show data and keep moving
   const dotAnim = () => win.locator('.dict-pill .pill-dot').evaluate((e) => getComputedStyle(e).animationName);
-  const previousMotion = await ed(() => document.documentElement.dataset.motion);
-  await ed(() => { document.documentElement.dataset.motion = 'full'; });
+  // Wait for the app's media-query listener before checking each mode.
   await win.emulateMedia({ reducedMotion: 'no-preference' });
+  await win.waitForFunction(() => document.documentElement.dataset.motion === 'full');
   const full = await dotAnim();
   await win.emulateMedia({ reducedMotion: 'reduce' });
+  await win.waitForFunction(() => document.documentElement.dataset.motion === 'calm');
   const reduced = await dotAnim();
   const moving = await levels(10, 170);
   await win.emulateMedia({ reducedMotion: 'no-preference' });
+  await win.waitForFunction(() => document.documentElement.dataset.motion === 'full');
   await ed(() => { document.documentElement.dataset.motion = 'calm'; });
   const calm = await dotAnim();
   await ed(() => { document.documentElement.dataset.motion = 'off'; });
   const offMotion = await dotAnim();
-  await win.evaluate((motion) => { document.documentElement.dataset.motion = motion; }, previousMotion);
   await win.emulateMedia({ reducedMotion: null });
+  await ed(() => window.__app.applyMotion());
   check('reduced motion: no pulsing dot, but the bars still move', full !== 'none' && reduced === 'none' && calm === 'none' && offMotion === 'none' && new Set(moving).size > 2, JSON.stringify({ full, reduced, calm }));
   // the accept button: the busy state takes the same place
   // (a streaming model is quick: the busy state is read the moment it appears)
@@ -451,6 +453,21 @@ function onDisk(dir) {
   await win.keyboard.press('Escape');
   await gone();
   check('Ctrl+Shift+D in the chat composer dictates there; Esc discards', await input.inputValue() === '');
+  // A custom binding replaces the default and updates both microphone hints.
+  await ed(() => {
+    const app = window.__app;
+    window.__oldKeys = app.settings.keys;
+    app.settings.keys = { ...app.settings.keys, dictate: 'Ctrl+Alt+K' };
+    app.refreshShortcutLabels();
+  });
+  await input.press('Control+Shift+D');
+  const replaced = !(await dictating());
+  await input.press('Control+Alt+k');
+  await pill.waitFor();
+  check('custom dictation key and microphone hints', replaced && (await chatMic.getAttribute('title')).includes('Ctrl+Alt+K') && (await noteMic.getAttribute('title')).includes('Ctrl+Alt+K'));
+  await win.keyboard.press('Escape');
+  await gone();
+  await ed(() => { window.__app.settings.keys = window.__oldKeys; window.__app.refreshShortcutLabels(); });
   // the window loses the focus while the key is held
   await fresh();
   await win.keyboard.down('Control'); await win.keyboard.down('Shift'); await win.keyboard.down('D');
