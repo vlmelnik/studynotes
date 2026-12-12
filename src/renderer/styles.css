@@ -1419,6 +1419,12 @@ label.ns-field { cursor: pointer; }
 .mic-btn.on.busy { background: #c2410c !important; }
 /* the recording pill: cancel, dot, time, level bars, accept – in the chat's bottom row, or floating in the page area */
 .dict-pill { display: flex; align-items: center; gap: 6px; min-width: 0; height: 34px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 17px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: default; user-select: none; }
+/* Leave the notebook layout intact behind chat on phone-sized windows. */
+@media (max-width: 600px) {
+  .editor.ai-open .editor-body { position: relative; }
+  .editor.ai-open .ai-panel { position: absolute; inset: 0 0 0 auto; z-index: 40; width: 100% !important; }
+}
+.chat-composer.dictating .chat-mic.on { box-shadow: none; }
 .chat-composer-row .dict-pill { flex: 1; margin-right: 6px; }
 .chat-composer.dictating .chat-composer-row > :not(.dict-pill):not(.chat-send):not(.chat-mic) { display: none; }
 .pill-btn { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--icon); cursor: pointer; }
@@ -1437,7 +1443,7 @@ label.ns-field { cursor: pointer; }
 .dict-pill[data-state="busy"] .pill-wave { visibility: hidden; }
 .dict-pill[data-state="busy"] .pill-busy-text { display: flex; }
 .pill-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.dict-pill.float { position: absolute; z-index: 30; left: 50%; bottom: 54px; transform: translateX(-50%); width: min(300px, calc(100% - 24px)); background: var(--panel); box-shadow: var(--shadow-lg); }
+.dict-pill.float { position: absolute; z-index: 30; left: 50%; bottom: 54px; transform: translateX(-50%); width: min(300px, calc(100% - 16px)); background: var(--panel); box-shadow: var(--shadow-lg); }
 .dict-pill.float.top { bottom: auto; top: 14px; }
 .dict-pill.float.screen { position: fixed; z-index: 2900; bottom: 70px; top: auto; }
 /* the dot pulses only where motion is wanted; the bars show data and always move */

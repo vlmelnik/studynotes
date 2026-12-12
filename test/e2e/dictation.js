@@ -274,22 +274,24 @@ function onDisk(dir) {
   await win.waitForTimeout(800);
   check('cancelling after Send sends nothing and inserts nothing', await sentCount() === before + 2 && await input.inputValue() === '');
   // a recognition that fails: an empty box sends nothing, a box with text sends that text
-  await app.evaluate((_, file) => { process.mainModule.require(file).hooks.failFinalize = () => true; }, path.join(__dirname, '..', '..', 'src', 'main', 'speech-fake.js'));
-  await chatMic.click();
-  await pill.waitFor();
-  await win.waitForTimeout(800);
-  await win.locator('.chat-send').click();
-  await gone();
-  await win.waitForTimeout(800);
+  // Drop the speech service session during the final audio flush. The renderer
+  // still tries to finish it and receives a real IPC error.
+  const failRecognition = async () => {
+    await chatMic.click();
+    await pill.waitFor();
+    await ed(async () => {
+      const session = window.__app.dictation.session;
+      await session.ready;
+      document.querySelector('.chat-send').click();
+      await window.api.speechCancel(session.id);
+    });
+    await gone();
+    await settled();
+  };
+  await failRecognition();
   const failedEmpty = { sent: await sentCount(), value: await input.inputValue() };
   await input.fill('Kept text');
-  await chatMic.click();
-  await pill.waitFor();
-  await win.waitForTimeout(800);
-  await input.press('Enter');
-  await win.waitForFunction((n) => window.__app.active.aiPanel.chat.messages.filter((m) => m.role === 'user').length > n, before + 2, { timeout: 15000 });
-  await settled();
-  await app.evaluate((_, file) => { process.mainModule.require(file).hooks.failFinalize = null; }, path.join(__dirname, '..', '..', 'src', 'main', 'speech-fake.js'));
+  await failRecognition();
   check('Send after a failed recognition: nothing for an empty box, the typed text otherwise', failedEmpty.sent === before + 2 && failedEmpty.value === '' && await sentCount() === before + 3 && await lastSent() === 'Kept text', JSON.stringify([failedEmpty, await sentCount(), await lastSent()]));
 
   // ---- narrow: the pill fits at 390 px and in the narrowest chat panel ----
@@ -309,6 +311,7 @@ function onDisk(dir) {
     await gone();
     return f;
   };
+  await win.locator('.toast.error').last().waitFor({ state: 'detached' });
   await ed(() => { window.__app.active.aiPanel.el.style.width = '280px'; });
   const narrowPanel = await fits('chat-light-narrow-panel');
   check('the pill fits in the narrowest chat panel', narrowPanel.scroll <= 0 && narrowPanel.pillOk && narrowPanel.sendOk && narrowPanel.buttons, JSON.stringify(narrowPanel));
@@ -336,6 +339,7 @@ function onDisk(dir) {
     const e = window.__app.active, p = e.pages[0];
     e.addText(p.id, { id, x: 60, y, w: 300, aw: false, fs: 14, c: '#000000', text: 'Note', ff: 'carlito', b: false, i: false, u: false });
     e.editText(p.id, id);
+    window.getSelection().collapseToEnd();
     await new Promise((r) => setTimeout(r, 200));
     return !!document.activeElement.closest('.textbox[contenteditable="true"]');
   }, { id, y });
@@ -356,7 +360,10 @@ function onDisk(dir) {
   check('notes: no "Listening…" toast', !note.toast);
   await shot('note-light-recording');
   // a box where the pill would sit: the pill moves to the top
-  await ed(() => { const b = document.querySelector('.textbox[data-id="pb1"]'); b.dataset.was = b.getAttribute('style') || ''; b.style.cssText += ';position:fixed;left:calc(50% - 60px);bottom:40px;width:150px'; });
+  await ed(() => { const b = document.querySelector('.textbox[data-id="pb1"]'); b.dataset.was = b.getAttribute('style') || ''; const box = b.getBoundingClientRect();
+    const pill = document.querySelector('.dict-pill.float').getBoundingClientRect();
+    const scale = box.width / b.offsetWidth;
+    b.style.translate = (pill.left - box.left) / scale + 'px ' + (pill.top - box.top) / scale + 'px'; });
   await win.waitForFunction(() => document.querySelector('.dict-pill.float.top'), null, { timeout: 3000 });
   const moved = await ed(() => { const p = document.querySelector('.dict-pill.float').getBoundingClientRect(), b = document.querySelector('.textbox[data-id="pb1"]').getBoundingClientRect(); return p.bottom < b.top || p.top > b.bottom || p.right < b.left || p.left > b.right; });
   check('notes: a box in the pill\'s place moves the pill out of the way', moved);
@@ -476,9 +483,14 @@ function onDisk(dir) {
   await fresh();
   await chatMic.click();
   await pill.waitFor();
-  await ed(() => window.__app.dictation.stop({ discard: true })); // what the Pro lock does
+  // Keep the detached input for inspection. Locking Pro closes the chat.
+  await ed(() => { window.__draft = document.querySelector('.chat-input'); window.__app.agreementPending = true; });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('licence:changed', { pro: false })));
   await gone();
-  check('losing Pro ends the pill and inserts nothing', await input.inputValue() === '' && await micFree());
+  check('losing Pro ends the pill and inserts nothing', await ed(() => window.__draft.value === '') && await micFree());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('licence:changed', { pro: true })));
+  await win.waitForFunction(() => window.__app.hasPro());
+  await ed(() => { window.__app.agreementPending = false; window.__app.active.aiPanel.open(); });
   await ed(() => { window.__gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('Permission denied')); });
   await chatMic.click();
   await win.waitForTimeout(800);

@@ -247,6 +247,7 @@ export class AiPanel {
   }
 
   showChatView(view) {
+    if (this.dictating) dictation.stop({ discard: true });
     this.chatView = view;
     const body = this.chatBody;
     if (!body) return;

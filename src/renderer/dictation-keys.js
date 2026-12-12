@@ -28,6 +28,7 @@ export function installDictationKeys(app) {
     const inChat = chatVisible && t === panel.input;
     const inBox = !!t?.closest?.('.textbox[contenteditable="true"]');
     const typing = t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+    if (typing && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
     if (typing && !inChat && !inBox) return { action: 'none' }; // some other field: not ours
     const action = dictateAction({
       target: inChat ? 'chat' : inBox ? 'note' : null,
@@ -48,7 +49,11 @@ export function installDictationKeys(app) {
 
   window.addEventListener('keydown', (e) => {
     if (document.querySelector('.modal-backdrop') || shortcutBinding(e) !== binding(app.settings.keys, 'dictate')) return;
-    if (e.repeat && hold.down) { e.preventDefault(); e.stopPropagation(); return; } // (a held key does not retrigger)
+    if (e.isComposing || app.shortcutCapture) return;
+    if (e.repeat) {
+      if (hold.down) { e.preventDefault(); e.stopPropagation(); }
+      return;
+    }
     let { action, button } = decide(e);
     if (dictation.session && action !== 'none') action = 'toggle'; // a running dictation is ended from wherever the key is pressed
     if (action === 'none' || action === 'duplicate') return;
