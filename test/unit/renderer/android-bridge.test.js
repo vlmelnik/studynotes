@@ -13,6 +13,14 @@ async function loadApiLocal() {
   return import('../../../src/renderer/api-local.js');
 }
 
+test('Back during cold start cannot exit before the renderer is ready', async () => {
+  const { handleBackButton } = await loadBridge();
+  let exited = false;
+  const action = await handleBackButton({ app: null, doc: null, exitApp: () => { exited = true; } });
+  assert.equal(action, 'loading');
+  assert.equal(exited, false);
+});
+
 test('androidCapabilities enables send on top of webCapabilities', () => {
   const web = webCapabilities();
   const android = androidCapabilities();

@@ -140,6 +140,10 @@ async function connectWebView() {
         return {
           url: String(location.href || ''),
           readyState: document.readyState,
+          focused: document.hasFocus(),
+          visibility: document.visibilityState,
+          opening: window.__app?.opening?.size,
+          overlays: document.querySelectorAll('.loading-overlay, .modal-backdrop').length,
           bodyText: (document.body && (document.body.innerText || document.body.textContent) || '').slice(0, 2000),
           userAgent: navigator.userAgent,
           platformStats: typeof window.__snPlatformStats === 'function' ? window.__snPlatformStats() : null,
@@ -148,7 +152,7 @@ async function connectWebView() {
       console.error('--- WebView page diagnostics ---');
       console.error('URL:', pageText.url);
       console.error('User-Agent:', pageText.userAgent);
-      console.error('ReadyState:', pageText.readyState);
+      console.error('ReadyState, focus, visibility, opening, overlays:', pageText.readyState, pageText.focused, pageText.visibility, pageText.opening, pageText.overlays);
       console.error('Platform stats:', JSON.stringify(pageText.platformStats));
       console.error('Page text:', JSON.stringify(pageText.bodyText));
     } catch (diagErr) {
@@ -348,14 +352,30 @@ async function main() {
       fire('pointerdown', x0, y0, 1);
       for (let i = 1; i <= 6; i++) fire('pointermove', x0 + i * 18, y0 + i * 10, 1);
       fire('pointerup', x0 + 6 * 18, y0 + 6 * 10, 0);
-      await ed.flush();
       const pid = ed.pages[0].id;
+      const count = () => ed.pageData(pid).strokes.length;
+      ed.undo();
+      const undone = count();
+      ed.redo();
+      const redone = count();
+      ed.insertPage(0, 'blank');
+      const added = ed.pages.length;
+      await ed.deletePage(1);
+      const remaining = ed.pages.map(p => p.id);
+      const data = ed.pageData(pid);
+      ed.setPageData(pid, { ...data, texts: [...data.texts, {
+        id: 'restart', x: 60, y: 80, w: 200, fs: 14, ff: 'sans', c: '#222222', text: 'Android restart',
+      }] });
+      await ed.flush();
       await window.__app.closeEditor(ed);
-      return { pid, strokes: (ed.pageData(pid).strokes || []).length };
+      return { pid, undone, redone, added, remaining, strokes: (ed.pageData(pid).strokes || []).length };
     `);
     notebookPageId = strokeRes.pid;
     console.log('Strokes drawn & flushed:', strokeRes);
     assert.strictEqual(strokeRes.strokes, 1);
+    assert.deepStrictEqual([strokeRes.undone, strokeRes.redone], [0, 1]);
+    assert.strictEqual(strokeRes.added, 2);
+    assert.deepStrictEqual(strokeRes.remaining, [notebookPageId]);
 
     // --- 2. Import generated > 768 KiB synthetic PDF, open & assert page 1 renders ---
     const imported = await session.evalJs(`
@@ -542,18 +562,41 @@ async function main() {
       await window.__app.openNotebook(found.path);
       const ed = window.__app.active;
       const pid = ed.pages[0].id;
-      return { found: true, title: found.title, strokes: (ed.pageData(pid).strokes || []).length };
+      return { found: true, title: found.title, text: ed.pageData(pid).texts[0]?.text,
+        pages: ed.pages.map(p => p.id), strokes: (ed.pageData(pid).strokes || []).length };
     `);
     console.log('After force-stop #2:', persisted);
     assert.strictEqual(persisted.found, true);
     assert.strictEqual(persisted.strokes, 2, 'both strokes (including KEYCODE_HOME unflushed stroke) must survive force-stop');
 
-    // Hardware back button closes the open notebook back to the library.
+    assert.strictEqual(persisted.text, 'Android restart');
+    assert.deepStrictEqual(persisted.pages, [notebookPageId]);
+
+    // CDP can evaluate scripts before the relaunched Activity has input
+    // focus. Send exactly one hardware event to a foreground, idle editor.
+    await waitFor('foreground editor ready for Back', () => session.evalJs(`
+      return document.visibilityState === 'visible' && document.hasFocus()
+        && window.__app.active && !window.__app.opening.size
+        && !document.querySelector('.loading-overlay, .modal-backdrop');
+    `), 20000, 100);
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
     await waitFor('back button returned to library', () => session.evalJs(`
       return window.__app.active === null;
     `), 10000);
     console.log('Hardware back button closed notebook -> Library OK');
+    const restored = await session.evalJs(`
+      const rel = ${JSON.stringify(notebookRel)};
+      await window.api.trash(rel);
+      const hidden = !(await window.api.list('')).notebooks.some(n => n.path === rel);
+      const items = await window.api.listTrash();
+      if (items.length !== 1) return { hidden, count: items.length };
+      await window.api.restoreTrash(items[0].id);
+      await window.__app.openNotebook(rel);
+      const ed = window.__app.active;
+      const data = ed.pageData(ed.pages[0].id);
+      return { hidden, strokes: data.strokes.length, text: data.texts[0]?.text };
+    `);
+    assert.deepStrictEqual(restored, { hidden: true, strokes: 2, text: 'Android restart' });
   } catch (err) {
     await session.dumpDiagnostics();
     throw err;
