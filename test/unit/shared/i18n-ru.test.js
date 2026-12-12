@@ -31,3 +31,16 @@ test('Russian dictionary covers study review picture/text role strings', () => {
     assert.ok(ru.words[key].length > 0, key);
   }
 });
+
+test('Russian dictionary covers the notes style page', () => {
+  const ru = require('../../../src/shared/i18n-ru');
+  // as the app translates: the whole trimmed text, then the first pattern that matches
+  const tr = (s) => ru.words[s] || ru.patterns.reduce((out, [re, rep]) => out ?? (re.test(s) ? s.replace(re, rep) : null), null) || s;
+  for (const key of ['Colours', 'Marker behind headings', 'Classic', 'Pastel markers', 'Night pastel', 'White paper', 'Dark paper',
+    'Text', 'Heading 1', 'Marker heading 1', 'Marker heading 2', 'Formulas', 'Side notes', 'Warnings', 'Text with a', '← side note', 'warning',
+    'Notes style preset']) {
+    assert.notStrictEqual(tr(key), key, key);
+  }
+  assert.strictEqual(tr('Heading 1 (white paper)'), 'Заголовок 1 (белая бумага)');
+  assert.strictEqual(tr('Text (dark paper)'), 'Текст (тёмная бумага)');
+});

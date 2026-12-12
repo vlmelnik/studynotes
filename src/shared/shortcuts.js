@@ -19,6 +19,12 @@ const commands = {
   ...toolBindings,
 };
 
+// The sections of Settings → Keyboard shortcuts.
+const commandGroups = [
+  ['StudyNotes features', ['liveInk', 'study', 'pdf', 'ai']],
+  ['Tools', Object.keys(toolBindings)],
+];
+
 const fixed = new Set([
   'Space', 'Shift+Space', 'Escape', 'Enter', 'Tab', 'Shift+Tab', 'Delete', 'Backspace', 'I', 'Shift+I',
   'PageUp', 'PageDown', 'Home', 'End', 'Left', 'Right', 'Up', 'Down',
@@ -32,14 +38,19 @@ function binding(keys, command) {
   return keys?.[command] || commands[command][0];
 }
 
+/** The other command that already uses this key, or null. */
+function shortcutOwner(keys, command, key) {
+  return Object.keys(commands).find((other) => command !== other && binding(keys, other) === key) || null;
+}
+
 function bindingError(keys, command, key) {
   const valid = /^(Ctrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Plus|[-=])$/;
   if (!Object.hasOwn(commands, command) || typeof key !== 'string') return 'Unsupported shortcut.';
   if (fixed.has(key) || (key.startsWith('Ctrl+') && fixedControlKeys.has(key.split('+').at(-1))) ||
-      Object.keys(commands).some((other) => command !== other && binding(keys, other) === key)) return 'That shortcut is already in use.';
+      shortcutOwner(keys, command, key)) return 'That shortcut is already in use.';
   if (!valid.test(key)) return 'Unsupported shortcut.';
   if (command === 'study' && !/^(Ctrl|Alt)\+/.test(key)) return 'The global shortcut needs Ctrl or Alt.';
   return null;
 }
 
-module.exports = { commands, toolBindings, binding, bindingError };
+module.exports = { commands, commandGroups, toolBindings, binding, shortcutOwner, bindingError };

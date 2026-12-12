@@ -329,15 +329,11 @@ async function sizeFits(input) {
       const nav = await dialog.locator('.settings-nav').boundingBox();
       check(`Settings fits inside the ${size} viewport`, frame.x >= 0 && frame.y >= 0 &&
         frame.x + frame.width <= viewport.width && frame.y + frame.height <= viewport.height);
+      check(`Settings uses the ${size} window and keeps a margin`, frame.width >= Math.min(1280, viewport.width - 80) &&
+        frame.height >= Math.min(960, viewport.height - 60) && frame.x >= 8 && frame.y >= 8, JSON.stringify(frame));
       for (const tab of await tabs.all()) {
         const key = await tab.getAttribute('data-key');
         await tab.click();
-        if (key === 'pro') {
-          const pro = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
-          await pro.waitFor();
-          await win.keyboard.press('Escape');
-          await pro.waitFor({ state: 'hidden' });
-        }
         check(`Settings frame and tab list stay put on ${key} at ${size}`,
           JSON.stringify(await dialog.boundingBox()) === JSON.stringify(frame) &&
           JSON.stringify(await dialog.locator('.settings-nav').boundingBox()) === JSON.stringify(nav));
@@ -422,6 +418,12 @@ async function sizeFits(input) {
       await win.keyboard.press('Enter');
       check('search and keyboard selection save Notes style font', await ed(() => window.__app.settings.notesStyle?.ff) === 'caveat');
       check('choosing a Notes font focuses the rebuilt dropdown button', await notesFont.evaluate((el) => document.activeElement === el));
+      const night = win.getByRole('radio', { name: 'Night pastel', exact: true });
+      await night.click();
+      check('a preset card picks that notes style', await ed(() => window.__app.settings.notesStyle?.preset) === 'night' &&
+        await night.getAttribute('aria-checked') === 'true');
+      await win.getByText('Marker behind headings', { exact: true }).click();
+      check('the marker switch saves into the notes style', await ed(() => window.__app.settings.notesStyle?.marker) === true);
     } else {
       check('Chat with uses the shared dropdown', false);
     }

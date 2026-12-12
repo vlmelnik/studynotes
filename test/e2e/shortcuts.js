@@ -19,19 +19,47 @@ const { launch } = require('./harness/app');
     const record = (r, key) => r.getByRole('button', { name: key, exact: true }).click({ timeout: 5000 });
     const closeSettings = () => win.getByRole('button', { name: 'Done', exact: true }).click();
     await ed(() => window.__app.showSettings('shortcuts'));
-    check('Settings marks the three StudyNotes shortcuts', await win.locator('.shortcut-badge').count() === 3);
+    const settings = win.getByRole('dialog', { name: 'Settings' });
+    check('the shortcuts are grouped into three sections',
+      JSON.stringify(await settings.locator('.shortcut-group-title').allTextContents()) ===
+        JSON.stringify(['StudyNotes features', 'Tools', 'Fixed shortcuts and gestures']));
+    const search = settings.getByRole('searchbox', { name: 'Search shortcuts' });
+    check('no empty-result message shows before a search', !await settings.getByText('No matching shortcuts', { exact: true }).isVisible());
+    await search.fill('laser');
+    check('search finds a command by its name and hides the other rows and sections',
+      await row('Laser pointer').isVisible() && await settings.getByRole('row').filter({ visible: true }).count() === 1 &&
+      await settings.locator('.shortcut-group').filter({ visible: true }).count() === 1);
+    await search.fill('ctrl e');
+    check('search finds a command by its keys', await row('Study session: start, pause, go on').isVisible() &&
+      !await row('Laser pointer').isVisible());
+    await search.fill('no such shortcut');
+    check('a search without a match says so', await settings.getByText('No matching shortcuts', { exact: true }).isVisible() &&
+      await settings.getByRole('row').filter({ visible: true }).count() === 0);
+    await search.fill('');
+    check('a fixed gesture is listed without a button', await row('Pan (any tool)').isVisible() &&
+      await row('Pan (any tool)').getByRole('button').count() === 0);
+    check('an unchanged key offers no reset', await settings.getByRole('button', { name: 'Reset to default' }).count() === 0);
     await record(ink(), 'Ctrl+Space');
+    check('a click asks for the new keys in place', await ink().getByRole('button', { name: 'Press shortcut' }).isVisible());
     await win.keyboard.press('Escape');
     check('Escape cancels recording and leaves Settings open', await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).isVisible());
     await record(ink(), 'Ctrl+Space');
     // The test harness leaves OS hotkeys free. Deliver the same event as main.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('study:hotkey', false, 'Ctrl+E'));
-    await win.getByText('That shortcut is already in use.', { exact: true }).waitFor();
-    check('a binding used by another command is refused', await win.getByText('That shortcut is already in use.', { exact: true }).isVisible());
+    const conflict = ink().locator('.shortcut-conflict');
+    await conflict.getByText('Already used by').waitFor();
+    check('a binding used by another command is refused and names it',
+      (await conflict.textContent()) === 'Already used by Study session: start, pause, go on (also in other apps)',
+      await conflict.textContent());
     await win.keyboard.press('Control+C');
-    check('a standard shortcut is also refused', await ink().getByRole('button', { name: 'Press a key combination…' }).isVisible());
+    check('a standard shortcut is also refused, and the button keeps listening',
+      (await conflict.textContent()) === 'That shortcut is already in use.' &&
+      await ink().getByRole('button', { name: 'Press shortcut' }).isVisible());
     await win.keyboard.press('Control+Shift+Q');
     await ink().getByRole('button', { name: 'Ctrl+Shift+Q', exact: true }).waitFor();
+    check('a changed key offers its reset and the message is gone',
+      await ink().getByRole('button', { name: 'Reset to default' }).isVisible() && (await conflict.textContent()) === '' &&
+      await settings.getByRole('button', { name: 'Reset to default' }).count() === 1);
     const study = () => row('Study session: start, pause, go on');
     await record(study(), 'Ctrl+E');
     await win.keyboard.press('Control+Shift+E');
@@ -56,9 +84,19 @@ const { launch } = require('./harness/app');
     await ed(() => window.__app.showSettings('shortcuts'));
     await ink().getByRole('button', { name: 'Reset to default' }).click();
     await ink().getByRole('button', { name: 'Ctrl+Space', exact: true }).waitFor();
+    check('the reset disappears with the default key', await ink().getByRole('button', { name: 'Reset to default' }).count() === 0);
     await closeSettings();
     await win.keyboard.press('Control+Space');
     check('Reset restores the default binding', await ed(() => window.__app.settings.liveInk === false));
+    await win.setViewportSize({ width: 390, height: 844 });
+    await ed(() => window.__app.showSettings('shortcuts'));
+    const sideways = await win.locator('.settings-pane').evaluate((el) => el.scrollWidth - el.clientWidth);
+    check('the shortcuts do not scroll sideways on a narrow screen', sideways <= 0, String(sideways));
+    await win.setViewportSize({ width: 1280, height: 800 });
+    const find = win.getByRole('searchbox', { name: 'Search shortcuts' });
+    await find.fill('pen');
+    await find.press('Enter');
+    check('Enter in the search field keeps Settings open', await find.isVisible());
   } finally {
     if (app) await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });

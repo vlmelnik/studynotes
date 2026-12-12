@@ -13,12 +13,24 @@ test('guide topics have unique ids and cover every Pro feature', () => {
     PRO_FEATURES.map(({ id }) => id).sort());
 });
 
-test('guide clips are tracked under their topic ids and fit the media budget', () => {
+// A WebP's pixel size from its header (VP8, VP8L or VP8X chunk).
+function webpSize(data) {
+  assert.equal(data.toString('latin1', 0, 4) + data.toString('latin1', 8, 12), 'RIFFWEBP');
+  const chunk = data.toString('latin1', 12, 16);
+  if (chunk === 'VP8X') return [1 + data.readUIntLE(24, 3), 1 + data.readUIntLE(27, 3)];
+  if (chunk === 'VP8L') { const bits = data.readUInt32LE(21); return [1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff)]; }
+  return [data.readUInt16LE(26) & 0x3fff, data.readUInt16LE(28) & 0x3fff];
+}
+
+test('every guide topic has a clip or a screenshot named after it, within the media budget', () => {
   const dir = path.join(__dirname, '../../../docs/guide/media');
   for (const { id, media } of GUIDE_ENTRIES) {
-    if (media === null) continue;
-    assert.equal(media, id + '.webm');
-    const file = fs.statSync(path.join(dir, media));
-    assert.ok(file.isFile() && file.size > 0 && file.size <= 1_500_000, media);
+    assert.ok(media === id + '.webm' || media === id + '.webp', `${id}: ${media}`);
+    const file = path.join(dir, media);
+    const { size } = fs.statSync(file);
+    const still = media.endsWith('.webp');
+    assert.ok(size > 0 && size <= (still ? 250_000 : 1_500_000), `${media}: ${size} bytes`);
+    // One size for all, so the placeholder has the final shape while loading.
+    if (still) assert.deepEqual(webpSize(fs.readFileSync(file)), [1280, 800], media);
   }
 });

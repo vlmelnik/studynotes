@@ -17,6 +17,7 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     win.setDefaultTimeout(10000);
     const requested = [];
     let unreachable = false;
+    let release = null; // holds a response back while the placeholder is checked
     // Keep the real CDN URL and CSP in play while simulating an unreachable host.
     await win.route(GUIDE_MEDIA_BASE + '*', async (route) => {
       const url = route.request().url();
@@ -24,9 +25,10 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
       if (!unreachable) {
         const entry = GUIDE_ENTRIES.find(({ media }) => media && GUIDE_MEDIA_BASE + media === url);
         if (!entry) throw new Error('Unexpected guide media request: ' + url);
+        if (release) await release.promise;
         await route.fulfill({
           path: path.join(root, 'docs/guide/media', entry.media),
-          contentType: 'video/webm',
+          contentType: entry.media.endsWith('.webp') ? 'image/webp' : 'video/webm',
           headers: { 'Access-Control-Allow-Origin': '*' },
         });
       } else {
@@ -46,9 +48,24 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     check('search filters topics and their groups', await list.getByRole('button').count() === 1 &&
       await list.getByRole('button', { name: 'Folders and notebooks' }).isVisible() &&
       await list.getByRole('heading', { name: 'Pro' }).count() === 0);
+    release = Promise.withResolvers();
     await list.getByRole('button', { name: 'Folders and notebooks' }).click();
-    check('text-only topics open without fetching a clip', await settings.locator('.guide-detail[data-id="folders"]').isVisible() &&
-      requested.length === 0);
+    const box = settings.locator('.guide-media');
+    await settings.locator('.guide-loading').waitFor();
+    const waiting = await box.boundingBox();
+    check('a placeholder of the final size with a loading animation shows while a picture loads',
+      await settings.getByText('Loading the picture…', { exact: true }).isVisible() &&
+      await settings.getByRole('progressbar').isVisible() && Math.abs(waiting.width / waiting.height - 1.6) < 0.02 &&
+      await settings.locator('.guide-spinner').evaluate((el) => getComputedStyle(el).animationName !== 'none') &&
+      !await settings.locator('.guide-media img').isVisible(), JSON.stringify(waiting));
+    release.resolve();
+    release = null;
+    const picture = settings.locator('.guide-media img');
+    await picture.waitFor();
+    const shown = await box.boundingBox();
+    check('the screenshot replaces the placeholder without moving anything',
+      await settings.locator('.guide-loading').count() === 0 && shown.y === waiting.y && shown.height === waiting.height &&
+      await picture.evaluate((el) => el.naturalWidth === 1280 && el.naturalHeight === 800), JSON.stringify(shown));
     await search.fill('scribble');
     await list.getByRole('button', { name: 'Scribble to erase' }).click();
     const video = settings.locator('video');
@@ -63,12 +80,27 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
       await settings.getByText('Scribble back and forth', { exact: false }).isVisible() &&
       await video.count() === 0 && requested.filter((url) => url === GUIDE_MEDIA_BASE + 'scribble-erase.webm').length === 2);
 
+    await list.getByRole('button', { name: 'Scribble to erase' }).waitFor();
+    await search.fill('folders and notebooks');
+    await list.getByRole('button', { name: 'Folders and notebooks' }).click();
+    await settings.getByText('The picture needs an internet connection', { exact: true }).waitFor();
+    check('an unreachable screenshot says so', await picture.count() === 0);
+
     unreachable = false;
-    for (const { id, media } of GUIDE_ENTRIES.filter(({ media }) => media && media !== 'scribble-erase.webm')) {
+    // (study sessions are Windows only: elsewhere the Guide does not list that topic)
+    const listed = GUIDE_ENTRIES.filter(({ id, media }) => media !== 'scribble-erase.webm' && (id !== 'study-capture' || process.platform === 'win32'));
+    for (const { id, media } of listed) {
       await ed((id) => window.__app.openGuide(id), id);
-      await win.waitForFunction(() => document.querySelector('.guide video')?.readyState >= 2, null, { timeout: 10000 });
-      check(id + ' has a playable guide clip',
-        requested.includes(GUIDE_MEDIA_BASE + media) && await video.evaluate((el) => el.duration >= 4.8 && el.duration < 8));
+      const detail = settings.locator(`.guide-detail[data-id="${id}"]`);
+      if (media.endsWith('.webm')) {
+        await win.waitForFunction(() => document.querySelector('.guide video')?.readyState >= 2, null, { timeout: 10000 });
+        check(id + ' has a playable guide clip',
+          requested.includes(GUIDE_MEDIA_BASE + media) && await video.evaluate((el) => el.duration >= 4.8 && el.duration < 8));
+      } else {
+        await detail.locator('img').waitFor();
+        check(id + ' has a guide screenshot', requested.includes(GUIDE_MEDIA_BASE + media) &&
+          await detail.locator('img').evaluate((el) => el.naturalWidth === 1280));
+      }
     }
 
     await settings.getByRole('button', { name: 'AI assistant', exact: true }).click();
@@ -79,8 +111,9 @@ const { GUIDE_ENTRIES, GUIDE_LABEL, GUIDE_MEDIA_BASE } = require('../../src/shar
     check('locked Pro topics show the Pro tag and a way to enter a key',
       await topic.locator('.pro-tag').isVisible() && await topic.getByRole('button', { name: 'Get StudyNotes Pro' }).isVisible());
     await topic.getByRole('button', { name: 'Get StudyNotes Pro' }).click();
-    const pro = win.getByRole('dialog', { name: 'StudyNotes Pro', exact: true });
-    check('the guide opens the Pro showcase', await pro.isVisible());
+    const pro = settings.locator('.pro-page');
+    check('the guide opens the Pro section in the same window', await pro.isVisible() && await win.getByRole('dialog').count() === 1 &&
+      await settings.locator('.settings-tab[data-key=pro]').evaluate((el) => el.classList.contains('active')));
     await pro.getByRole('button', { name: 'I have a key', exact: true }).click();
     check('I have a key opens About and focuses the key', await settings.getByLabel('StudyNotes Pro key')
       .evaluate((el) => el === document.activeElement));

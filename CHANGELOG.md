@@ -4,6 +4,16 @@
 
 - Speech to text and dictation run on a new engine: much faster, on the graphics card when there is one (otherwise on the processor), and no more repeated words when a sound repeats. The recommended model for Russian, German and English is Parakeet Ultra (about 740 MB); with a model that streams, the words show in a lighter colour while you speak, and the final text replaces them when you stop. Settings → Add-ons → Speech to text lists all models with accuracy grades for your languages, speed, size and licence – search, sort, download with progress, delete, or use a model file you already have; "Test model" and "Test microphone" try them out. Advanced: graphics card or processor, when to unload the model from memory, skip silence and leave out filler words. Speech models of the earlier test versions (Whisper) can be deleted there.
 
+- Settings window: bigger – it uses the screen, with a margin around it.
+
+- Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
+
+- StudyNotes Pro is now a page of the Settings window instead of a screen of its own, with a table that compares Free and Pro.
+
+- Guide: every topic about a feature now has a clip or a picture that shows where to find it, with a loading animation while it downloads.
+
+- Notes style (Settings → AI assistant and the chat settings): preset cards that show their colours, a tidier font and size list, paper previews and compact colour fields.
+
 - Chat: choose the assistant, model and reasoning effort right under the message box (for example "Sonnet 5.5 High"). Claude Code and Codex installed on the computer are found by themselves: the AI button appears and the assistant starts with one click, after a short note about what is sent where – no trip to Settings. The list shows only the models and levels your installed program reports, and your choice is remembered. An AI button you had switched off stays off.
 
 - Settings → Add-ons: an add-on's page no longer stays without its state line when it is opened before the state is known.
