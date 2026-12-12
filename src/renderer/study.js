@@ -16,7 +16,7 @@ function wishesField(app, value, label) {
   const ta = h('textarea', { class: 'ai-prompt', rows: 2, 'aria-label': label, placeholder: tr('For example: focus on the formulas and add exam questions at the end.') });
   ta.value = value || '';
   const insert = (text) => { const a = ta.selectionStart, b = ta.selectionEnd; const pre = ta.value.slice(0, a); const sep = pre && !/\s$/.test(pre) ? ' ' : ''; ta.value = pre + sep + text + ta.value.slice(b); ta.selectionStart = ta.selectionEnd = a + sep.length + text.length; };
-  const mic = micButton(app, { className: 'icon-btn study-mic', target: () => ({ insert }) });
+  const mic = micButton(app, { className: 'icon-btn study-mic', target: () => ({ insert, watch: ta }) });
   return { ta, el: h('label', { class: 'field' }, h('span', {}, label), h('div', { class: 'study-wish' }, ta, mic)) };
 }
 

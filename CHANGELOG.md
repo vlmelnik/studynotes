@@ -4,6 +4,8 @@
 
 - Speech to text and dictation run on a new engine: much faster, on the graphics card when there is one (otherwise on the processor), and no more repeated words when a sound repeats. The recommended model for Russian, German and English is Parakeet Ultra (about 740 MB); with a model that streams, the words show in a lighter colour while you speak, and the final text replaces them when you stop. Settings → Add-ons → Speech to text lists all models with accuracy grades for your languages, speed, size and licence – search, sort, download with progress, delete, or use a model file you already have; "Test model" and "Test microphone" try them out. Advanced: graphics card or processor, when to unload the model from memory, skip silence and leave out filler words. Speech models of the earlier test versions (Whisper) can be deleted there.
 
+- Dictation in chat and notes now shows the recording time and microphone level. Tap Ctrl+Shift+D to start or finish, hold it to talk, or press Esc to discard. Send in chat finishes dictation and sends the message once.
+
 - Settings → AI assistant now lists Claude Code, Codex, Antigravity and local models. Check versions and accounts, refresh the same models as in chat, or switch off an assistant. Sign-in through the installed command-line apps is in beta.
 
 - Settings window: bigger – it uses the screen, with a margin around it.

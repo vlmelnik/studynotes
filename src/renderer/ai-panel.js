@@ -11,8 +11,9 @@ import { uid } from './tools.js';
 import { escHtml } from '../shared/util.js';
 import { notesStyleEditor } from './notes-style.js';
 import { speechSettings, transcribe, transcriptionJob } from './speech.js';
-import { micButton } from './dictation.js';
+import { micButton, dictation } from './dictation.js';
 import { providerIcon } from './provider-icons.js';
+import pillMod from '../shared/dictation-pill.js';
 import { chatSelection, effortLabel, providerOn } from '../shared/chat-models.js';
 
 // the assistants the chat can run, and what goes where with each of them
@@ -110,7 +111,7 @@ export class AiPanel {
 
   toggle() { if (this.el) this.close(); else this.open(); }
 
-  close() { if (this.el) { this.el.remove(); this.el = null; this.editor.el.classList.remove('ai-open'); this.editor.viewer.scheduleUpdate(); } }
+  close() { if (this.dictating) dictation.stop({ discard: true }); if (this.el) { this.el.remove(); this.el = null; this.editor.el.classList.remove('ai-open'); this.editor.viewer.scheduleUpdate(); } }
 
   // Claude Code (the user's subscription) needs no provider or model here
   ready() {
@@ -133,6 +134,7 @@ export class AiPanel {
   }
 
   useAssistant(engine) {
+    this.sendLatch?.cancel();
     const cfg = this.settings.ai ||= {};
     const ok = [...new Set([...this.confirmed(), engine])];
     Object.assign(cfg, { enabled: true, buttonOff: false, via: 'claudecode', engine, chatOk: ok });
@@ -246,6 +248,7 @@ export class AiPanel {
   }
 
   showChatView(view) {
+    if (this.dictating) dictation.stop({ discard: true });
     this.chatView = view;
     const body = this.chatBody;
     if (!body) return;
@@ -281,7 +284,7 @@ export class AiPanel {
       rows: 2,
       placeholder: tr(`Message ${this.engineName}…`),
       'aria-label': tr('Message Claude'),
-      oninput: () => this.syncComposer(),
+      oninput: () => { this.sendLatch.cancel(); this.syncComposer(); },
       onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.sendChat(); } },
       onpaste: (e) => {
         const f = e.clipboardData && e.clipboardData.files;
@@ -296,20 +299,44 @@ export class AiPanel {
     const attach = h('button', { type: 'button', class: 'icon-btn chat-attach', title: 'Attach files', 'aria-label': 'Attach files', html: icon('plus', 18), onclick: () => picker.click() });
     // the words still being spoken: a line of their own, never part of the message
     this.liveLine = h('div', { class: 'chat-live', 'aria-hidden': 'true', hidden: true });
-    const mic = micButton(this.editor.app, { className: 'icon-btn chat-mic', target: () => ({
+    // while it records, the bottom row is the recording pill (and Send); Send finishes the
+    // recording first, puts the text in the box and then sends, once
+    this.sendLatch = pillMod.createSendLatch();
+    const mic = this.micBtn = micButton(this.editor.app, { className: 'icon-btn chat-mic', shortcut: true, target: () => ({
+      owner: this,
+      watch: composer,
       provisional: (text) => { this.liveLine.textContent = text; this.liveLine.hidden = !text; },
       insert: (text) => {
         const v = this.input.value;
+        if (this.queuedSend?.draft !== v) this.sendLatch.cancel();
         this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
         this.syncComposer();
         this.input.scrollTop = this.input.scrollHeight;
+      },
+      mountPill: (el) => {
+        this.sendBtn.before(el);
+        composer.classList.add('dictating');
+        this.updateSendBtn();
+        return () => { composer.classList.remove('dictating'); this.updateSendBtn(); };
+      },
+      onEnd: ({ discarded, text }) => {
+        const queued = this.queuedSend;
+        this.queuedSend = null;
+        const { model, effort } = this.choice(this.engine);
+        if (discarded || !queued || !composer.isConnected || this.editor.app.active !== this.editor ||
+            this.chatView !== 'chat' || queued.chat !== this.chat || queued.engine !== this.engine ||
+            queued.model !== model || queued.effort !== effort || (!text && queued.draft !== this.input.value)) {
+          this.sendLatch.cancel();
+          return;
+        }
+        if (this.sendLatch.settle(!!this.input.value.trim())) this.sendChat();
       },
     }) });
     this.pickerBtn = h('button', { type: 'button', class: 'chat-model', title: tr('Assistant, model and effort'), 'aria-label': tr('Assistant, model and effort'), 'aria-haspopup': 'menu', 'aria-expanded': 'false',
       onclick: () => { if (this.menu?.isConnected) closeMenu(); else this.openPicker(); } });
     this.consentBox = h('div', { class: 'chat-consent', hidden: true });
-    const composer = h('div', { class: 'chat-composer' }, picker, this.consentBox, this.fileChips, this.liveLine, this.input,
-      h('div', { class: 'chat-composer-row' }, attach, mic, this.pickerBtn, this.sendBtn));
+    const row = h('div', { class: 'chat-composer-row' }, attach, mic, this.pickerBtn, this.sendBtn);
+    const composer = h('div', { class: 'chat-composer' }, picker, this.consentBox, this.fileChips, this.liveLine, this.input, row);
     composer.addEventListener('click', (e) => {
       if (!e.target.closest('button, input, textarea, .chat-file')) this.input.focus();
     });
@@ -349,6 +376,7 @@ export class AiPanel {
   }
 
   save(engine, model, effort) {
+    this.sendLatch.cancel();
     const k = ASSISTANTS[engine].key;
     Object.assign(this.settings.ai, { [k + 'Model']: model, [k + 'Effort']: effort });
     this.editor.app.saveSettings();
@@ -466,7 +494,7 @@ export class AiPanel {
       this.sendBtn.title = tr('Stop');
       this.sendBtn.setAttribute('aria-label', tr('Stop'));
     } else {
-      const canSend = !!(this.input && this.input.value.trim()) || !!(this.files && this.files.length);
+      const canSend = !!(this.input && this.input.value.trim()) || !!(this.files && this.files.length) || this.dictating; // (Send ends a recording)
       this.sendBtn.classList.remove('stop');
       this.sendBtn.disabled = !canSend;
       this.sendBtn.innerHTML = icon('arrowUp', 16);
@@ -615,9 +643,20 @@ export class AiPanel {
       + (mine ? `\n[The user's standing instructions: ${mine}]` : '');
   }
 
+  // a dictation into this chat is running
+  get dictating() { return dictation.ownedBy(this); }
+
   async sendChat() {
     if (!this.isChat || !this.ready()) return;
     const engine = this.engine;
+    // still recording: finish it first; the text goes into the box and the message is sent from there
+    if (this.dictating) {
+      if (!this.running && this.sendLatch.ask()) {
+        this.queuedSend = { draft: this.input.value, chat: this.chat, engine, ...this.choice(engine) };
+        if (dictation.on) dictation.stop();
+      }
+      return;
+    }
     const text = this.input.value.trim();
     if (this.files.some((f) => f.busy != null)) { toast(tr('Wait until the recording is transcribed.')); return; }
     const files = this.files.slice();

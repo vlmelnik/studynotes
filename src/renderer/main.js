@@ -27,6 +27,7 @@ import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
+import { installDictationKeys } from './dictation-keys.js';
 import { providerCards } from './provider-settings.js';
 import { ASSISTANTS } from './ai-panel.js';
 import { migrateAiButton, providerOn, selectSource } from '../shared/chat-models.js';
@@ -278,6 +279,7 @@ class App {
     await this.library.load('');
 
     window.addEventListener('keydown', (e) => this.onKey(e));
+    installDictationKeys(this);
     // a chat text selection must not keep Ctrl+C / Ctrl+A once the user works on the page again
     window.addEventListener('pointerdown', (e) => {
       const s = window.getSelection && window.getSelection();

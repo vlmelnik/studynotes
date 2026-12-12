@@ -731,7 +731,11 @@ const words = {
   'Dictation stops after 5 minutes; the text is being inserted.': 'Диктовка останавливается через 5 минут; текст вставляется.',
   'Other models…': 'Другие модели…',
   'downloaded once from Hugging Face, then dictation works offline.': 'скачивается один раз с Hugging Face, дальше диктовка работает офлайн.',
-  'Listening… click the microphone again to stop.': 'Слушаю… нажмите микрофон ещё раз, чтобы остановить.',
+  // the recording pill and its key
+  'Recording': 'Идёт запись', 'Recording time': 'Время записи', 'Making the text…': 'Готовлю текст…',
+  'Cancel (Esc)': 'Отмена (Esc)', 'Cancel dictation': 'Отменить диктовку',
+  'Insert the text': 'Вставить текст', 'Finish and insert the text': 'Закончить и вставить текст',
+  'Dictate (tap to start and stop, hold to talk)': 'Диктовать (нажать – начать и закончить, удерживать – говорить)',
   'Dictate (speech to text)': 'Диктовать (речь в текст)',
   'Dictate': 'Диктовать',
   // speech to text (transcribe.cpp models, settings, dictation)
