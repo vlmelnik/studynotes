@@ -1,0 +1,20 @@
+{
+  "name": "studynotes-android-ink-spike",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Measures pen input and PDF rendering in the Android WebView before StudyNotes 2.0 (plan phase 5b).",
+  "scripts": {
+    "build": "node build.js",
+    "android": "npx cap add android && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/core": "8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2",
+    "esbuild": "0.28.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.4.299"
+  }
+}
