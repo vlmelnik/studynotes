@@ -3,9 +3,9 @@
 // undone and exported – never holds them. The copy follows the box: when the
 // caret moves or the text, the style or the box changes, it is drawn again;
 // while an input method is composing it is taken away.
-import live from '../shared/live-dictation.js';
+import speech from '../shared/speech-models.js';
 
-const { joinSpoken } = live;
+const { joinSpoken } = speech;
 
 const shown = new WeakMap(); // box → { text, frame, stop, redraw }
 // boxes an input method is composing in; kept apart from the words shown,
