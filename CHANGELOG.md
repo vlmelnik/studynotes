@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speech to text and dictation run on a new engine: much faster, on the graphics card when there is one (otherwise on the processor), and no more repeated words when a sound repeats. The recommended model for Russian, German and English is Parakeet Ultra (about 740 MB); with a model that streams, the words show in a lighter colour while you speak, and the final text replaces them when you stop. Settings → Add-ons → Speech to text lists all models with accuracy grades for your languages, speed, size and licence – search, sort, download with progress, delete, or use a model file you already have; "Test model" and "Test microphone" try them out. Advanced: graphics card or processor, when to unload the model from memory, skip silence and leave out filler words. Speech models of the earlier test versions (Whisper) can be deleted there.
+
 - Settings window: bigger – it uses the screen, with a margin around it.
 
 - Keyboard shortcuts: a new page with a search field and commands grouped into sections, each with its keys on the right. Click the keys and press the new combination; Esc cancels. If the combination is taken, you see which command has it. A changed shortcut gets a small button that restores the default.
@@ -20,8 +22,6 @@
 
 - Bullets: Enter on a bulleted line of an older box without formatting continues the list again after a plain line was split with Enter.
 
-- Dictation (Pro): with the AI assistant set up with Claude Code, each dictated phrase in a text box is corrected a moment after it appears – misheard words, punctuation and capitals, using the nearby text of the page; nothing is added or translated. You can keep typing; Ctrl+Z brings the spoken words back. The phrase and the nearby page text are sent to Claude; Settings → Add-ons → Speech to text turns it off.
-
 - Text bar: the size arrows keep working when the text grows (the bar used to slide away from the pointer after the first click).
 
 - Bullets work like in a word processor: Enter in a bulleted paragraph starts the next one with a bullet, Enter on an empty bullet ends the list, and Backspace right after a bullet removes it. The list button puts one bullet per paragraph (not per line break) and, with words selected, only on the selected paragraphs.
@@ -29,14 +29,6 @@
 - Text boxes and table cells without formatting: an empty line typed with Enter is stored as one empty line (it used to count twice in the saved text).
 
 - PDF export: formulas are typeset in the PDF as on screen (no LaTeX source in the page), and selecting or copying a formula in the PDF gives its LaTeX; PDF search finds it too.
-
-- Dictation, text while speaking: the lighter words follow the caret and formatting changes, the caret stays visible, they step aside while an input method is composing, they also show in the AI chat message box (never sent), and a new text box that is dropped when you click away before the first phrase is put back instead of losing the text.
-
-- Dictation: text appears in the text box while you are still speaking, in a lighter colour, and is replaced by the final words at each pause. On a computer too slow for this it arrives phrase by phrase as before; "Show text while speaking" turns it off. Undo takes back one phrase at a time.
-
-- Dictation: with the automatic language, each phrase now arrives faster (about a third less time with the Base and Small models) with the same text, and the notebook's headings, bold words and table headings help to spell names and course terms.
-
-- Dictation: quiet speech is no longer thrown away, a phrase ends at a pause of about 1.2 s (so sentences stay whole), and the language is found automatically among Russian, German and English (or pick one in the microphone settings) instead of defaulting to English.
 
 - Web build: Google Drive sync with the same Drive folders as the desktop, when the build has a Google web client id (see docs/web-sync.md). Sign-in uses Google Identity Services; tokens stay in memory.
 
@@ -49,7 +41,6 @@
 - StudyNotes Pro (groundwork): Settings → General has a field for a Pro key; keys are checked on this PC, without the internet. The AI assistant (chat, "Claude writes the notes", the Claude app connection) is part of Pro in release builds; test builds always have everything.
 - Text bar: a compact size stepper (− 14 +; right-click the number for the common sizes). Menus from the floating bars are dark like them and open below the bar. The font list has groups, a search field and a tick on the current font. Your own fonts: "+ Add a font…" (.ttf / .otf) – they are kept in the library and embedded in the PDF export.
 - Keyboard shortcuts: Ctrl+Space toggles live handwriting to text. Reassign or reset the study session, PDF window, AI assistant, handwriting, and tool keys in Settings → General. StudyNotes-specific shortcuts have a badge, and used combinations are refused.
-- Speech to text: choose between five local Whisper models – Base (~80 MB), Small (~250 MB), Medium (~990 MB), Large v3 Turbo (~1.1 GB, strongest multilingual for Russian, German, English and more) and Distil Small (~175 MB, fast, English only) – with download sizes shown in Settings and one-click removal of downloaded models to free space.
 - Handwriting becomes text: a scribble, a zigzag or a box stays ink (it used to come back as loose letters like "a . ly d e"); at the start of a page look-alike capitals (КТО / KTO) follow the app language. The text caret is light on dark paper. Chat settings show the models of the engine in use (Gemini: the models of your plan).
 - Formulas: while a text box is edited, one click into a formula puts the caret right there – delete, type, change a subscript; the formula keeps its form (Enter keeps the change, Esc drops it, one Ctrl+Z undoes it). A double-click still opens the LaTeX source.
 - Chat: Gemini as a third engine, through your own Antigravity CLI and Google plan. Commands and changes to files are refused; reading files and web search cannot be switched off in Antigravity (Settings says so).
@@ -75,7 +66,7 @@
 
 **Dictation, stickers, handwriting**
 - Handwriting becomes text, live (⋯ menu or Ctrl+Space, off by default): write anywhere and as big as you like; after a short pause the words move into the text line on the ruled paper, in the notes style. One Ctrl+Z brings the ink back.
-- A microphone in the toolbar and in the AI chat: talk, and the text appears phrase by phrase (Whisper on this computer, with punctuation). The first click asks for the language and the model.
+- A microphone in the toolbar and in the AI chat: talk, and the text appears in the text box or the message (speech to text on this computer, with punctuation). The first click downloads the model.
 - Telegram stickers: a sticker button on the bar opens a panel like Telegram's – recently used stickers, every pack, and a strip of pack icons to jump between them (the wheel scrolls it sideways); "+" adds a pack by its link, right-click removes one. Packs are kept on this computer.
 - What you insert last (sticker, picture, text) lies on top of what was there.
 - Claude never writes notes on a title page (cover).
@@ -91,7 +82,7 @@
 - "Dark pages" is one switch in the More menu, like Dark mode.
 
 **Chat with Claude in StudyNotes**
-- Recordings in the chat (lectures, voice notes): the new add-on "Speech to text" turns them into text on this computer with Whisper (model downloaded once, about 80 or 250 MB; offline after that), and Claude works with the transcript.
+- Recordings in the chat (lectures, voice notes): the new add-on "Speech to text" turns them into text on this computer (model downloaded once; offline after that), and Claude works with the transcript.
 - Attach pictures, PDFs and text files to a chat message (paper clip, drag and drop, Ctrl+V). Claude sees them and can put an attached picture into your notes.
 - Chat history: all chats are saved on this computer; open an old one to continue it, or delete it.
 - Chat settings: model, your own standing instructions for Claude, and a notes style for this notebook only. Answers show bold text and lists.

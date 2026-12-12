@@ -14,22 +14,23 @@
     "test": "node --test \"test/unit/**/*.test.js\"",
     "test:web": "node test/e2e/web-smoke.js",
     "test:e2e:smoke": "node test/e2e/smoke.js",
-    "test:e2e": "node test/e2e/smoke.js && node test/e2e/capabilities.js && node test/e2e/run.js && node test/e2e/v11.js && node test/e2e/v12.js && node test/e2e/v13.js && node test/e2e/v14.js && node test/e2e/v15.js && node test/e2e/v16.js && node test/e2e/v161.js && node test/e2e/v17.js && node test/e2e/v17b.js && node test/e2e/scan-layout.js && node test/e2e/soak.js && node test/e2e/layout-narrow.js && node test/e2e/touch.js && node test/e2e/extensions-host.js && node test/e2e/extensions-host-v2.js && node test/e2e/mcp.js && node test/e2e/ai.js && node test/e2e/claude-chat.js && node test/e2e/chat-picker.js && node test/e2e/write-notes.js && node test/e2e/dictation.js && node test/e2e/dictation-fix.js && node test/e2e/stickers.js && node test/e2e/live-ink.js && node test/e2e/shortcuts.js && node test/e2e/reader.js && node test/e2e/study.js && node test/e2e/v19.js && node test/e2e/select-flicker.js && node test/e2e/app-update.js && node test/e2e/extensions/formula-inplace.js && node test/e2e/extensions/formula-export.js && node test/e2e/fonts.js && node test/e2e/big-notebook-export.js && node test/e2e/contents.js && node test/e2e/pro.js && node test/e2e/guide.js && node test/e2e/agreement.js && node test/e2e/ui-feedback.js && node test/e2e/text-size-bullets.js",
+    "test:e2e": "node test/e2e/smoke.js && node test/e2e/capabilities.js && node test/e2e/run.js && node test/e2e/v11.js && node test/e2e/v12.js && node test/e2e/v13.js && node test/e2e/v14.js && node test/e2e/v15.js && node test/e2e/v16.js && node test/e2e/v161.js && node test/e2e/v17.js && node test/e2e/v17b.js && node test/e2e/scan-layout.js && node test/e2e/soak.js && node test/e2e/layout-narrow.js && node test/e2e/touch.js && node test/e2e/extensions-host.js && node test/e2e/extensions-host-v2.js && node test/e2e/mcp.js && node test/e2e/ai.js && node test/e2e/claude-chat.js && node test/e2e/chat-picker.js && node test/e2e/write-notes.js && node test/e2e/dictation.js && node test/e2e/stickers.js && node test/e2e/live-ink.js && node test/e2e/shortcuts.js && node test/e2e/reader.js && node test/e2e/study.js && node test/e2e/v19.js && node test/e2e/select-flicker.js && node test/e2e/app-update.js && node test/e2e/extensions/formula-inplace.js && node test/e2e/extensions/formula-export.js && node test/e2e/fonts.js && node test/e2e/big-notebook-export.js && node test/e2e/contents.js && node test/e2e/pro.js && node test/e2e/guide.js && node test/e2e/agreement.js && node test/e2e/ui-feedback.js && node test/e2e/text-size-bullets.js",
     "test:ocr": "node test/e2e/ocr-bench.js",
     "test:all": "npm test && npm run build && npm run test:e2e",
     "dist:win": "node scripts/build.js --minify && electron-builder --win",
     "graph": "graphify update . && graphify cluster-only . --no-label"
   },
   "dependencies": {
-    "@huggingface/transformers": "4.3.2",
     "@pdf-lib/fontkit": "^1.1.1",
     "katex": "^0.16.47",
+    "koffi": "3.3.6",
     "mathlive": "^0.111.4",
     "nspell": "^2.1.5",
     "onnxruntime-node": "^1.30.0",
     "pdf-lib": "^1.17.1",
     "perfect-freehand": "^1.2.3",
     "tesseract.js": "^7.0.0",
+    "transcribe-cpp": "0.4.1",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1"
   },
@@ -63,8 +64,7 @@
       "src/**/*",
       "dist/**/*",
       "!dist/**/*.map",
-      "assets/**/*",
-      "!assets/models/silero_vad.onnx"
+      "assets/**/*"
     ],
     "win": {
       "target": [
@@ -89,7 +89,6 @@
         "dist/**/*",
         "!dist/**/*.map",
         "assets/**/*",
-        "!assets/models/silero_vad.onnx",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/linux/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**",
@@ -97,11 +96,7 @@
         "!node_modules/tesseract.js/dist/**",
         "!node_modules/tesseract.js-core/*-lstm.{js,wasm}",
         "!node_modules/onnxruntime-web/**",
-        "!node_modules/@huggingface/transformers/dist/transformers.{js,min.js,web.js,web.min.js}",
-        "!node_modules/@huggingface/transformers/dist/*.mjs",
-        "!node_modules/@huggingface/transformers/dist/*.map",
-        "!node_modules/@huggingface/transformers/src/**",
-        "!node_modules/@huggingface/transformers/types/**"
+        "!node_modules/koffi/doc/**"
       ]
     },
     "nsis": {
@@ -118,8 +113,8 @@
       "node_modules/onnxruntime-node/bin/**",
       "assets/models/**",
       "assets/ocr/**",
-      "node_modules/sharp/**",
-      "node_modules/@img/**"
+      "node_modules/@transcribe-cpp/**",
+      "node_modules/@koromix/**"
     ],
     "linux": {
       "files": [
@@ -128,7 +123,6 @@
         "dist/**/*",
         "!dist/**/*.map",
         "assets/**/*",
-        "!assets/models/silero_vad.onnx",
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/win32/**",
         "!node_modules/onnxruntime-node/bin/napi-v*/linux/arm64/**",
@@ -136,11 +130,7 @@
         "!node_modules/tesseract.js/dist/**",
         "!node_modules/tesseract.js-core/*-lstm.{js,wasm}",
         "!node_modules/onnxruntime-web/**",
-        "!node_modules/@huggingface/transformers/dist/transformers.{js,min.js,web.js,web.min.js}",
-        "!node_modules/@huggingface/transformers/dist/*.mjs",
-        "!node_modules/@huggingface/transformers/dist/*.map",
-        "!node_modules/@huggingface/transformers/src/**",
-        "!node_modules/@huggingface/transformers/types/**"
+        "!node_modules/koffi/doc/**"
       ]
     },
     "fileAssociations": [

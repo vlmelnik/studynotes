@@ -12,8 +12,7 @@ import { setLang, t as tr } from './i18n.js';
 import { extensions } from './extensions.js';
 import { McpTools } from './mcp.js';
 import { notesStyleEditor } from './notes-style.js';
-import { speechSettings, withProgress } from './speech.js';
-import { formatModelSize, formatApproxSize, LANGUAGE_NAMES, languageChoice } from '../shared/speech-models.js';
+import { speechPanel } from './speech-settings.js';
 import { bootSub } from './subwindow.js';
 import { ReaderDock } from './reader-dock.js';
 import { reviewStudy, studyPaused, startStudy } from './study.js';
@@ -27,7 +26,6 @@ import { GUIDE_LABEL } from '../shared/guide.js';
 import { guideView } from './guide.js';
 import { answerColor } from '../shared/pdf-worksheet.js';
 import { dictation } from './dictation.js';
-import fixMod from '../shared/dictation-fix.js';
 import { migrateAiButton } from '../shared/chat-models.js';
 
 class App {
@@ -793,7 +791,6 @@ class App {
     const built = new Map();
     const nav = h('nav', { class: 'settings-nav' });
     let hasPro = this.hasPro();
-    let claude = fixMod.claudeAssistant(this.settings);
     let guide;
     let current;
     const openPro = () => this.openPro();
@@ -810,8 +807,6 @@ class App {
         built.delete('addons');
         hasPro = this.hasPro();
       }
-      // the dictation card says whether its AI correction can run
-      if (fixMod.claudeAssistant(this.settings) !== claude) { built.delete('addons'); claude = !claude; }
       // (the Pro section has its own headline)
       if (!built.has(sec[0])) built.set(sec[0], h('div', { class: `settings-section section-${sec[0]}` },
         sec[0] === 'pro' ? null : h('h2', { class: 'settings-h' }, sec[1]), ...sec[3]().filter(Boolean)));
@@ -1093,100 +1088,16 @@ class App {
       return tile;
     };
 
-    // speech to text (Whisper on this computer) for recordings in the chat
-    const sp = s.speech = speechSettings(s);
-    const spState = h('small', { class: 'addon-state' }, '');
-    const spLine = h('small', { class: 'hint wrap' }, '');
-    const spLangNote = h('small', { class: 'hint wrap', hidden: true }, 'This model only supports English.');
-    const spModel = dropdown('Speech model', [], '', (v) => { sp.model = v; this.saveSettings(); spRefresh(); });
-    const spLang = dropdown('Language of the recordings', [], '', (v) => { sp.fixedLanguage = v; if (v !== 'auto') sp.language = v; this.saveSettings(); });
-    const spLive = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sp.live !== false, onchange: (e) => { sp.live = e.target.checked; this.saveSettings(); } }),
-      h('span', {}, 'Show text while speaking', h('small', {}, 'Dictated words appear in the text box as you talk and are corrected at each pause.')));
-    // AI correction of dictated phrases: only with the assistant on Claude Code (desktop)
-    const canFix = fixMod.claudeAssistant(s);
-    const spFix = ['web', 'android'].includes(this.info.platform) ? null
-      : h('label', { class: 'check sp-fix' }, h('input', { type: 'checkbox', checked: canFix && sp.aiFix !== false, disabled: !canFix, onchange: (e) => { sp.aiFix = e.target.checked; this.saveSettings(); } }),
-        h('span', {}, 'Correct dictated text with AI', h('small', {}, canFix
-          ? 'Each phrase and the nearby text of the page are sent to Claude through your Claude Code.'
-          : 'Needs the AI assistant set up with Claude Code (Settings → AI assistant).')));
-    const spBtn = h('button', { class: 'btn small', hidden: true }, 'Download the model');
-    const spDel = h('button', { class: 'btn ghost small', hidden: true }, 'Delete the model');
-    const spOthers = h('div', { class: 'sp-others', hidden: true });
-    let spInfo = null;
-    let spSeq = 0;
-    const spRefresh = async () => {
-      const seq = ++spSeq;
-      const modelKey = sp.model;
-      const meta = spInfo && spInfo.details && spInfo.details[modelKey];
-      const englishOnly = !!(meta && meta.multilingual === false);
-      spLang.disabled = englishOnly;
-      spLangNote.hidden = !englishOnly;
-      const st = await window.api.speechStatus(modelKey).catch(() => null);
-      if (seq !== spSeq) return;
-      const ok = !!(st && st.downloaded);
-      const hasFiles = !!(st && st.size > 0);
-      spState.textContent = ok ? 'On this computer · offline' : 'Model not downloaded yet';
-      spLine.textContent = ok
-        ? `${formatModelSize(st.size)} in the StudyNotes data folder.`
-        : (meta ? `About ${formatApproxSize(meta.sizeMB)} download from Hugging Face; after that everything stays on this computer.` : 'Downloaded once from Hugging Face, then everything stays on this computer.');
-      spBtn.hidden = ok || !this.hasPro(); spDel.hidden = !ok && !hasFiles;
-      if (spInfo) {
-        const keys = Object.keys(spInfo.models).filter((k) => k !== modelKey);
-        const statuses = await Promise.all(keys.map(async (k) => [k, await window.api.speechStatus(k).catch(() => null)]));
-        if (seq !== spSeq) return;
-        const otherDownloaded = statuses.filter(([, x]) => x && (x.downloaded || x.size > 0));
-        if (otherDownloaded.length) {
-          spOthers.replaceChildren(
-            h('small', { class: 'hint' }, 'Other downloaded models'),
-            ...otherDownloaded.map(([k, x]) => {
-              const m = spInfo.details && spInfo.details[k];
-              const name = (m && m.name) || k;
-              const del = h('button', { class: 'btn ghost small', onclick: async () => { del.disabled = true; await window.api.speechRemove(k).catch(() => {}); spRefresh(); } }, 'Remove');
-              return h('div', { class: 'row sp-other-row' }, h('span', { class: 'sp-other-name no-i18n' }, name), h('small', { class: 'hint' }, formatModelSize(x.size)), del);
-            }),
-          );
-          spOthers.hidden = false;
-        } else {
-          spOthers.replaceChildren();
-          spOthers.hidden = true;
-        }
-      }
-    };
-    spBtn.onclick = async () => {
-      if (!this.needPro('dictation')) return;
-      const key = sp.model;
-      spBtn.disabled = true;
-      try {
-        await withProgress((id) => window.api.speechDownload(key, id), (f) => { if (sp.model === key) spLine.textContent = `Downloading… ${Math.round(f * 100)}%`; });
-      } catch (err) { toast(errorText(err), { error: true }); }
-      spBtn.disabled = false;
-      spRefresh();
-    };
-    spDel.onclick = async () => {
-      spDel.disabled = true;
-      try { await window.api.speechRemove(sp.model).catch(() => {}); } finally { spDel.disabled = false; }
-      spRefresh();
-    };
-    window.api.speechInfo().then((info) => {
-      spInfo = info;
-      if (!info.models[sp.model]) sp.model = 'base';
-      spModel.setOptions(Object.entries(info.models), sp.model);
-      spLang.setOptions([['auto', 'Automatic'], ...info.languages.map((l) => [l, LANGUAGE_NAMES[l] || l])], languageChoice(s));
-      spRefresh();
-    }, () => {});
+    // speech to text on this computer (transcribe.cpp): dictation and recordings in the chat
+    const spPanel = speechPanel(this);
 
     list = h('div', { class: 'addon-grid' },
       card({
         id: 'dictation', icon: 'mic',
         lockedSettings: true,
-        about: 'Recordings attached in the AI chat (lectures, voice notes; mp3, m4a, wav, ogg) become text on this computer with Whisper, and Claude works with the transcript. The model is downloaded once; nothing is sent anywhere.',
-        state: spState, on: !!sp.enabled, setOn: (v) => { sp.enabled = v; this.saveSettings(); },
-        settings: [
-          h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), spModel),
-          h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), spLang),
-          spLangNote, spLive, spFix,
-          h('div', { class: 'row wrap' }, spBtn, spDel), spLine, spOthers,
-        ],
+        about: 'Speak instead of typing: press the microphone in a text box or the AI chat, and recordings attached in the chat (lectures, voice notes) become text. Runs on this computer, on the graphics card when there is one; the model is downloaded once and nothing is sent anywhere.',
+        state: spPanel.state, on: spPanel.enabled(), setOn: (v) => spPanel.setEnabled(v),
+        settings: spPanel.settings,
       }),
       card({
         id: 'editableScans', icon: 'scanText',
