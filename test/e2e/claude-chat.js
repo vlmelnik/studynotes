@@ -25,7 +25,7 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   const claude = fake('fake-claude'), codex = fake('fake-codex');
   const pdf = path.join(tmp, 'Practice worksheet.pdf');
   fs.writeFileSync(pdf, await worksheetPdf());
-  const { app, win, ed } = await launch({ tmp, env: { STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_CLAUDE_BIN: claude, STUDYNOTES_CODEX_BIN: codex, STUDYNOTES_SPEECH_FAKE: '1' } });
+  const { app, win, ed } = await launch({ tmp, env: { STUDYNOTES_MCP_PIPE: pipe, STUDYNOTES_CLAUDE_BIN: claude, STUDYNOTES_CODEX_BIN: codex, STUDYNOTES_SPEECH_FAKE: '1', STUDYNOTES_SPEECH_FAKE_MODELS: 'handy-computer/parakeet-ultra-gguf' } });
   await win.waitForFunction(() => window.__app && document.querySelector('.library'));
   const rel = await ed(async (f) => (await window.api.importFiles('', [f]))[0], pdf);
   await ed((r) => window.__app.openNotebook(r), rel);
@@ -289,30 +289,25 @@ const { worksheetPdf } = require('../fixtures/worksheet');
   check('Add-ons: "Speech to text" is there and off', await spCard.isVisible() && !(await spCard.getByRole('switch').isChecked()));
   await spCard.getByRole('switch').press('Space');
   await spCard.click();
-  await win.getByRole('button', { name: 'Speech model', exact: true }).click();
-  await win.getByRole('menuitemradio').first().waitFor(); // (count() does not wait)
-  const modelCount = await win.getByRole('menuitemradio').count();
-  await win.keyboard.press('Escape'); // (the open list can cover the next dropdown)
-  await win.getByRole('button', { name: 'Language of the recordings', exact: true }).click();
-  const selectedLanguage = await win.getByRole('menuitemradio', { checked: true }).getAttribute('data-value');
-  // the state of the model is asked of the main process: it arrives after the page
+  // the model already on this computer is the one in use; the state is asked of the main process
+  const ultra = win.locator('.sp-model[data-model="handy-computer/parakeet-ultra-gguf"]');
+  await ultra.locator('button', { hasText: 'Selected' }).waitFor({ timeout: 10000 });
   await win.locator('.addon-state', { hasText: /offline/ }).first().waitFor({ timeout: 10000 }).catch(() => {});
   const state = await win.locator('.addon-state').first().textContent();
-  console.log('DEBUG', JSON.stringify(await win.evaluate(async () => ({ states: [...document.querySelectorAll('.addon')].map((c) => [c.querySelector('.addon-title b')?.textContent, c.querySelector('.addon-state')?.textContent, c.isConnected]).slice(0, 4), n: document.querySelectorAll('.addon-grid').length, line: document.querySelector('.addon .addon-settings')?.innerText, status: await window.api.speechStatus(window.__app.settings.speech.model).catch((e) => String(e)), speech: window.__app.settings.speech }))));
-  check('its page: model, language (automatic), the model on this computer',
-    modelCount === 5 && selectedLanguage === 'auto' && /offline/.test(state), JSON.stringify({ modelCount, selectedLanguage, state }));
-  await chooseDropdown(win, win.getByRole('button', { name: 'Language of the recordings', exact: true }), 'german');
+  const langButton = win.getByRole('button', { name: 'Language', exact: true });
+  check('its page: the model on this computer in use, language "Auto"', /Parakeet Ultra.*offline/.test(state) && /Auto/.test(await langButton.textContent()), state);
+  await chooseDropdown(win, langButton, 'de');
   await win.getByRole('button', { name: 'Done', exact: true }).click();
+  await ed(() => window.__app.saveSettings.flush());
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
   await win.waitForFunction(() => { const c = document.querySelector('.chat-files .chat-file'); return c && /transcript/.test(c.textContent) && !c.querySelector('.chat-file-busy'); }, null, { timeout: 20000 });
   await win.locator('.chat-input').fill('transcript test');
   await win.locator('.chat-input').press('Enter');
   await win.waitForFunction(() => document.querySelectorAll('.chat-msg.assistant').length === 1 && !document.querySelector('.chat-msg.assistant .ai-wait'), null, { timeout: 20000 });
   const tx = await win.locator('.chat-msg.assistant').last().textContent();
-  check('the recording is decoded (16 kHz) and transcribed in German, Claude gets the transcript', /fake transcript: 2\.5 s, german, base/.test(tx), tx);
+  check('the recording is decoded (16 kHz) and transcribed in German, Claude gets the transcript', /\(de, made on this computer\).*fake transcript 2\.5 s de CPU\./.test(tx), tx);
 
-  // "Automatic": the header names the language that was used. An older stored
-  // language that was only the silent default of a German app is automatic too.
+  // "Auto": the model finds the language; the header names none
   const attach = async () => {
     const answers = await win.locator('.chat-msg.assistant').count();
     await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
@@ -322,14 +317,9 @@ const { worksheetPdf } = require('../fixtures/worksheet');
     await win.waitForFunction((n) => document.querySelectorAll('.chat-msg.assistant').length === n + 1 && !document.querySelector('.chat-msg.assistant .ai-wait'), answers, { timeout: 20000 });
     return win.locator('.chat-msg.assistant').last().textContent();
   };
-  const before = await ed(() => ({ lang: window.__app.settings.lang, speech: { ...window.__app.settings.speech } }));
-  await ed(() => { window.__app.settings.speech.fixedLanguage = 'auto'; });
+  await ed(() => { window.__app.settings.speech.language = 'auto'; return window.__app.saveSettings.flush(); });
   const auto = await attach();
-  check('"Automatic": the transcript header names the detected language', /\(russian, made on this computer\)/.test(auto) && !/undefined/.test(auto), auto);
-  await ed(() => { const s = window.__app.settings; s.lang = 'de'; delete s.speech.fixedLanguage; s.speech.language = 'german'; });
-  const legacy = await attach();
-  check('the silent default of an older version counts as "Automatic" for recordings', /\(russian, made on this computer\).*fake transcript: 2\.5 s, russian, base/.test(legacy), legacy);
-  await ed((b) => { Object.assign(window.__app.settings, b); }, before);
+  check('"Auto": no language is forced, the header names none', /\(made on this computer\).*fake transcript 2\.5 s CPU\./.test(auto) && !/undefined|null/.test(auto), auto);
 
   // ---- the same chat with ChatGPT (Codex) ----
   await ed(() => { window.__app.settings.ai.engine = 'codex'; });

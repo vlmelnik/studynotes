@@ -1053,42 +1053,117 @@ handle('chat:send', (id, req) => {
   return true;
 });
 handle('chat:stop', (id) => { chatInst(chatEngine.get(id)).stop(id); chatEngine.delete(id); });
-// AI correction of dictated phrases by the user's Claude Code (src/main/dictation-fix.js)
-const { DictationFixer } = require('./dictation-fix');
-const { fixAllowed } = require('../shared/dictation-fix');
-const { findClaude } = require('./claude-code');
-let fixer = null;
-const fixerInst = () => (fixer ||= new DictationFixer({ dir: path.join(app.getPath('userData'), 'dictation-fix') }));
-// null: no Pro, no assistant set up on Claude Code, or switched off. (Tests only
-// ever run the CLI they name, never the one installed on the computer.)
-const fixBin = () => (!proState().pro || !fixAllowed(config.settings) ? null
-  : TEST_MODE ? process.env.STUDYNOTES_CLAUDE_BIN || null : findClaude(config.settings.ai.ccPath));
-handle('dictation:fixStart', () => { const bin = fixBin(); if (bin) fixerInst().prepare(bin); return !!bin; });
-handle('dictation:fix', (req) => {
-  const bin = fixBin();
-  return bin && typeof req?.phrase === 'string' ? fixerInst().correct(bin, req) : null;
-});
-handle('dictation:fixStop', () => fixer?.stop());
-app.on('will-quit', () => fixer?.quit());
-// Speech to text on this computer (src/main/speech.js in its own process via
-// src/main/speech-proc.js), for dictation and audio in the chat
+// Speech to text on this computer: transcribe.cpp in its own process
+// (src/main/speech-engine.js, started by speech-proc.js), the models in
+// userData/speech/models (src/main/speech-store.js); for dictation and audio in the chat
 const { SpeechClient } = require('./speech-proc');
-const { speechInfoPayload } = require('../shared/speech-models');
-let speech = null;
-const speechInst = () => (speech ||= new SpeechClient(path.join(app.getPath('userData'), 'models', 'speech')));
-const speechProgress = (id) => (f, file) => { if (win && !win.isDestroyed()) win.webContents.send('speech:progress', id, f, file); };
-handle('speech:info', () => speechInfoPayload());
-handle('speech:status', (key) => speechInst().status(key));
-handle('speech:download', (key, id) => {
-  if (!proState().pro) throw new Error('Dictation – part of StudyNotes Pro');
-  return speechInst().download(key, speechProgress(id));
+const { SpeechStore, FakeSpeechStore } = require('./speech-store');
+const speechModels = require('../shared/speech-models');
+const SPEECH_FAKE = process.env.STUDYNOTES_SPEECH_FAKE === '1';
+let speechClient = null, speechStore = null, speechGpus = null, speechDevice = null;
+const speechPrefs = () => speechModels.speechSettings(config.settings);
+const speechClientInst = () => (speechClient ||= new SpeechClient({ idleMs: speechModels.UNLOAD[speechPrefs().unload] }));
+const speechStoreInst = () => (speechStore ||= new (SPEECH_FAKE ? FakeSpeechStore : SpeechStore)({
+  dir: path.join(app.getPath('userData'), 'speech', 'models'), catalog: require('./speech-catalog.json'),
+  home: app.getPath('home'), appData: app.getPath('appData'), fetch: (url, opts) => net.fetch(url, opts),
+  oldDir: path.join(app.getPath('userData'), 'models', 'speech'), // Whisper files of older versions
+}));
+const speechSupported = () => ['win32', 'darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch) && !(process.platform === 'win32' && process.arch === 'arm64');
+// graphics cards the engine sees (asked once; not when the user chose the processor)
+const speechCards = (sp) => (sp.device === 'cpu' ? Promise.resolve([]) : (speechGpus ||= speechClientInst().devices().catch(() => { speechGpus = null; return []; })));
+// the model in use: the one chosen when it is there, else the best one already on this
+// computer for the user's languages, else the one to download
+async function speechSelected() {
+  const sp = speechPrefs();
+  const store = speechStoreInst();
+  await store.discover();
+  const gpus = await speechCards(sp);
+  const tier = gpus.length ? 'accelerated' : 'cpu';
+  const list = await store.list();
+  const model = (sp.modelId && list.find((m) => m.id === sp.modelId && m.state === 'installed')) || speechModels.defaultSpeechModel(list, sp.languages, tier);
+  for (const m of list) m.active = !!model && m.id === model.id && m.state === 'installed';
+  return { sp, list, model, tier, gpus };
+}
+async function speechRequest({ raw = false } = {}) {
+  if (!proState().pro) throw new Error(tr('Dictation – part of StudyNotes Pro'));
+  if (!speechSupported()) throw new Error(tr('Speech to text does not run on this computer.'));
+  const { sp, model } = await speechSelected();
+  if (!model || model.state !== 'installed') throw new Error(tr('Download a speech model first (Settings → Add-ons → Speech to text).'));
+  const store = speechStoreInst();
+  const modelPath = await store.installedPath(model.id);
+  if (!modelPath) throw new Error(tr('The speech model file is missing or damaged. Download it again in Settings → Add-ons → Speech to text.'));
+  const client = speechClientInst();
+  client.setIdle(speechModels.UNLOAD[sp.unload]);
+  if (speechDevice !== sp.device) { client.resetDevice(); speechDevice = sp.device; }
+  return {
+    modelPath, vadPath: await store.vadPath(), device: sp.device,
+    language: speechModels.effectiveSpeechLanguage(model, sp.language),
+    filterSilence: sp.filterSilence, removeFillers: !raw && sp.removeFillers, streaming: sp.streaming,
+  };
+}
+handle('speech:status', async () => {
+  if (!speechSupported()) return { supported: false };
+  const { model, tier, gpus, sp } = await speechSelected();
+  const store = speechStoreInst();
+  return {
+    supported: true, ready: model?.state === 'installed', modelId: model?.id || null, model: model?.name || null, size: model?.size || 0,
+    supportsStreaming: !!model?.supportsStreaming, streaming: sp.streaming && !!model?.supportsStreaming, languages: model?.languages || [],
+    tier, gpus, loaded: !!speechClient?.proc, downloading: store.op?.id || null,
+  };
 });
-handle('speech:remove', (key) => speechInst().remove(key));
-handle('speech:transcribe', (samples, opts, id) => {
-  if (!proState().pro) throw new Error('Dictation – part of StudyNotes Pro');
-  return speechInst().transcribe(samples, opts, speechProgress(id));
+handle('speech:models', async () => {
+  const { list, model, tier, gpus } = await speechSelected();
+  return { models: list, selectedId: model?.state === 'installed' ? model.id : null, suggestedId: model?.id || null, tier, gpus };
 });
-app.on('will-quit', () => { if (speech) speech.stop(); });
+handle('speech:download', (id, progressId) => {
+  if (!proState().pro) throw new Error(tr('Dictation – part of StudyNotes Pro'));
+  return speechStoreInst().download(id, (n, verifying) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('speech:progress', progressId, n, verifying);
+  });
+});
+handle('speech:cancelDownload', (id) => speechStoreInst().cancel(id));
+handle('speech:remove', async (id) => {
+  if (speechClient && !speechClient.streaming) speechClient.unload(); // the file may be in use
+  await speechStoreInst().remove(id);
+});
+handle('speech:link', (source) => speechStoreInst().link(source));
+handle('speech:oldModels', () => speechStoreInst().oldModels());
+handle('speech:removeOldModels', () => speechStoreInst().removeOldModels());
+handle('speech:unload', () => speechClient?.unload() ?? true);
+// dictations of all windows (session ids) and audio files of the chat in pieces
+const { SpeechService } = require('./speech-service');
+let speechService = null;
+const speechServiceInst = () => (speechService ||= new SpeechService({ client: speechClientInst(), request: speechRequest }));
+// the engine's own messages (time limits) in the app language
+const speechTr = (p) => p.catch((err) => { throw new Error(tr(String((err && err.message) || err))); });
+// A window that closes, crashes or reloads during a dictation ends it; otherwise
+// audio files would wait for ever for a recording nobody finishes.
+const speechWindows = new WeakSet();
+function watchSpeechWindow(contents) {
+  if (speechWindows.has(contents)) return;
+  speechWindows.add(contents);
+  const leave = () => { speechService?.leave(contents).catch(() => {}); };
+  contents.on('destroyed', leave);
+  contents.on('render-process-gone', leave);
+  contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) leave(); });
+}
+ipcMain.handle('speech:begin', (e, opts) => {
+  logIpc('speech:begin');
+  watchSpeechWindow(e.sender);
+  return speechTr(speechServiceInst().begin(opts, e.sender));
+});
+handle('speech:feed', async (session, pcm) => {
+  const r = await speechServiceInst().feed(session, pcm);
+  return r && r.ended ? { ...r, message: tr(r.message) } : r;
+});
+handle('speech:finish', (session) => speechTr(speechServiceInst().finish(session)));
+handle('speech:cancel', (session) => speechServiceInst().cancel(session));
+handle('speech:transcribe', (pcm, opts = {}) => speechTr(speechServiceInst().transcribeFile(pcm, opts, {
+  job: opts.job,
+  progress: (f) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && opts.job) w.webContents.send('speech:progress', opts.job, f, false); },
+})));
+handle('speech:transcribeCancel', (job) => speechServiceInst().cancelFile(job));
+app.on('will-quit', () => { speechClient?.stop(); speechStore?.cancel(); });
 // Telegram sticker packs (src/main/stickers.js)
 const { Stickers } = require('./stickers');
 let stickerStore = null;

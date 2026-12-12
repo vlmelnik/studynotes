@@ -122,10 +122,7 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   };
 
   const entry = web ? path.join(root, 'src', 'renderer', 'web-entry.js') : path.join(root, 'src', 'renderer', 'main.js');
-  const entryPoints = {
-    app: entry,
-    'vad-worker': path.join(root, 'src', 'renderer', 'vad-worker.js'),
-  };
+  const entryPoints = { app: entry };
   if (web) {
     entryPoints['spell-worker'] = path.join(root, 'src', 'renderer', 'spell-worker.js');
     entryPoints['bg-worker'] = path.join(root, 'src', 'renderer', 'bg-worker.js');
@@ -165,22 +162,17 @@ async function build({ web = false, minify = false, proOpen = false, googleClien
   const { fontFaceCss } = require(path.join(root, 'src', 'shared', 'fonts.js'));
   fs.cpSync(path.join(root, 'assets', 'fonts'), path.join(dist, 'fonts'), { recursive: true });
   fs.copyFileSync(path.join(root, 'assets', 'DejaVuSans.ttf'), path.join(dist, 'fonts', 'DejaVuSans.ttf'));
-  // Silero VAD (src/renderer/vad-worker.js): pinned ONNX model and
-  // onnxruntime-web's single WebAssembly binary (SIMD, CPU backend), shipped
-  // in both desktop (dist/) and web/Android (dist-web/) builds.
-  const { SILERO_VAD_MODEL } = require(path.join(root, 'src', 'shared', 'vad-silero.js'));
-  fs.mkdirSync(path.join(dist, 'models'), { recursive: true });
-  fs.copyFileSync(path.join(root, 'assets', 'models', SILERO_VAD_MODEL.file), path.join(dist, 'models', SILERO_VAD_MODEL.file));
-  fs.copyFileSync(path.join(root, 'assets', 'models', 'NOTICE.txt'), path.join(dist, 'models', 'NOTICE.txt'));
-  fs.mkdirSync(path.join(dist, 'ort'), { recursive: true });
-  fs.copyFileSync(path.join(root, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm'), path.join(dist, 'ort', 'ort-wasm-simd-threaded.wasm'));
   if (web) {
     fs.cpSync(path.join(root, 'assets', 'dict'), path.join(dist, 'dict'), { recursive: true });
     fs.copyFileSync(path.join(root, 'assets', 'THIRD-PARTY-NOTICES.txt'), path.join(dist, 'THIRD-PARTY-NOTICES.txt'));
     await buildWebOcr(dist, { minify, target: webTarget });
-    // Background removal (src/renderer/bg-worker.js): the desktop's model
-    // (shares dist-web/ort/ort-wasm-simd-threaded.wasm with vad-worker.js).
+    // Background removal (src/renderer/bg-worker.js): the desktop's model and
+    // onnxruntime-web's single WebAssembly binary (SIMD, CPU backend).
     const { BG_MODEL } = require(path.join(root, 'src', 'shared', 'bg-mask.js'));
+    fs.mkdirSync(path.join(dist, 'models'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'assets', 'models', 'NOTICE.txt'), path.join(dist, 'models', 'NOTICE.txt'));
+    fs.mkdirSync(path.join(dist, 'ort'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm'), path.join(dist, 'ort', 'ort-wasm-simd-threaded.wasm'));
     fs.copyFileSync(path.join(root, 'assets', 'models', BG_MODEL.file), path.join(dist, 'models', BG_MODEL.file));
   }
   fs.writeFileSync(path.join(dist, 'styles.css'), fontFaceCss('fonts/') + '\n' + fs.readFileSync(path.join(root, 'src', 'renderer', 'styles.css'), 'utf8'));

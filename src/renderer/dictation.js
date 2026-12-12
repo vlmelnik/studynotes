@@ -1,21 +1,16 @@
-// Dictation: the microphone, cut into phrases at the pauses, each phrase
-// turned into text on this computer (Whisper, src/main/speech.js) while you
-// keep talking – text comes phrase by phrase, about a second after each pause.
-// Meanwhile the phrase being spoken can show as provisional words
-// (src/shared/live-dictation.js).
-// The popover under a mic button picks the language and the model and
-// downloads the model the first time.
-import { dropdown, h, toast } from './ui.js';
+// Dictation: the microphone's audio goes to the speech model on this computer
+// while you talk (src/main/speech-engine.js), and the text is inserted when you
+// stop. With a model that streams, the words show while you speak (lighter,
+// never saved) – as in T3 Code; other models write everything after the stop.
+// The first time, a popover under the mic button downloads the model.
+import { h, toast } from './ui.js';
 import { icon } from './icons.js';
 import { t as tr } from './i18n.js';
-import { speechSettings, withProgress } from './speech.js';
-import { formatApproxSize, isNoise, languageChoice, dictationLanguages, LANGUAGE_NAMES } from '../shared/speech-models.js';
-import { createDictationCutter, createVadClient } from './vad-client.js';
-import liveMod from '../shared/live-dictation.js';
+import { speechSettings, downloadModel } from './speech.js';
+import sm from '../shared/speech-models.js';
 
-const { livePasses } = liveMod;
-
-const sharedVad = createVadClient();
+const RATE = 16000;
+const FLUSH_MS = 350; // after the stop, one more buffer of audio (4096 samples, 256 ms): the end of the last word
 
 class Dictation {
   constructor() {
@@ -25,111 +20,146 @@ class Dictation {
     });
   }
 
-  get on() { return !!this.session?.on; }
-  get vadMode() { return this.session?.cut?.mode || null; }
+  // recording or still starting (a click then stops it); not while the text is being made
+  get on() { return !!this.session && !this.session.stopping; }
 
-  // onLive(text): where the words of the phrase being spoken are shown; '' removes them.
-  async start({ settings, pro, terms, onText, onLive, onState = () => {} }) {
+  // onLive(text): where the words still being spoken show; '' removes them.
+  async start({ settings, pro, onText, onLive, onState = () => {} }) {
     if (this.session) return false;
     if (!pro || this.pro === false) throw new Error(tr('Dictation – part of StudyNotes Pro'));
     const cfg = speechSettings(settings);
-    const session = this.session = { cfg, languages: dictationLanguages(settings), terms, onText, onState, queue: Promise.resolve() };
-    if (onLive && cfg.live !== false) {
-      session.live = livePasses({
-        show: onLive,
-        recognise: (samples, language) => window.api.speechTranscribe(samples, {
-          model: cfg.model, languages: language ? [language] : session.languages, previous: session.language, terms: session.terms, detail: true, live: true,
-        }),
-      });
-    }
-    // Start loading/resetting Silero VAD in parallel with microphone startup so
-    // it is usually ready before the first audio frame arrives; falls back to
-    // the energy cutter until ready or if loading fails.
-    const cut = session.cut = createDictationCutter({
-      rate: 16000,
-      vadClient: sharedVad,
-      onDone: (seg) => { if (!session.discard) this.transcribe(session, seg, session.live?.phraseEnd()); },
-      onState: (st) => { if (!session.discard) onState(st); },
-    });
+    const session = this.session = { cfg, onText, onLive, onState, pending: [], heard: 0, revision: -1, inflight: null, id: null };
     try {
       session.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      if (session.discard) {
-        cut.discard();
-        for (const track of session.stream.getTracks()) track.stop();
-        this.session = null;
-        return false;
-      }
-      session.ctx = new AudioContext({ sampleRate: 16000 });
+      if (session.stopping) throw new Error('stopped');
+      session.ctx = new AudioContext({ sampleRate: RATE });
       const src = session.ctx.createMediaStreamSource(session.stream);
       // (ScriptProcessor: no worklet file to load under the app's content policy)
       const proc = session.proc = session.ctx.createScriptProcessor(4096, 1, 1);
-      proc.onaudioprocess = (e) => {
-        const frame = new Float32Array(e.inputBuffer.getChannelData(0));
-        cut.push(frame);
-        session.live?.next(cut.partial());
-      };
+      proc.onaudioprocess = (e) => this.audio(session, new Float32Array(e.inputBuffer.getChannelData(0)));
       src.connect(proc);
       proc.connect(session.ctx.destination);
     } catch (err) {
-      cut.discard();
-      for (const track of session.stream?.getTracks() || []) track.stop();
-      await session.ctx?.close().catch(() => {});
-      this.session = null;
+      await this.release(session);
+      if (this.session === session) this.session = null;
+      if (session.stopping) return false;
       throw err;
     }
-    session.on = true;
+    session.recording = true;
     onState({ on: true });
+    // the model loads while the first words are already recorded; a click meanwhile stops
+    session.ready = window.api.speechBegin({}).then((r) => {
+      session.id = r.session;
+      session.live = !!(r.streaming && onLive);
+      if (session.discard) { window.api.speechCancel(r.session).catch(() => {}); return false; }
+      this.pump(session);
+      return true;
+    }, (err) => {
+      session.failed = err;
+      if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      this.stop({ discard: true });
+      return false;
+    });
     return true;
   }
 
-  // settle(): removes the provisional words once the final ones are in
-  transcribe(session, samples, settle) {
-    const { cfg, onText, onState } = session;
-    session.queue = session.queue.then(async () => {
-      if (session.discard) return;
-      onState({ busy: true });
-      try {
-        const r = await window.api.speechTranscribe(samples, { model: cfg.model, languages: session.languages, previous: session.language, terms: session.terms, detail: true });
-        const text = r.text.trim();
-        if (session.discard) return;
-        if (isNoise(text)) session.cut.notSpeech(samples); // no words: learn the room's level
-        else {
-          session.language = r.language;
-          onText(text);
-        }
-      } catch (err) {
-        if (!session.discard) toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
-      } finally {
-        settle?.();
-        if (!session.discard) onState({ busy: false });
+  audio(session, frame) {
+    if (session.discard) return;
+    if (session.flush) { session.pending.push(frame); session.flush(); return; }
+    if (session.stopping) return;
+    session.pending.push(frame);
+    session.heard += frame.length;
+    let sum = 0;
+    for (const v of frame) sum += v * v;
+    session.onState({ level: Math.sqrt(sum / frame.length) });
+    if (session.heard >= sm.MAX_RECORDING_SECONDS * RATE && !session.limit) {
+      session.limit = true;
+      toast(tr('Dictation stops after 5 minutes; the text is being inserted.'), { timeout: 5000 });
+      this.stop();
+      return;
+    }
+    this.pump(session);
+  }
+
+  // one request at a time; what came meanwhile goes along with the next
+  pump(session) {
+    if (session.inflight || !session.pending.length || session.failed || session.taken || session.id == null || session.discard) return session.inflight;
+    const parts = session.pending;
+    session.pending = [];
+    const pcm = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) { pcm.set(p, at); at += p.length; }
+    session.inflight = window.api.speechFeed(session.id, pcm).then((u) => {
+      if (session.discard || !u) return;
+      if (u.ended) {
+        // another window started a dictation: this one ends with what was said here
+        session.taken = u.message || tr('Dictation went on in another window; the text said here so far is inserted.');
+        toast(session.taken, { timeout: 6000 });
+        this.stop();
+        return;
       }
+      if (!session.live || u.revision <= session.revision) return;
+      session.revision = u.revision;
+      if (u.preview) session.onLive(sm.previewText(u.preview));
+    }, (err) => {
+      if (session.discard) return;
+      session.failed = err;
+      toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      this.stop(); // the words already recognised still come
+    }).finally(() => {
+      session.inflight = null;
+      if (!session.stopping) this.pump(session);
     });
+    return session.inflight;
+  }
+
+  // the microphone and the audio context
+  async release(session) {
+    if (session.proc) { session.proc.onaudioprocess = null; try { session.proc.disconnect(); } catch { /* gone */ } }
+    for (const track of session.stream?.getTracks() || []) track.stop();
+    await session.ctx?.close().catch(() => {});
+    session.proc = session.ctx = null;
   }
 
   async stop({ discard = false } = {}) {
     const session = this.session;
     if (!session) return;
-    if (discard) {
-      session.discard = true;
-      session.cut?.discard();
-      session.live?.cancel();
-    }
-    if (!session.on) return;
-    session.on = false;
-    session.proc.onaudioprocess = null;
-    try { session.proc.disconnect(); } catch { /* gone */ }
-    for (const track of session.stream.getTracks()) track.stop();
-    if (!session.discard) {
-      await session.cut.flush();
-    }
-    await session.ctx.close().catch(() => {});
+    if (discard) session.discard = true;
+    if (session.stopping) return;
+    session.stopping = true;
+    if (!session.recording) return; // still asking for the microphone: start() ends it
+    session.recording = false;
+    // the last buffer of audio, then the microphone is free at once
+    if (!session.discard) await new Promise((r) => { session.flush = r; setTimeout(r, FLUSH_MS); });
+    session.flush = null;
+    await this.release(session);
+    session.onState({ on: false, busy: !session.discard });
+    let text = '';
     try {
-      if (!session.discard) await session.queue;
+      if (session.discard) {
+        if (session.id != null) await window.api.speechCancel(session.id).catch(() => {});
+      } else if (await session.ready) {
+        // (the model may still be loading: the main process gives up after 2 minutes)
+        await session.inflight;
+        while (session.pending.length && !session.failed && !session.taken && !session.discard) await this.pump(session);
+        if (!session.discard) {
+          const r = await window.api.speechFinish(session.id);
+          text = r?.text || '';
+          if (r?.ended && !session.taken) toast(tr('Dictation went on in another window; the text said here so far is inserted.'), { timeout: 6000 });
+        } else {
+          await window.api.speechCancel(session.id).catch(() => {});
+        }
+      }
+    } catch (err) {
+      toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
+      if (session.id != null) window.api.speechCancel(session.id).catch(() => {});
     } finally {
-      session.live?.cancel();
-      this.session = null;
+      if (session.live) session.onLive('');
+      if (this.session === session) this.session = null;
       session.onState({ on: false, busy: false });
     }
+    text = String(text || '').trim();
+    if (text && !session.discard) session.onText(text);
   }
 }
 
@@ -145,7 +175,8 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
   const btn = h('button', { class: `${className} mic-btn`, title: tr('Dictate (speech to text)'), 'aria-label': tr('Dictate'), 'aria-pressed': 'false', html: icon('mic', size) });
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the caret where it is
   btn.addEventListener('click', async () => {
-    if (dictation.on) { await dictation.stop(); return; }
+    // a click while recording or still starting stops; while the text is being made it waits
+    if (dictation.session) { if (dictation.on) await dictation.stop(); return; }
     if (!app.needPro('dictation')) return;
     const ok = await setup(app, btn);
     if (!ok) return;
@@ -153,7 +184,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
     if (!t) return;
     try {
       const started = await dictation.start({
-        settings: app.settings, pro: app.hasPro(), terms: app.active?.dictationTerms(),
+        settings: app.settings, pro: app.hasPro(),
         onText: (text) => t.insert(text),
         onLive: t.provisional,
         onState: (st) => {
@@ -173,64 +204,46 @@ export function micButton(app, { target, className = 'icon-btn', size = 18 } = {
   return btn;
 }
 
-// language, model, download – shown when the model is missing or on right-click
-async function setup(app, anchor, force = false) {
+// settings the main process reads at the next step are saved at once
+const saveNow = (app) => Promise.resolve(app.saveSettings.flush ? app.saveSettings.flush() : app.saveSettings()).catch(() => {});
+
+// the model, downloaded the first time – shown when no model is on this computer yet
+async function setup(app, anchor) {
   const s = app.settings;
-  const sp = s.speech = speechSettings(s);
-  const info = await window.api.speechInfo();
-  if (!info.models[sp.model]) sp.model = 'base';
-  const st = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
-  if (sp.enabled && st.downloaded && !force) return true;
+  const st = await window.api.speechStatus().catch((err) => ({ error: err }));
+  if (st.error) { toast(`${tr('Dictation')}: ${st.error.message || st.error}`, { error: true }); return false; }
+  if (!st.supported) { toast(tr('Speech to text does not run on this computer.'), { error: true }); return false; }
+  if (st.ready) {
+    if (!s.speech?.enabled || s.speech.version !== sm.SETTINGS_VERSION) { s.speech = { ...speechSettings(s), enabled: true }; app.saveSettings(); }
+    return true;
+  }
   return new Promise((resolve) => {
     const r = anchor.getBoundingClientRect();
-    const line = h('small', { class: 'hint wrap' }, '');
-    let selectedModel = sp.model, selectedLang = languageChoice(s);
-    let seq = 0;
-    const model = dropdown('Speech model', Object.entries(info.models), selectedModel, async (v) => {
-      selectedModel = v;
-      const n = ++seq;
-      const cur = await window.api.speechStatus(v).catch(() => ({ downloaded: false }));
-      if (n === seq) applyState(cur);
-    });
-    const options = [['auto', 'Automatic'], ...info.languages.map((l) => [l, LANGUAGE_NAMES[l] || l])];
-    const lang = dropdown('Language of the recordings', options, selectedLang, (v) => { selectedLang = v; });
-    const live = h('input', { type: 'checkbox', checked: sp.live !== false });
-    const go = h('button', { class: 'btn btn-primary small' }, st.downloaded ? 'Start' : 'Download and start');
-    const applyState = (cur) => {
-      const meta = info.details && info.details[selectedModel];
-      const englishOnly = !!(meta && meta.multilingual === false);
-      lang.disabled = englishOnly;
-      go.textContent = cur.downloaded ? 'Start' : 'Download and start';
-      if (!cur.downloaded) {
-        line.textContent = meta
-          ? tr(`About ${formatApproxSize(meta.sizeMB)} download (once); then dictation works offline.`)
-          : tr('The model is downloaded once, then dictation works offline.');
-      } else {
-        line.textContent = englishOnly ? tr('This model only supports English.') : '';
-      }
+    const line = h('small', { class: 'hint wrap' }, `${st.model} (${sm.formatModelSize(st.size)}): ${tr('downloaded once from Hugging Face, then dictation works offline.')}`);
+    const go = h('button', { class: 'btn btn-primary small' }, 'Download and start');
+    const more = h('button', { class: 'btn ghost small', onclick: () => { close(false); app.showSettings('addons'); } }, 'Other models…');
+    let downloading = false;
+    const close = (v) => {
+      if (downloading && !v) { window.api.speechCancelDownload(st.modelId).catch(() => {}); }
+      pop.remove(); document.removeEventListener('mousedown', outside, true); resolve(v);
     };
-    applyState(st);
-    const close = (v) => { pop.remove(); document.removeEventListener('mousedown', outside, true); resolve(v); };
     const outside = (e) => { if (!pop.contains(e.target)) close(false); };
     go.onclick = async () => {
-      sp.model = selectedModel; sp.enabled = true;
-      sp.fixedLanguage = selectedLang;
-      sp.live = live.checked;
-      if (selectedLang !== 'auto') sp.language = selectedLang; // also read by older versions
-      app.saveSettings();
-      const now = await window.api.speechStatus(sp.model).catch(() => ({ downloaded: false }));
-      if (!now.downloaded) {
-        go.disabled = true;
-        try { await withProgress((id) => window.api.speechDownload(sp.model, id), (f) => { line.textContent = `${tr('Downloading…')} ${Math.round(f * 100)}%`; }); } catch (err) { line.textContent = String(err.message || err); go.disabled = false; return; }
-      }
+      go.disabled = true;
+      downloading = true;
+      try {
+        const res = await downloadModel(st.modelId, (n, verifying) => {
+          line.textContent = verifying ? tr('Checking the download…') : `${tr('Downloading…')} ${sm.downloadPercent(n, st.size)}%`;
+        });
+        downloading = false;
+        if (res?.cancelled) { go.disabled = false; return; }
+      } catch (err) { downloading = false; line.textContent = String(err.message || err); go.disabled = false; return; }
+      s.speech = { ...speechSettings(s), enabled: true, modelId: st.modelId };
+      await saveNow(app);
       close(true);
     };
     const pop = h('div', { class: 'mic-pop', role: 'dialog', 'aria-label': tr('Dictation') },
-      h('b', {}, 'Dictation'),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Language'), lang),
-      h('div', { class: 'row' }, h('span', { class: 'tk-label' }, 'Model'), model),
-      h('label', { class: 'check' }, live, h('span', {}, 'Show text while speaking')),
-      line, h('div', { class: 'row' }, go));
+      h('b', {}, 'Dictation'), line, h('div', { class: 'row' }, go, more));
     document.body.append(pop);
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pw - 8)) + 'px';
@@ -238,5 +251,3 @@ async function setup(app, anchor, force = false) {
     setTimeout(() => document.addEventListener('mousedown', outside, true));
   });
 }
-
-export function dictationSetup(app, anchor) { return setup(app, anchor, true); }

@@ -51,12 +51,13 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     STUDYNOTES_PRO_LOCKED: '1', STUDYNOTES_PRO_VERSION: '1.9.0', STUDYNOTES_LICENCE_TEST_PUBLIC_KEY: pub,
     STUDYNOTES_ACTIVATION_TEST_PUBLIC_KEY: activation.publicKey.export({ type: 'spki', format: 'pem' }),
     STUDYNOTES_LICENCE_SERVER_URL: 'http://127.0.0.1:' + server.address().port, STUDYNOTES_SPEECH_FAKE: '1',
+    STUDYNOTES_SPEECH_FAKE_MODELS: 'handy-computer/parakeet-ultra-gguf,handy-computer/parakeet-tdt-0.6b-v3-gguf',
   };
   let tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-pro-'));
   fs.mkdirSync(path.join(tmp, 'u'));
   const configFile = path.join(tmp, 'u', 'config.json');
   fs.writeFileSync(configFile, JSON.stringify({
-    settings: { proKey: key, extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, model: 'base' } },
+    settings: { proKey: key, extensions: { enabled: { 'rich-paste': false } }, speech: { enabled: true, modelId: 'handy-computer/parakeet-ultra-gguf', version: 2 } },
   }));
   let { app, win, ed } = await launch({
     tmp, env, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
@@ -84,7 +85,10 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await barMic.click({ timeout: 5000 });
     const lockedMessage = bar.getByText('Dictation – part of StudyNotes Pro', { exact: true });
     check('without Pro the study-bar mic explains the lock', await lockedMessage.waitFor({ timeout: 3000 }).then(() => true, () => false));
-    const transcribe = () => ed(() => window.api.speechTranscribe(new Float32Array(1600)).catch((err) => err.message));
+    const transcribe = () => ed(() => {
+      const tone = new Float32Array(16000).map((_, i) => 0.3 * Math.sin(i / 5));
+      return window.api.speechTranscribe(tone, {}).then((r) => r.text, (err) => err.message);
+    });
     check('without Pro the transcription IPC rejects audio', /part of StudyNotes Pro/.test(await transcribe()));
     const aiText = () => ed(() => { const e = window.__app.active; e.aiPanel.close(); e.aiPanel.open(); return document.querySelector('.ai-empty, .chat-input') ? (document.querySelector('.ai-empty') || {}).textContent || 'chat' : ''; });
     await win.locator('.ai-btn').click();
@@ -260,24 +264,20 @@ const { hash, keyId, proofMessage, verify } = require('../../src/main/licence');
     await bar.getByRole('button', { name: 'Stop without filing' }).click();
     await settings.locator('.settings-tab[data-key=addons]').click();
     await settings.locator('.addon', { hasText: 'Speech to text' }).click();
-    const deleteModel = settings.getByRole('button', { name: 'Delete the model', exact: true });
-    const otherModel = settings.locator('.sp-other-row', { has: win.getByText('Small', { exact: true }) });
-    const removeModel = otherModel.getByRole('button', { name: 'Remove', exact: true });
-    const [canDelete, canRemove] = await Promise.all([deleteModel, removeModel].map((control) =>
-      control.waitFor({ timeout: 3000 }).then(() => true, () => false)));
-    check('the locked add-on keeps both model deletion controls', canDelete && canRemove);
-    if (canDelete && canRemove) {
-      await deleteModel.click();
-      await deleteModel.waitFor({ state: 'hidden' });
-      await removeModel.click();
-      await otherModel.waitFor({ state: 'hidden' });
-      check('both models are removed without offering a download', await ed(async () => {
-        const [base, small] = await Promise.all(['base', 'small'].map((model) => window.api.speechStatus(model)));
-        return base.size === 0 && small.size === 0;
-      }) && !await settings.getByRole('button', { name: 'Download the model' }).isVisible());
+    const rowOf = (id) => settings.locator(`.sp-model[data-model="${id}"]`);
+    const ids = ['handy-computer/parakeet-ultra-gguf', 'handy-computer/parakeet-tdt-0.6b-v3-gguf'];
+    const deletes = ids.map((id) => rowOf(id).getByRole('button', { name: 'Delete', exact: true }));
+    const canDelete = (await Promise.all(deletes.map((control) => control.waitFor({ timeout: 5000 }).then(() => true, () => false)))).every(Boolean);
+    check('the locked add-on keeps the model deletion controls', canDelete);
+    if (canDelete) {
+      for (const del of deletes) { await del.click(); await del.waitFor({ state: 'hidden' }); }
+      check('both models are removed', await ed(async (want) => {
+        const { models } = await window.api.speechModels();
+        return want.every((id) => models.find((m) => m.id === id)?.state === 'downloadable');
+      }, ids));
     }
     check('without Pro the model download IPC is locked', /part of StudyNotes Pro/.test(
-      await ed(() => window.api.speechDownload('base').catch((err) => err.message))));
+      await ed(() => window.api.speechDownload('handy-computer/parakeet-ultra-gguf', 'e2e').catch((err) => err.message))));
     await settings.locator('.settings-tab[data-key=about]').click();
     await field.fill(key);
     response = 'ok';

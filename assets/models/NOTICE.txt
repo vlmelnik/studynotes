@@ -14,17 +14,3 @@ Modified: weights (Conv/ConvTranspose tensors >= 1024 values) re-encoded as symm
 
 Runtime:  onnxruntime-node (MIT) on the desktop, onnxruntime-web (MIT, WebAssembly) in the
           web build, https://github.com/microsoft/onnxruntime
-
-silero_vad.onnx
-===============
-
-Model:    Silero VAD v5 (voice activity detection, 16 kHz, 512-sample frames)
-          Silero Team, https://github.com/snakers4/silero-vad
-          License: MIT License
-ONNX:     src/silero_vad/data/silero_vad.onnx from snakers4/silero-vad,
-          release v5.1.2 (commit 6478567951ae5c9979ad7b234185b5515f4be7a1),
-          size 2327524 bytes,
-          sha256 2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f
-
-Runtime:  onnxruntime-web (MIT, WebAssembly, single-threaded) on desktop, web and Android,
-          https://github.com/microsoft/onnxruntime
