@@ -1125,16 +1125,16 @@ class App {
     };
 
     // speech to text on this computer (transcribe.cpp): dictation and recordings in the chat
-    const spPanel = speechPanel(this);
+    const spPanel = ['web', 'android'].includes(this.info.platform) ? null : speechPanel(this);
 
     list = h('div', { class: 'addon-grid' },
-      card({
+      spPanel ? card({
         id: 'dictation', icon: 'mic',
         lockedSettings: true,
         about: 'Speak instead of typing: press the microphone in a text box or the AI chat, and recordings attached in the chat (lectures, voice notes) become text. Runs on this computer, on the graphics card when there is one; the model is downloaded once and nothing is sent anywhere.',
         state: spPanel.state, on: spPanel.enabled(), setOn: (v) => spPanel.setEnabled(v),
         settings: spPanel.settings,
-      }),
+      }) : null,
       card({
         id: 'editableScans', icon: 'scanText',
         about: 'Turns text in scans, photos and PDFs into text boxes you can edit, in a matching font, size, colour, tilt and look (lasso → Text area, or the page button in the toolbar). Handwriting becomes typed text.',
