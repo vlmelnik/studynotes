@@ -134,6 +134,7 @@ export class AiPanel {
   }
 
   useAssistant(engine) {
+    this.sendLatch?.cancel();
     const cfg = this.settings.ai ||= {};
     const ok = [...new Set([...this.confirmed(), engine])];
     Object.assign(cfg, { enabled: true, buttonOff: false, via: 'claudecode', engine, chatOk: ok });
@@ -283,7 +284,7 @@ export class AiPanel {
       rows: 2,
       placeholder: tr(`Message ${this.engineName}…`),
       'aria-label': tr('Message Claude'),
-      oninput: () => this.syncComposer(),
+      oninput: () => { this.sendLatch.cancel(); this.syncComposer(); },
       onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.sendChat(); } },
       onpaste: (e) => {
         const f = e.clipboardData && e.clipboardData.files;
@@ -307,6 +308,7 @@ export class AiPanel {
       provisional: (text) => { this.liveLine.textContent = text; this.liveLine.hidden = !text; },
       insert: (text) => {
         const v = this.input.value;
+        if (this.queuedSend?.draft !== v) this.sendLatch.cancel();
         this.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
         this.syncComposer();
         this.input.scrollTop = this.input.scrollHeight;
@@ -317,8 +319,16 @@ export class AiPanel {
         this.updateSendBtn();
         return () => { composer.classList.remove('dictating'); this.updateSendBtn(); };
       },
-      onEnd: ({ discarded }) => {
-        if (discarded) { this.sendLatch.cancel(); return; }
+      onEnd: ({ discarded, text }) => {
+        const queued = this.queuedSend;
+        this.queuedSend = null;
+        const { model, effort } = this.choice(this.engine);
+        if (discarded || !queued || !composer.isConnected || this.editor.app.active !== this.editor ||
+            this.chatView !== 'chat' || queued.chat !== this.chat || queued.engine !== this.engine ||
+            queued.model !== model || queued.effort !== effort || (!text && queued.draft !== this.input.value)) {
+          this.sendLatch.cancel();
+          return;
+        }
         if (this.sendLatch.settle(!!this.input.value.trim())) this.sendChat();
       },
     }) });
@@ -366,6 +376,7 @@ export class AiPanel {
   }
 
   save(engine, model, effort) {
+    this.sendLatch.cancel();
     const k = ASSISTANTS[engine].key;
     Object.assign(this.settings.ai, { [k + 'Model']: model, [k + 'Effort']: effort });
     this.editor.app.saveSettings();
@@ -640,7 +651,10 @@ export class AiPanel {
     const engine = this.engine;
     // still recording: finish it first; the text goes into the box and the message is sent from there
     if (this.dictating) {
-      if (!this.running && this.sendLatch.ask()) { if (dictation.on) dictation.stop(); }
+      if (!this.running && this.sendLatch.ask()) {
+        this.queuedSend = { draft: this.input.value, chat: this.chat, engine, ...this.choice(engine) };
+        if (dictation.on) dictation.stop();
+      }
       return;
     }
     const text = this.input.value.trim();

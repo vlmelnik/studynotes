@@ -60,7 +60,7 @@ export function installDictationKeys(app) {
     e.preventDefault();
     e.stopPropagation();
     pressed = shortcutKey(e);
-    const what = hold.press(performance.now(), dictation.on);
+    const what = hold.press(performance.now(), starting || dictation.on);
     if (what === 'stop') finish();
     else if (what === 'start' && button) run(button);
     else if (what === 'start') hold.blur(); // (nothing to start: forget the press)

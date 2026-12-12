@@ -132,6 +132,100 @@ function onDisk(dir) {
   await stop(chatMic);
   check('the chat microphone writes into the message box', /^fake streamed [\d.]+ s cpu\.$/i.test(await win.locator('.chat-input').inputValue()), await win.locator('.chat-input').inputValue());
 
+  // Keep the speech request pending across a user action, even on a fast machine.
+  const race = await ed(async () => {
+    const app = window.__app, editor = app.active, panel = editor.aiPanel, d = app.dictation;
+    const original = panel.input.value;
+    const results = {};
+    const waitFor = async (condition, label) => {
+      for (let i = 0; i < 500; i++) {
+        if (condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error('Timed out waiting for ' + label);
+    };
+    const toggle = panel.micBtn.toggle;
+    const starts = [];
+    panel.micBtn.toggle = () => { const p = toggle(); starts.push(p); return p; };
+    panel.input.focus();
+    for (let i = 0; i < 2; i++) {
+      for (const type of ['keydown', 'keyup']) panel.input.dispatchEvent(new KeyboardEvent(type, {
+        key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+      }));
+    }
+    await Promise.all(starts);
+    panel.micBtn.toggle = toggle;
+    results.taps = starts.length === 1 && !d.on;
+    await d.stop({ discard: true });
+    await waitFor(() => !d.session, 'taps');
+
+    await toggle();
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.append(menu);
+    const escape = () => panel.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    escape();
+    results.menu = d.on;
+    menu.remove();
+    await d.stop({ discard: true });
+    await toggle();
+    let leaked = false;
+    const listener = () => { leaked = true; };
+    window.addEventListener('keydown', listener, true);
+    escape();
+    window.removeEventListener('keydown', listener, true);
+    results.exclusive = !leaked && !d.on;
+    await d.stop({ discard: true });
+
+    for (const action of ['draft', 'model', 'assistant', 'chat', 'detach', 'cancel']) {
+      panel.input.value = 'Draft';
+      await toggle();
+      const session = d.session;
+      await session.ready;
+      await new Promise((resolve) => setTimeout(resolve, 550));
+      let release;
+      session.ready = new Promise((resolve) => { release = resolve; });
+      const ai = { ...app.settings.ai }, chat = panel.chat;
+      panel.sendChat();
+      let sent = false;
+      panel.sendChat = () => { sent = true; };
+      await waitFor(() => document.querySelector('.dict-pill[data-state="busy"]'), action + ' busy');
+      if (action === 'draft') {
+        panel.input.value = 'Edited';
+        panel.input.dispatchEvent(new Event('input'));
+      }
+      if (action === 'model') panel.save(panel.engine, 'test-model', '');
+      if (action === 'assistant') app.settings.ai.engine = 'codex';
+      if (action === 'chat') panel.chat = { ...chat, id: 'another' };
+      if (action === 'detach') {
+        const parent = editor.el.parentNode, next = editor.el.nextSibling;
+        editor.detach();
+        parent.insertBefore(editor.el, next); // back before the next pill tick
+      }
+      if (action === 'cancel') {
+        document.querySelector('.pill-cancel').click();
+        results.cancel = !d.session && !document.querySelector('.dict-pill');
+        if (results.cancel) await toggle();
+      }
+      release(true);
+      await waitFor(() => d.session !== session, action + ' end');
+      if (action === 'cancel') {
+        results.cancel &&= d.on && !!document.querySelector('.chat-mic.on') && panel.input.value === 'Draft';
+        await d.stop({ discard: true });
+      } else {
+        const expected = action === 'draft' ? 'Edited' : 'Draft';
+        results[action] = !sent && (action === 'detach' ? panel.input.value === expected : panel.input.value.startsWith(expected + ' fake streamed'));
+      }
+      delete panel.sendChat;
+      app.settings.ai = ai;
+      panel.chat = chat;
+    }
+    panel.input.value = original;
+    panel.syncComposer();
+    return results;
+  });
+  for (const [action, passed] of Object.entries(race)) check('dictation race: ' + action, passed);
+
   // ---- a long recording in the chat: a dictation goes first; removing it stops it ----
   await ed(() => { window.__prog = []; window.api.onSpeechProgress((id, f) => window.__prog.push([id, f, Date.now()])); });
   await win.locator('.ai-panel input[type=file]').setInputFiles(path.join(tmp, 'lecture.wav'));
@@ -270,8 +364,10 @@ function onDisk(dir) {
   await chatMic.click();
   await pill.waitFor();
   await win.waitForTimeout(800);
-  await win.locator('.chat-send').click();
-  await win.locator('.dict-pill .pill-cancel').click();
+  await ed(() => {
+    document.querySelector('.chat-send').click();
+    document.querySelector('.dict-pill .pill-cancel').click();
+  });
   await gone();
   await win.waitForTimeout(800);
   check('cancelling after Send sends nothing and inserts nothing', await sentCount() === before + 2 && await input.inputValue() === '');

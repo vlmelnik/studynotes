@@ -23,7 +23,7 @@ import { makeTextEditable } from './scan-edit.js';
 import { fitToolbar } from '../shared/toolbar-fit.js';
 import { extensions } from './extensions.js';
 import { AiPanel } from './ai-panel.js';
-import { micButton } from './dictation.js';
+import { dictation, micButton } from './dictation.js';
 import { showProvisional } from './dictation-ghost.js';
 import speechMod from '../shared/speech-models.js';
 import { notebookTerms } from '../shared/notebook-terms.js';
@@ -584,6 +584,7 @@ export class Editor {
   }
 
   detach() {
+    if (dictation.ownedBy(this) || dictation.ownedBy(this.aiPanel)) dictation.stop({ discard: true });
     closeMenuIn(this.el);
     this.el.remove();
   }

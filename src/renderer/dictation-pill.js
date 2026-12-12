@@ -17,7 +17,7 @@ const BOTTOM = 54; // px above the bottom of the page area (see .dict-pill.float
  * place of the pill is gone, which ends the dictation; avoid(): the element
  * the pill should not cover (floating pills only).
  */
-export function dictationPill({ onCancel, onAccept, alive = () => true, avoid = null }) {
+export function dictationPill({ app, onCancel, onAccept, alive = () => true, avoid = null }) {
   const bars = Array.from({ length: BARS }, () => h('i'));
   const heights = new Array(BARS).fill(0);
   const dot = h('span', { class: 'pill-dot', 'aria-hidden': 'true' });
@@ -65,11 +65,14 @@ export function dictationPill({ onCancel, onAccept, alive = () => true, avoid = 
   timer = setInterval(tick, TICK_MS);
   draw();
 
-  // Esc cancels, before the page or a dialog takes it
+  // Foreground menus and dialogs handle their own Escape.
   const onKey = (e) => {
     if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+    if (app.shortcutCapture) return;
+    const overlays = document.querySelectorAll('.modal-backdrop, .menu, [role="menu"], [role="dialog"], dialog[open]');
+    if ([...overlays].some((el) => el.checkVisibility())) return;
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     onCancel();
   };
   window.addEventListener('keydown', onKey, true);

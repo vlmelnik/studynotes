@@ -51,7 +51,8 @@ class Dictation {
     } catch (err) {
       await this.release(session);
       if (this.session === session) this.session = null;
-      if (session.stopping) { onEnd({ text: '', discarded: !!session.discard }); return false; }
+      if (session.discard) return false;
+      if (session.stopping) { onEnd({ text: '', discarded: false }); return false; }
       throw err;
     }
     session.recording = true;
@@ -133,43 +134,55 @@ class Dictation {
   async stop({ discard = false } = {}) {
     const session = this.session;
     if (!session) return;
-    if (discard) session.discard = true;
+    if (discard) {
+      // Retire this session before any pending microphone or speech request settles.
+      this.session = null;
+      session.discard = session.stopping = true;
+      session.flush?.();
+      if (session.recording || session.flush) this.release(session);
+      if (session.live) session.onLive('');
+      session.onState({ on: false, busy: false });
+      session.onEnd({ text: '', discarded: true });
+      // If begin is pending, its handler cancels the id when it arrives.
+      if (session.id != null) await window.api.speechCancel(session.id).catch(() => {});
+      return;
+    }
     if (session.stopping) return;
     session.stopping = true;
     if (!session.recording) return; // still asking for the microphone: start() ends it
     session.recording = false;
     // the last buffer of audio, then the microphone is free at once
-    if (!session.discard) await new Promise((r) => { session.flush = r; setTimeout(r, FLUSH_MS); });
+    await new Promise((r) => { session.flush = r; setTimeout(r, FLUSH_MS); });
     session.flush = null;
+    if (session.discard) return;
     await this.release(session);
-    session.onState({ on: false, busy: !session.discard });
+    if (session.discard) return;
+    session.onState({ on: false, busy: true });
     let text = '';
     try {
-      if (session.discard) {
-        if (session.id != null) await window.api.speechCancel(session.id).catch(() => {});
-      } else if (await session.ready) {
+      if (await session.ready && !session.discard) {
         // (the model may still be loading: the main process gives up after 2 minutes)
         await session.inflight;
         while (session.pending.length && !session.failed && !session.taken && !session.discard) await this.pump(session);
         if (!session.discard) {
           const r = await window.api.speechFinish(session.id);
+          if (session.discard) return;
           text = r?.text || '';
           if (r?.ended && !session.taken) toast(tr('Dictation went on in another window; the text said here so far is inserted.'), { timeout: 6000 });
-        } else {
-          await window.api.speechCancel(session.id).catch(() => {});
         }
       }
     } catch (err) {
+      if (session.discard) return;
       toast(`${tr('Dictation')}: ${err.message || err}`, { error: true });
       if (session.id != null) window.api.speechCancel(session.id).catch(() => {});
-    } finally {
-      if (session.live) session.onLive('');
-      if (this.session === session) this.session = null;
-      session.onState({ on: false, busy: false });
     }
+    if (session.discard) return;
+    if (session.live) session.onLive('');
+    this.session = null;
+    session.onState({ on: false, busy: false });
     text = String(text || '').trim();
-    if (text && !session.discard) session.onText(text);
-    session.onEnd({ text: session.discard ? '' : text, discarded: !!session.discard });
+    if (text) session.onText(text);
+    session.onEnd({ text, discarded: false });
   }
 }
 
@@ -205,6 +218,7 @@ export function micButton(app, { target, className = 'icon-btn', size = 18, shor
   const showPill = (t) => {
     if (pill) return;
     pill = dictationPill({
+      app,
       onCancel: () => dictation.stop({ discard: true }),
       onAccept: () => dictation.stop(),
       alive: () => !t.watch || t.watch.isConnected,
