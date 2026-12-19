@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../src/renderer/web-assets.js"],
+  "sourcesContent": ["// Read assets copied into the web bundle's directory.\nexport async function readWebAsset(file) {\n  const response = await fetch(new URL(file, import.meta.url));\n  if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);\n  return new Uint8Array(await response.arrayBuffer());\n}\n\n/** Normalize Uint8Array, DataView, other ArrayBufferView, ArrayBuffer, or array-like to Uint8Array. */\nexport function toUint8Array(data) {\n  if (data instanceof Uint8Array) return data;\n  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);\n  if (data instanceof ArrayBuffer) return new Uint8Array(data);\n  return new Uint8Array(data || 0);\n}\n"],
+  "mappings": "AACA,eAAsBA,EAAaC,EAAM,CACvC,IAAMC,EAAW,MAAM,MAAM,IAAI,IAAID,EAAM,YAAY,GAAG,CAAC,EAC3D,GAAI,CAACC,EAAS,GAAI,MAAM,IAAI,MAAM,kBAAkBD,CAAI,UAAUC,EAAS,MAAM,GAAG,EACpF,OAAO,IAAI,WAAW,MAAMA,EAAS,YAAY,CAAC,CACpD,CAGO,SAASC,EAAaC,EAAM,CACjC,OAAIA,aAAgB,WAAmBA,EACnC,YAAY,OAAOA,CAAI,EAAU,IAAI,WAAWA,EAAK,OAAQA,EAAK,WAAYA,EAAK,UAAU,EAC7FA,aAAgB,YAAoB,IAAI,WAAWA,CAAI,EACpD,IAAI,WAAWA,GAAQ,CAAC,CACjC",
+  "names": ["readWebAsset", "file", "response", "toUint8Array", "data"]
+}

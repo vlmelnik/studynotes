@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../node_modules/@capacitor/share/src/web.ts"],
+  "sourcesContent": ["import { WebPlugin } from '@capacitor/core';\n\nimport type { CanShareResult, ShareOptions, SharePlugin, ShareResult } from './definitions';\n\nexport class ShareWeb extends WebPlugin implements SharePlugin {\n  async canShare(): Promise<CanShareResult> {\n    if (typeof navigator === 'undefined' || !navigator.share) {\n      return { value: false };\n    } else {\n      return { value: true };\n    }\n  }\n  async share(options: ShareOptions): Promise<ShareResult> {\n    if (typeof navigator === 'undefined' || !navigator.share) {\n      throw this.unavailable('Share API not available in this browser');\n    }\n\n    await navigator.share({\n      title: options.title,\n      text: options.text,\n      url: options.url,\n    });\n    return {};\n  }\n}\n"],
+  "mappings": "gFAIM,IAAOA,EAAP,cAAwBC,CAAS,CACrC,MAAM,UAAQ,CACZ,OAAI,OAAO,UAAc,KAAe,CAAC,UAAU,MAC1C,CAAE,MAAO,EAAK,EAEd,CAAE,MAAO,EAAI,CAExB,CACA,MAAM,MAAMC,EAAqB,CAC/B,GAAI,OAAO,UAAc,KAAe,CAAC,UAAU,MACjD,MAAM,KAAK,YAAY,yCAAyC,EAGlE,aAAM,UAAU,MAAM,CACpB,MAAOA,EAAQ,MACf,KAAMA,EAAQ,KACd,IAAKA,EAAQ,IACd,EACM,CAAA,CACT",
+  "names": ["ShareWeb", "WebPlugin", "options"]
+}

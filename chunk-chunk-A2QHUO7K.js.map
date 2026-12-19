@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../src/renderer/lib-url.js"],
+  "sourcesContent": ["// Single renderer entry point for library file URLs.\n// Desktop returns `sn://lib/<rel>/<file>`; another host (e.g. Android WebView)\n// can call setLibUrlResolver(fn) at start-up to return blob: or file URLs.\nexport { libUrl, setLibUrlResolver, desktopLibUrl, encodeRel } from '../shared/lib-url.js';\n\nlet openNotebooksHandler = null;\n\n/** Register a host hook notified whenever open/loading notebooks change (no-op on desktop). */\nexport function setOpenLibNotebooksHandler(fn) {\n  if (fn != null && typeof fn !== 'function') throw new TypeError('open notebooks handler must be a function');\n  openNotebooksHandler = fn || null;\n}\n\n/** Notify the host which notebooks are currently open or loading so their URLs stay pinned until teardown. */\nexport function setOpenLibNotebooks(rels) {\n  if (openNotebooksHandler) openNotebooksHandler(Array.isArray(rels) ? rels : []);\n}\n"],
+  "mappings": "4FAGA,IAAAA,EAAoE,OAEhEC,EAAuB,KAGpB,SAASC,EAA2BC,EAAI,CAC7C,GAAIA,GAAM,MAAQ,OAAOA,GAAO,WAAY,MAAM,IAAI,UAAU,2CAA2C,EAC3GF,EAAuBE,GAAM,IAC/B,CAGO,SAASC,EAAoBC,EAAM,CACpCJ,GAAsBA,EAAqB,MAAM,QAAQI,CAAI,EAAIA,EAAO,CAAC,CAAC,CAChF",
+  "names": ["import_lib_url", "openNotebooksHandler", "setOpenLibNotebooksHandler", "fn", "setOpenLibNotebooks", "rels"]
+}

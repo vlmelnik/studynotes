@@ -1,0 +1,2 @@
+async function n(r){let e=await fetch(new URL(r,import.meta.url));if(!e.ok)throw new Error(`Could not load ${r} (HTTP ${e.status})`);return new Uint8Array(await e.arrayBuffer())}function t(r){return r instanceof Uint8Array?r:ArrayBuffer.isView(r)?new Uint8Array(r.buffer,r.byteOffset,r.byteLength):r instanceof ArrayBuffer?new Uint8Array(r):new Uint8Array(r||0)}export{n as a,t as b};
+//# sourceMappingURL=chunk-chunk-ZTYEGAC7.js.map

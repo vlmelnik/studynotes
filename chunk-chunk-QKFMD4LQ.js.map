@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../src/shared/ocr-errors.js"],
+  "sourcesContent": ["'use strict';\n\nconst OCR_DATA_ERROR = 'Text recognition data is missing or damaged \u2013 please reinstall StudyNotes';\nconst OCR_TIMEOUT_ERROR = 'Text recognition did not answer \u2013 please try again';\n\nmodule.exports = { OCR_DATA_ERROR, OCR_TIMEOUT_ERROR };\n"],
+  "mappings": "8CAAA,IAAAA,EAAAC,EAAA,CAAAC,EAAAC,IAAA,cAEA,IAAMC,EAAiB,iFACjBC,EAAoB,0DAE1BF,EAAO,QAAU,CAAE,eAAAC,EAAgB,kBAAAC,CAAkB",
+  "names": ["require_ocr_errors", "__commonJSMin", "exports", "module", "OCR_DATA_ERROR", "OCR_TIMEOUT_ERROR"]
+}

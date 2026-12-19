@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:;">
+  <title>StudyNotes – Update WebView</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #181a1f;
+      --muted: #525866;
+      --border: #dcdfe6;
+      --accent: #2563eb;
+      --accent-text: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --card: #1b1e24;
+        --text: #f1f3f7;
+        --muted: #a4acb9;
+        --border: #2e333e;
+        --accent: #3b82f6;
+        --accent-text: #ffffff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Roboto, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .brand img {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+    }
+    .brand strong {
+      font-size: 18px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 19px;
+      line-height: 1.3;
+    }
+    p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 20px 0;
+    }
+    .btn {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 11px 18px;
+      border-radius: 9px;
+      background: var(--accent);
+      color: var(--accent-text);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <strong>StudyNotes</strong>
+    </div>
+
+    <section lang="en">
+      <h1>Update Android System WebView</h1>
+      <p>
+        Your Android System WebView or Chrome version is too old for StudyNotes (version 119 or newer is required to open and render PDFs).
+      </p>
+      <p>
+        Update Android System WebView (or Google Chrome) in Google Play, then reopen StudyNotes.
+      </p>
+      <a class="btn" href="market://details?id=com.google.android.webview">Update in Google Play</a>
+    </section>
+
+    <hr>
+
+    <section lang="ru">
+      <h1>Обновите Android System WebView</h1>
+      <p>
+        Установленная версия Android System WebView или Chrome слишком старая для StudyNotes (для открытия и отображения PDF нужна версия 119 или новее).
+      </p>
+      <p>
+        Обновите Android System WebView (или Google Chrome) в Google Play и снова откройте StudyNotes.
+      </p>
+      <a class="btn" href="market://details?id=com.google.android.webview">Обновить в Google Play</a>
+    </section>
+  </main>
+</body>
+</html>

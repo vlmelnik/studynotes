@@ -1,0 +1,2 @@
+var E;(function(a){a.Documents="DOCUMENTS",a.Data="DATA",a.Library="LIBRARY",a.Cache="CACHE",a.External="EXTERNAL",a.ExternalStorage="EXTERNAL_STORAGE",a.ExternalCache="EXTERNAL_CACHE",a.LibraryNoCloud="LIBRARY_NO_CLOUD",a.Temporary="TEMPORARY"})(E||(E={}));var t;(function(a){a.UTF8="utf8",a.ASCII="ascii",a.UTF16="utf16"})(t||(t={}));export{E as a,t as b};
+//# sourceMappingURL=chunk-chunk-IUCLZXY3.js.map

@@ -1,0 +1,515 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudyNotes — Handwritten notes and PDF annotation</title>
+<meta name="description" content="Handwrite lecture notes, mark up PDFs and organize your courses. Download StudyNotes for Windows or try the web app.">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="home.css">
+<script defer src="scenes.js"></script>
+<script defer src="home.js"></script>
+</head>
+<body id="top">
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 4l9-1.3v8.4H1zm11-1.6L23 1v10.1H12zM1 13h9v8.3L1 20zm11 0h11v10l-11-1.5z"/></symbol>
+<symbol id="pen" viewBox="0 0 24 24"><path d="M4 20l3-10 9-7 5 5-7 9-10 3 6-6m3-8 5 5"/><circle cx="11" cy="13" r="1.5"/></symbol>
+<symbol id="books" viewBox="0 0 24 24"><path d="M3 4h5v16H3zM8 4h5v16H8zm6 1 4-1 4 15-4 1zM4 8h3m2 8h3"/></symbol>
+<symbol id="web" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h.2M9 6.5h.2"/></symbol>
+</defs></svg>
+
+<header>
+  <nav>
+    <a class="brand" href="#top"><img src="../icon.png" alt="">StudyNotes</a>
+    <a href="#demo">Tour</a>
+    <a href="#tools">Features</a>
+    <a href="#pro">Pro</a>
+    <a class="github" href="https://github.com/vlmelnik/studynotes">GitHub ↗</a>
+    <a class="navapp" href="../">Open web app ↗</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <div class="sketch left" aria-hidden="true"><svg viewBox="0 0 150 120"><path d="M12 92Q81 85 119 23M21 109L28 12l-7 11 7-11 5 11M6 77l131 4-12-6 12 6-12 5"/><path class="ink" d="M12 53C62 156 78-14 135 49"/></svg><i>f(x)</i></div>
+  <div class="sketch right" aria-hidden="true"><svg viewBox="0 0 140 140"><g transform="rotate(-30 70 70)"><ellipse cx="70" cy="70" rx="58" ry="20"/><ellipse cx="70" cy="70" rx="58" ry="20" transform="rotate(60 70 70)"/><ellipse cx="70" cy="70" rx="58" ry="20" transform="rotate(120 70 70)"/><circle cx="70" cy="70" r="5" fill="currentColor"/><circle cx="114" cy="57" r="4" fill="currentColor"/></g></svg></div>
+  <h1>Lecture notes in<br>your <em>own hand.<svg viewBox="0 0 420 24" preserveAspectRatio="none" aria-hidden="true"><path d="M4 18Q174 -4 412 10Q279 7 211 19"/></svg></em></h1>
+  <p class="intro">Write on your slides, sketch a graph and keep every PDF<br class="wide"> beside your notes in one notebook.</p>
+  <div class="actions">
+    <a class="button primary" data-setup href="https://github.com/vlmelnik/studynotes/releases/download/v1.8.0/StudyNotes-Setup-1.8.0.exe"><svg><use href="#win"/></svg>Download for Windows</a>
+    <a class="button" href="../"><svg><use href="#web"/></svg>Try in browser</a>
+  </div>
+  <a class="release" href="https://github.com/vlmelnik/studynotes/releases/latest">Release notes &amp; portable ZIP ↗</a>
+</section>
+
+<section id="demo" class="tour-section" aria-label="Interactive product tour">
+  <div class="tour" id="main-tour" data-tour="main">
+    <div class="tour-bar-wrap">
+      <div class="tour-tabs" role="tablist" aria-label="Product tour scenes">
+        <span class="tour-pill" aria-hidden="true"></span>
+        <button type="button" role="tab" data-scene="paper" aria-selected="true">Paper styles</button>
+        <button type="button" role="tab" data-scene="ink" aria-selected="false">Draw</button>
+        <button type="button" role="tab" data-scene="erase" aria-selected="false">Scribble to erase</button>
+        <button type="button" role="tab" data-scene="shapes" aria-selected="false">Shapes</button>
+        <button type="button" role="tab" data-scene="formula" aria-selected="false">Paste formulas</button>
+        <button type="button" role="tab" data-scene="drive" aria-selected="false">Google Drive sync</button>
+        <div class="tour-progress" aria-hidden="true"><span class="tour-progress-fill"></span></div>
+      </div>
+    </div>
+    <p class="sr-only tour-status" aria-live="polite"></p>
+    <div class="tour-stage">
+      <div class="tour-glow" aria-hidden="true"></div>
+      <div class="tour-desktop-wrap">
+        <div class="tour-bezel">
+          <div class="tour-viewport">
+
+            <!-- Scene 1: Paper styles (Create a new notebook from Library -> real dialog -> try styles -> Create -> opens) -->
+            <div class="tour-scene is-active" data-scene-panel="paper">
+              <img class="layer-img" data-themed="paper-lib" src="shots/paper-lib-dark.webp" alt="StudyNotes notebook library">
+              <div class="ui-ring paper-new-ring" aria-hidden="true"></div>
+              <img class="layer-img paper-dlg-lined" data-themed="paper-dlg-lined" src="shots/paper-dlg-lined-dark.webp" alt="New notebook dialog with lined paper selected">
+              <img class="layer-img paper-dlg-dotted" data-themed="paper-dlg-dotted" src="shots/paper-dlg-dotted-dark.webp" alt="New notebook dialog with dotted paper selected">
+              <img class="layer-img paper-dlg-darkpaper" data-themed="paper-dlg-darkpaper" src="shots/paper-dlg-darkpaper-dark.webp" alt="New notebook dialog with dark paper colour preview">
+              <img class="layer-img paper-dlg-grid" data-themed="paper-dlg-grid" src="shots/paper-dlg-grid-dark.webp" alt="New notebook dialog with 5 mm grid paper selected">
+              <div class="ui-ring paper-create-ring" aria-hidden="true"></div>
+              <img class="layer-img paper-created" data-themed="paper-created" src="shots/paper-created-dark.webp" alt="Newly created Calculus notebook on 5 mm grid paper">
+            </div>
+
+            <!-- Scene 2: Draw (on the grid paper just created) -->
+            <div class="tour-scene" data-scene-panel="ink">
+              <img class="layer-img" data-themed="paper-created" src="shots/paper-created-dark.webp" alt="Drawing sine and cosine curves on the 5 mm grid paper">
+              <div class="tool-pulse" aria-hidden="true"></div>
+              <svg class="scene-svg" viewBox="0 0 1280 760" preserveAspectRatio="none" aria-hidden="true">
+                <g class="ink-axes">
+                  <path class="axis-y" d="M396 558 L396 226 M390 238 L396 226 L402 238" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path class="axis-x" d="M368 394 L896 394 M884 388 L896 394 L884 400" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <text x="410" y="242" fill="#475569" font-size="17" font-family="Inter,sans-serif" font-style="italic">y</text>
+                  <text x="886" y="418" fill="#475569" font-size="17" font-family="Inter,sans-serif" font-style="italic">x</text>
+                  <text x="546" y="268" class="curve-label sin-lbl" fill="#2458db" font-size="17" font-weight="600" font-family="Inter,sans-serif">sin(x)</text>
+                  <text x="412" y="268" class="curve-label cos-lbl" fill="#cb4e54" font-size="17" font-weight="600" font-family="Inter,sans-serif">cos(x)</text>
+                </g>
+                <path class="curve-sin" fill="none" stroke="#2458db" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="curve-cos" fill="none" stroke="#cb4e54" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+
+            <!-- Scene 3: Scribble to erase (mistake word -> natural flowing scribble -> dissolves -> right word written) -->
+            <div class="tour-scene" data-scene-panel="erase">
+              <img class="layer-img" data-themed="erase-base" src="shots/erase-base-dark.webp" alt="Scribbling over a handwritten mistake to erase it and write the right word">
+              <svg class="scene-svg" viewBox="0 0 1280 760" preserveAspectRatio="none" aria-hidden="true">
+                <g class="erase-wrong-g"></g>
+                <path class="erase-scribble-ribbon" fill="#1e293b" opacity="0"/>
+                <g class="erase-puff-g" opacity="0">
+                  <circle class="erase-puff-ring" cx="630" cy="258" r="24" fill="none" stroke="#3b82f6" stroke-width="2"/>
+                </g>
+                <g class="erase-right-g"></g>
+              </svg>
+            </div>
+
+            <!-- Scene 4: Shapes (rough circle -> hold -> snap, arrow -> snap, rectangle -> snap, labelled sketch) -->
+            <div class="tour-scene" data-scene-panel="shapes">
+              <img class="layer-img" data-themed="shapes-base" src="shots/shapes-base-dark.webp" alt="Drawing rough shapes and holding to snap them into a clean labelled sketch">
+              <svg class="scene-svg" viewBox="0 0 1280 760" preserveAspectRatio="none" aria-hidden="true">
+                <g class="sh-circle-rough"></g>
+                <circle class="sh-circle-clean" cx="468" cy="396" r="72" fill="rgba(59,130,246,0.08)" stroke="#1d4ed8" stroke-width="3.2" opacity="0"/>
+                <circle class="sh-hold-ring" cx="468" cy="324" r="14" fill="none" stroke="#2563eb" stroke-width="2.4" opacity="0"/>
+
+                <path class="sh-arrow-rough" fill="none" stroke="#0f766e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+                <g class="sh-arrow-clean" opacity="0">
+                  <line x1="560" y1="396" x2="688" y2="396" stroke="#0f766e" stroke-width="3.2" stroke-linecap="round"/>
+                  <polyline points="674,385 691,396 674,407" fill="none" stroke="#0f766e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+
+                <path class="sh-rect-rough" fill="none" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+                <rect class="sh-rect-clean" x="708" y="334" width="168" height="124" rx="12" fill="rgba(124,58,237,0.07)" stroke="#7c3aed" stroke-width="3.2" opacity="0"/>
+
+                <g class="sh-labels" font-family="Inter,sans-serif" font-weight="600" text-anchor="middle">
+                  <text class="sh-lbl-1" x="468" y="402" font-size="20" fill="#1e3a8a" opacity="0">Water</text>
+                  <text class="sh-lbl-2" x="626" y="376" font-size="16" fill="#0f766e" opacity="0">Heat</text>
+                  <text class="sh-lbl-3" x="792" y="402" font-size="20" fill="#5b21b6" opacity="0">Steam</text>
+                </g>
+              </svg>
+            </div>
+
+            <!-- Scene 5: Paste formulas (floating LaTeX card -> pick up -> Ctrl+V -> lands as real KaTeX render) -->
+            <div class="tour-scene" data-scene-panel="formula">
+              <img class="layer-img" data-themed="formula-empty" src="shots/formula-empty-dark.webp" alt="Blank lined notebook page ready for pasting a formula">
+              <img class="layer-img formula-pasted" data-themed="formula-pasted" src="shots/formula-pasted-dark.webp" alt="Typeset quadratic formula pasted into StudyNotes">
+              <div class="latex-card" aria-hidden="true">
+                <div class="latex-head">
+                  <span class="latex-badge">LaTeX</span>
+                  <span class="latex-meta">Markdown + Math</span>
+                </div>
+                <pre class="latex-code"><span class="lx-b">**Quadratic formula**</span>
+<span class="lx-p">-</span> <span class="lx-b">**Equation**:</span> <span class="lx-m">$ax^2 + bx + c = 0$</span>
+<span class="lx-p">-</span> <span class="lx-b">**Discriminant**:</span> <span class="lx-m">$\Delta = b^2 - 4ac$</span>
+
+<span class="lx-d">$$</span><span class="lx-m">x = </span><span class="lx-k">\frac</span><span class="lx-p">{</span><span class="lx-m">-b </span><span class="lx-k">\pm \sqrt</span><span class="lx-p">{</span><span class="lx-m">b^2 - 4ac</span><span class="lx-p">}}{</span><span class="lx-m">2a</span><span class="lx-p">}</span><span class="lx-d">$$</span></pre>
+              </div>
+              <div class="keycap-pill formula-keys" aria-hidden="true">
+                <kbd>Ctrl</kbd><span>+</span><kbd>V</kbd>
+              </div>
+            </div>
+
+            <!-- Scene 6: Google Drive sync (Desktop synced -> neutral Drive folder -> Web app & Phone sign-in -> same notebooks open) -->
+            <div class="tour-scene" data-scene-panel="drive">
+              <img class="layer-img drive-pdf" data-themed="pdf-desktop" src="shots/pdf-desktop-dark.webp" alt="Waves and sound PDF in StudyNotes on desktop">
+              <img class="layer-img drive-shelf" data-themed="pdf-desktop-shelf" src="shots/pdf-desktop-shelf-dark.webp" alt="StudyNotes desktop library synced with Google Drive">
+              <div class="sync-badge" aria-hidden="true">
+                <svg class="sync-cloud-ico" viewBox="0 0 24 24"><path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.7 8.4 4.2 4.2 0 0 0 6.5 19Z"/></svg>
+                <span class="sync-dot"></span>
+                <span class="sync-text">Synced to Google Drive</span>
+              </div>
+
+              <!-- Neutral cloud Drive folder view (no Google logos) -->
+              <div class="drive-browser" aria-hidden="true">
+                <div class="drive-chrome">
+                  <span class="drive-dots"><i></i><i></i><i></i></span>
+                  <span class="drive-crumb">My Drive / <b>StudyNotes</b></span>
+                  <span class="drive-tag">Cloud folder</span>
+                </div>
+                <div class="drive-body">
+                  <div class="drive-side">
+                    <div class="drive-nav-item is-on">StudyNotes</div>
+                    <div class="drive-nav-item">PDFs</div>
+                    <div class="drive-nav-item drive-nav-bk">Backups</div>
+                  </div>
+                  <div class="drive-main">
+                    <div class="drive-sec-title">Folders</div>
+                    <div class="drive-folders">
+                      <div class="drive-folder-card drive-bk-card">
+                        <span class="df-ico df-folder"></span>
+                        <div class="df-meta"><b>Backups</b><span>3 dated backups</span></div>
+                      </div>
+                      <div class="drive-folder-card">
+                        <span class="df-ico df-folder"></span>
+                        <div class="df-meta"><b>PDFs</b><span>Readable exports</span></div>
+                      </div>
+                      <div class="drive-folder-card">
+                        <span class="df-ico df-folder"></span>
+                        <div class="df-meta"><b>Biology</b><span>Course folder</span></div>
+                      </div>
+                    </div>
+                    <div class="drive-sec-title">Notebooks &amp; PDFs</div>
+                    <div class="drive-list drive-files-list">
+                      <div class="drive-row"><span class="df-badge pdf">PDF</span><span class="df-name">Waves and sound.pdf</span><span class="df-info">1 page · Synced</span></div>
+                      <div class="drive-row"><span class="df-badge nb">NB</span><span class="df-name">Calculus</span><span class="df-info">2 pages · Synced</span></div>
+                      <div class="drive-row"><span class="df-badge nb">NB</span><span class="df-name">Algebra</span><span class="df-info">1 page · Synced</span></div>
+                      <div class="drive-row"><span class="df-badge nb">NB</span><span class="df-name">Geography notes</span><span class="df-info">1 page · Synced</span></div>
+                    </div>
+                    <div class="drive-backups-drawer">
+                      <div class="drive-sec-title">StudyNotes / Backups</div>
+                      <div class="drive-list">
+                        <div class="drive-row"><span class="df-badge bk">ZIP</span><span class="df-name">2026-10-14 · Waves and sound.studynotes</span><span class="df-info">1.8 MB</span></div>
+                        <div class="drive-row"><span class="df-badge bk">ZIP</span><span class="df-name">2026-10-12 · Calculus.studynotes</span><span class="df-info">2.4 MB</span></div>
+                        <div class="drive-row"><span class="df-badge bk">ZIP</span><span class="df-name">2026-10-10 · Algebra.studynotes</span><span class="df-info">0.9 MB</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Neutral browser window running the real StudyNotes Web app -->
+              <div class="web-win" aria-hidden="true">
+                <div class="web-chrome">
+                  <span class="drive-dots"><i></i><i></i><i></i></span>
+                  <span class="web-tab">StudyNotes — Web</span>
+                  <span class="web-url">studynotes.example/app</span>
+                  <span class="signin-email web-acct">student@example.com</span>
+                </div>
+                <div class="web-vp">
+                  <img class="layer-img web-empty" data-themed="drive-web-empty" src="shots/drive-web-empty-dark.webp" alt="StudyNotes web app ready to connect Google Drive">
+                  <img class="layer-img web-shelf" data-themed="drive-web-shelf" src="shots/drive-web-shelf-dark.webp" alt="Synced notebooks appearing in StudyNotes web app">
+                  <img class="layer-img web-open" data-themed="drive-web-open" src="shots/drive-web-open-dark.webp" alt="Waves and sound PDF open in StudyNotes web app">
+                  <div class="hl-mark web-hl" aria-hidden="true"></div>
+                  <div class="signin-card">
+                    <div class="signin-title">Sync your notebooks</div>
+                    <div class="signin-sub">Open your StudyNotes library from any browser</div>
+                    <div class="signin-btn">Continue with Google</div>
+                    <div class="signin-pick">
+                      <span class="signin-avatar">S</span>
+                      <div class="signin-pick-info">
+                        <b>Student account</b>
+                        <span class="signin-email">student@example.com</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- Phone device for Drive / Run anywhere -->
+      <button type="button" class="tour-phone" aria-label="Focus phone preview" aria-pressed="false">
+        <span class="phone-bezel">
+          <span class="phone-speaker" aria-hidden="true"></span>
+          <span class="phone-screen">
+            <img class="layer-img phone-empty" data-themed="pdf-phone-empty" src="shots/pdf-phone-empty-dark.webp" alt="Phone library waiting for Google Drive sync">
+            <span class="phone-signin" aria-hidden="true">
+              <span class="phone-signin-title">Google Drive sync</span>
+              <span class="phone-signin-btn">Continue with Google</span>
+              <span class="phone-signin-acct">student@example.com</span>
+            </span>
+            <img class="layer-img phone-shelf" data-themed="pdf-phone-shelf" src="shots/pdf-phone-shelf-dark.webp" alt="Waves and sound synced to phone library">
+            <img class="layer-img phone-pdf" data-themed="pdf-phone" src="shots/pdf-phone-dark.webp" alt="Waves and sound PDF open on phone">
+            <span class="hl-mark phone-hl" aria-hidden="true"></span>
+          </span>
+        </span>
+      </button>
+
+      <!-- Single continuous cursor traveling across scenes and devices -->
+      <div class="tour-cursor" aria-hidden="true">
+        <span class="cursor-ripple"></span>
+        <span class="cursor-dot"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tools" class="benefits">
+  <article><svg><use href="#pen"/></svg><h3>Write on the slide</h3><p>Highlight a definition, add a margin note, then export the annotated PDF.</p></article>
+  <article><svg><use href="#books"/></svg><h3>Keep your files</h3><p>Windows saves your notebooks in local folders. Connect your own Google Drive when you want to sync.</p></article>
+  <article><svg><use href="#web"/></svg><h3>Try it on the web</h3><p>The web preview keeps notes in this browser. Export your work before clearing site data.</p></article>
+</section>
+
+<section id="pro" class="theme-black">
+  <div class="pro-head">
+    <small><svg class="pro-mark" viewBox="0 0 24 24" aria-hidden="true"><g class="pro-nib" fill="#fff" stroke="none" transform="translate(12 12) scale(.02906 .02578) translate(-512 -512)"><path d="M361 174C362 152 376 145 394 156L473 208C480 213 483 220 483.500 230L496 457.910A68 68 0 0 0 497 590.320L497 860C497 875 478 877 471 863C428 766 366 650 286 548C272 530 272 514 282 492C326 392 353 284 361 174Z"/><g transform="matrix(-1 0 0 1 1024 0)"><path d="M361 174C362 152 376 145 394 156L473 208C480 213 483 220 483.500 230L496 457.910A68 68 0 0 0 497 590.320L497 860C497 875 478 877 471 863C428 766 366 650 286 548C272 530 272 514 282 492C326 392 353 284 361 174Z"/></g></g></svg> STUDYNOTES PRO</small>
+    <h2>From lecture to study notes.</h2>
+    <p>See the Windows app in the Black theme.</p>
+  </div>
+
+  <div class="tour" id="pro-tour" data-tour="pro">
+    <div class="tour-bar-wrap">
+      <div class="tour-tabs" role="tablist" aria-label="Pro feature scenes">
+        <span class="tour-pill" aria-hidden="true"></span>
+        <button type="button" role="tab" data-scene="voice" aria-selected="true">Voice to text</button>
+        <button type="button" role="tab" data-scene="scans" aria-selected="false">Text from scans</button>
+        <button type="button" role="tab" data-scene="ai" aria-selected="false">Your AI</button>
+        <button type="button" role="tab" data-scene="chat" aria-selected="false">AI chat</button>
+        <button type="button" role="tab" data-scene="study" aria-selected="false">Study session</button>
+        <div class="tour-progress" aria-hidden="true"><span class="tour-progress-fill"></span></div>
+      </div>
+    </div>
+    <p class="sr-only tour-status" aria-live="polite"></p>
+    <div class="tour-stage">
+      <div class="tour-glow" aria-hidden="true"></div>
+      <div class="tour-desktop-wrap">
+        <div class="tour-bezel">
+          <div class="tour-viewport">
+
+            <!-- Pro Scene 1: Voice to text -->
+            <div class="tour-scene is-active" data-scene-panel="voice">
+              <img class="layer-img" src="shots/pro-voice-idle.webp" alt="Waves and sound notebook in Black theme">
+              <img class="layer-img voice-rec" src="shots/pro-voice-rec.webp" alt="Dictation recording: microphone lit and the recording bar with timer and level">
+              <img class="layer-img voice-line" src="shots/pro-voice-done.webp" alt="" aria-hidden="true">
+              <img class="layer-img voice-line" src="shots/pro-voice-done.webp" alt="" aria-hidden="true">
+              <img class="layer-img voice-line" src="shots/pro-voice-done.webp" alt="" aria-hidden="true">
+              <img class="layer-img voice-done" src="shots/pro-voice-done.webp" alt="The dictated sentences on the page after stopping">
+            </div>
+
+            <!-- Pro Scene 2: Text from scans (photo of a printed handout -> frame a region -> recognised -> edit a word -> same look as the scan) -->
+            <div class="tour-scene" data-scene-panel="scans">
+              <div class="scan-zoom">
+                <img class="layer-img" src="shots/pro-scan-raw.webp" alt="Photographed lab handout open in StudyNotes, Text area tool chosen">
+                <img class="layer-img scan-area-img" src="shots/pro-scan-area.webp" alt="The framed lines recognised as text boxes on the photo">
+                <img class="layer-img scan-select-img" src="shots/pro-scan-select.webp" alt="Room number selected in the recognised text box">
+                <img class="layer-img scan-edited-img" src="shots/pro-scan-edited.webp" alt="Room number changed while editing">
+                <img class="layer-img scan-done-img" src="shots/pro-scan-done.webp" alt="Edited line shown in the font, size, colour and tilt of the scan">
+                <div class="scan-lasso-rect" aria-hidden="true"></div>
+                <div class="scan-boxes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="scan-reading keycap-pill" aria-hidden="true"><span class="scan-spin"></span><span>Recognising text…</span></div>
+              <div class="scene-note scan-note" aria-hidden="true">Same font, size, colour and tilt as the photo</div>
+            </div>
+
+            <!-- Pro Scene 3: Your AI (Settings -> AI assistant: assistants and a local model, a model is picked) -->
+            <div class="tour-scene" data-scene-panel="ai">
+              <img class="layer-img" src="shots/pro-ai-settings.webp" alt="AI assistant settings in Black theme with assistants and a local model">
+              <img class="layer-img ai-details-img" src="shots/pro-ai-details.webp" alt="Local model details with server and model">
+              <img class="layer-img ai-pick-img" src="shots/pro-ai-pick.webp" alt="Model list of the local server">
+              <img class="layer-img ai-picked-img" src="shots/pro-ai-picked.webp" alt="Local model qwen2.5:7b chosen">
+              <div class="ai-slogan" aria-hidden="true"><b>Run your own local models.</b><span>No account on someone else's server.</span></div>
+            </div>
+
+            <!-- Pro Scene 4: AI chat (ask the AI panel -> answer with proposed changes -> Apply puts the summary on a page) -->
+            <div class="tour-scene" data-scene-panel="chat">
+              <img class="layer-img" src="shots/pro-chat-open.webp" alt="Lecture notes with the AI assistant panel open">
+              <img class="layer-img chat-typed-img" src="shots/pro-chat-typed.webp" alt="Question typed into the AI panel">
+              <img class="layer-img chat-working-img" src="shots/pro-chat-working.webp" alt="The local model is working">
+              <img class="layer-img chat-answer-img" src="shots/pro-chat-answer.webp" alt="Answer with proposed changes for a summary page">
+              <img class="layer-img chat-applied-img" src="shots/pro-chat-applied.webp" alt="Summary page added to the notebook">
+            </div>
+
+            <!-- Pro Scene 5: Study session (start -> two sites and a PDF reader, captures counted -> review -> Claude writes notes) -->
+            <div class="tour-scene" data-scene-panel="study">
+              <!-- Base StudyNotes Biology notebook & More menu -->
+              <img class="layer-img" src="shots/pro-study-start.webp" alt="Biology notebook in StudyNotes Black theme">
+              <img class="layer-img study-menu-img" src="shots/pro-study-menu.webp" alt="More menu highlighting Study session">
+
+              <!-- Neutral example browser window with AI tutor in learning mode -->
+              <div class="tutor-win" aria-hidden="true">
+                <div class="tutor-chrome">
+                  <span class="tutor-dots"><i></i><i></i><i></i></span>
+                  <span class="tutor-tab">TutorDesk — Biology</span>
+                  <span class="tutor-url">tutor.example/biology-osmosis</span>
+                  <span class="tutor-badge">Learning mode · Example content</span>
+                </div>
+                <div class="tutor-body">
+                  <div class="tutor-scroll">
+                    <div class="tutor-msg user">Explain osmosis and what speeds it up for my exam notes.</div>
+                    <div class="tutor-msg ai">
+                      <div class="tutor-ai-tag">TutorDesk AI</div>
+                      <div class="tutor-block tutor-def">
+                        <strong>Osmosis</strong>
+                        <p>The movement of water across a partially permeable membrane, from a dilute solution to a more concentrated one.</p>
+                      </div>
+                      <div class="tutor-block tutor-diag">
+                        <svg viewBox="0 0 300 170" class="tutor-diag-svg" aria-hidden="true">
+                          <rect width="300" height="170" rx="8" fill="#ffffff"/>
+                          <rect x="24" y="46" width="118" height="92" rx="10" fill="#dcecf8"/>
+                          <rect x="158" y="46" width="118" height="92" rx="10" fill="#b9d4ee"/>
+                          <g fill="#2f6fb3">
+                            <circle cx="46" cy="70" r="4"/><circle cx="78" cy="88" r="4"/><circle cx="112" cy="108" r="4"/>
+                            <circle cx="58" cy="116" r="4"/><circle cx="98" cy="68" r="4"/>
+                            <circle cx="176" cy="64" r="4"/><circle cx="196" cy="76" r="4"/><circle cx="218" cy="66" r="4"/>
+                            <circle cx="240" cy="74" r="4"/><circle cx="258" cy="64" r="4"/><circle cx="180" cy="92" r="4"/>
+                            <circle cx="204" cy="98" r="4"/><circle cx="228" cy="90" r="4"/><circle cx="252" cy="94" r="4"/>
+                            <circle cx="174" cy="116" r="4"/><circle cx="196" cy="122" r="4"/><circle cx="220" cy="114" r="4"/>
+                            <circle cx="242" cy="122" r="4"/><circle cx="260" cy="112" r="4"/>
+                          </g>
+                          <line x1="150" y1="38" x2="150" y2="146" stroke="#4b5563" stroke-width="3" stroke-dasharray="7 6"/>
+                          <line x1="96" y1="26" x2="196" y2="26" stroke="#d9480f" stroke-width="3"/>
+                          <polygon points="206,26 192,18 192,34" fill="#d9480f"/>
+                          <text x="150" y="18" text-anchor="middle" font-size="13" font-weight="600" fill="#d9480f" font-family="Inter,sans-serif">water</text>
+                          <text x="83" y="158" text-anchor="middle" font-size="13" font-weight="600" fill="#23272f" font-family="Inter,sans-serif">dilute</text>
+                          <text x="217" y="158" text-anchor="middle" font-size="13" font-weight="600" fill="#23272f" font-family="Inter,sans-serif">concentrated</text>
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="tutor-sel-box" aria-hidden="true"></div>
+                  <div class="tutor-rclick-ring" aria-hidden="true"></div>
+                </div>
+              </div>
+
+              <!-- A second neutral site: an encyclopedia-style article -->
+              <div class="site-win wiki-win" aria-hidden="true">
+                <div class="tutor-chrome">
+                  <span class="tutor-dots"><i></i><i></i><i></i></span>
+                  <span class="tutor-tab">Cell Biology Wiki</span>
+                  <span class="tutor-url">wiki.example/osmosis</span>
+                </div>
+                <div class="wiki-body">
+                  <div class="wiki-scroll">
+                    <h4>Osmosis in living cells</h4>
+                    <p>Cells are surrounded by a membrane that lets water through but holds back most dissolved substances.</p>
+                    <p>Water therefore moves towards the side with more dissolved particles, until both sides are balanced.</p>
+                    <p>Osmosis is a special case of diffusion: only the water moves, the dissolved particles stay where they are.</p>
+                    <p>It explains why fresh fruit swells in water and why salted vegetables lose water and go soft.</p>
+                    <div class="wiki-list">
+                      <strong>The rate of osmosis rises with:</strong>
+                      <ul>
+                        <li>a higher temperature</li>
+                        <li>a steeper concentration gradient</li>
+                        <li>a larger surface area</li>
+                      </ul>
+                    </div>
+                    <p>In animal cells too much water can make the cell burst; plant cells are protected by their cell wall.</p>
+                  </div>
+                  <div class="site-sel wiki-sel"></div>
+                </div>
+              </div>
+
+              <!-- Another app: a PDF reader with the lecture slides -->
+              <div class="site-win reader-win" aria-hidden="true">
+                <div class="reader-chrome"><span class="reader-ic"></span><span>Lecture 5 – Water transport.pdf</span><span class="reader-app">PDF Reader</span></div>
+                <div class="reader-body">
+                  <div class="reader-page">
+                    <h4>5.2 Water uptake in plants</h4>
+                    <p>Root hair cells have a large surface area for absorbing water from the soil.</p>
+                    <p class="reader-hit">Plant cells take in water by osmosis until the cell wall stops them.</p>
+                    <p>The pressure that builds up keeps the plant upright (turgor).</p>
+                  </div>
+                  <div class="site-sel reader-sel"></div>
+                </div>
+              </div>
+
+              <!-- Small floating Study session capture counter bar -->
+              <div class="study-hud" aria-hidden="true">
+                <span class="study-hud-dot"></span>
+                <span class="study-hud-label">Study session</span>
+                <span class="study-hud-count">0</span>
+                <span class="study-hud-end">Finish</span>
+              </div>
+
+              <!-- Ctrl key cap + Right-click mouse symbol + Flying capture card -->
+              <div class="keycap-pill study-ctrl" aria-hidden="true"><kbd>Ctrl</kbd><span>+ drag</span></div>
+              <div class="mouse-hint study-rmouse" aria-hidden="true">
+                <svg viewBox="0 0 28 38" aria-hidden="true">
+                  <rect x="2" y="2" width="24" height="34" rx="12" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>
+                  <path d="M14 2 h0 a12 12 0 0 1 12 12 v3 h-12 z" fill="#38bdf8" stroke="none"/>
+                  <line x1="2" y1="17" x2="26" y2="17" stroke="#94a3b8" stroke-width="1.6"/>
+                  <line x1="14" y1="2" x2="14" y2="17" stroke="#94a3b8" stroke-width="1.6"/>
+                </svg>
+                <span>Right-click</span>
+              </div>
+              <div class="study-fly-cap" aria-hidden="true"></div>
+
+              <!-- Real Study session review dialog states -->
+              <img class="layer-img study-rev-0" src="shots/pro-study-review-0.webp" alt="Study session review dialog with captured items">
+              <img class="layer-img study-rev-1" src="shots/pro-study-review-1.webp" alt="First text capture switched from Picture to Text">
+              <img class="layer-img study-rev-2" src="shots/pro-study-review-2.webp" alt="Text captures marked Text and diagram kept as Picture">
+              <div class="ui-ring study-claude-ring" aria-hidden="true"></div>
+
+              <!-- Real Biology page building up notes (like docs/guide/media/study-roles.webm) -->
+              <img class="layer-img study-page-blank" src="shots/pro-study-page-blank.webp" alt="Biology notebook with Claude AI assistant panel">
+              <img class="layer-img study-reveal-pic" src="shots/pro-study-page-final.webp" alt="">
+              <img class="layer-img study-reveal-def" src="shots/pro-study-page-final.webp" alt="">
+              <img class="layer-img study-reveal-list" src="shots/pro-study-page-final.webp" alt="">
+              <img class="layer-img study-page-final" src="shots/pro-study-page-final.webp" alt="Laid-out Biology study notes written by Claude in Black theme">
+
+              <!-- Flying tiles from review dialog onto page / through AI chat -->
+              <div class="study-tile-fly fly-pic" aria-hidden="true"><img src="shots/pro-study-review-2.webp" alt=""></div>
+              <div class="study-tile-fly fly-def" aria-hidden="true"><img src="shots/pro-study-review-2.webp" alt=""><span class="fly-read">Reading…</span></div>
+              <div class="study-tile-fly fly-list" aria-hidden="true"><img src="shots/pro-study-review-2.webp" alt=""><span class="fly-read">Reading…</span></div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+      <div class="tour-cursor" aria-hidden="true">
+        <span class="cursor-ripple"></span>
+        <span class="cursor-dot"></span>
+      </div>
+    </div>
+    <p class="ai-slogan-narrow"><b>Run your own local models.</b> No account on someone else's server.</p>
+  </div>
+
+  <div class="pro-details">
+    <h3>Included with Pro on Windows</h3>
+    <ul>
+      <li>AI assistant and chat</li>
+      <li>On-device dictation</li>
+      <li>Live handwriting to text</li>
+      <li>Editable scans</li>
+      <li>Background removal</li>
+      <li>Claude app connection</li>
+    </ul>
+    <p class="fine">Study sessions are free. Spoken notes require Pro. Some AI tools require a provider account.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <a class="brand" href="#top"><img src="../icon.png" alt="">StudyNotes</a>
+  <a href="https://github.com/vlmelnik/studynotes/blob/main/docs/USER-GUIDE.md">User guide ↗</a>
+  <a href="https://github.com/vlmelnik/studynotes">GitHub ↗</a>
+  <a href="../">Web app ↗</a>
+  <a href="privacy.html">Privacy</a>
+</footer>
+</body>
+</html>
